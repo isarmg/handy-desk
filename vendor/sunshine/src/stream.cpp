@@ -30,6 +30,7 @@ extern "C" {
 #include "logging.h"
 #include "network.h"
 #include "platform/common.h"
+#include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
 #include "thread_safe.h"

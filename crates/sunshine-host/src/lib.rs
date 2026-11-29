@@ -1,5 +1,5 @@
 //! Local administration for Sunshine v2026.914.233613.
-//! API source: https://github.com/LizardByte/Sunshine/blob/63d35f702ee9e362e43263742981836ec0710384/src/confighttp.cpp
+//! The managed API is implemented in `vendor/sunshine/src/confighttp.cpp`.
 //! Provision the peer leaf certificate locally. Rustls verifies the TLS handshake signature.
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode, header::HeaderValue, redirect};
@@ -41,13 +41,11 @@ pub enum Error {
     Rejected,
     #[error("Expected Sunshine {SUNSHINE_VERSION}")]
     Version,
-    #[error("Sunshine configuration must explicitly set origin_web_ui_allowed to pc")]
+    #[error("Sunshine must restrict local administration to loopback")]
     WebUiPolicy,
-    #[error(
-        "Sunshine configuration must explicitly set lan_encryption_mode and wan_encryption_mode to 2"
-    )]
+    #[error("Sunshine must require encryption for LAN and WAN sessions")]
     EncryptionPolicy,
-    #[error("Sunshine configuration must explicitly set upnp to disabled")]
+    #[error("Sunshine must disable UPnP port mapping")]
     UpnpPolicy,
     #[error("Sunshine returned an invalid CSRF token")]
     Csrf,
@@ -81,7 +79,7 @@ pub struct Admin {
 
 impl Admin {
     /// Authenticate to a running Sunshine process using its provisioned leaf certificate.
-    /// Verify the API version and the declared Web UI, encryption, and UPnP settings.
+    /// Verify the API version and the effective administration, encryption, and UPnP policies.
     pub async fn connect(
         address: SocketAddr,
         leaf_certificate: CertificateDer<'static>,
