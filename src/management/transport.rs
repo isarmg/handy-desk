@@ -123,15 +123,17 @@ pub(crate) async fn connect(
         .parse()?;
     interface.update_direct(None);
     interface.update_received(false);
-    let (stream, key, permit) = connect_authenticated_target(id, direct_address).await?;
+    let (stream, key, permit, _) = connect_authenticated_target(id, direct_address).await?;
     interface.update_direct(Some(true));
     Ok((stream, key, "TCP", Some(permit)))
 }
 
+/// Keep the proven address candidate with the connection. A separate connection
+/// to a service at that address still needs to authenticate its peer.
 pub(crate) async fn connect_authenticated_target(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
-) -> ResultType<(Stream, Vec<u8>, SessionPermit)> {
+) -> ResultType<(Stream, Vec<u8>, SessionPermit, HostAddress)> {
     retry_closed_handshake(|| {
         let direct_address = direct_address.clone();
         async move {
@@ -145,11 +147,12 @@ pub(crate) async fn connect_authenticated_target(
             // A manual address changes the destination while keeping the authorized peer identity.
             let addresses = direct_address.map_or(addresses, |address| vec![address]);
             let attempt_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
-            let (stream, key) = first_authorized_candidate(attempt_timeout, addresses, |address| {
-                connect_target(address, permit.clone())
-            })
-            .await?;
-            Ok((stream, key, permit))
+            let (address, (stream, key)) =
+                first_authorized_candidate(attempt_timeout, addresses, |address| {
+                    connect_target(address.to_string(), permit.clone())
+                })
+                .await?;
+            Ok((stream, key, permit, address))
         }
     })
     .await
@@ -181,19 +184,19 @@ fn handshake_closed(error: &Error) -> bool {
 async fn first_authorized_candidate<T, A, F>(
     attempt_timeout: u64,
     addresses: impl IntoIterator<Item = A>,
-    mut connect: impl FnMut(A) -> F,
-) -> ResultType<T>
+    mut connect: impl FnMut(&A) -> F,
+) -> ResultType<(A, T)>
 where
     F: Future<Output = ResultType<T>>,
 {
     let mut last_error = None;
     for address in addresses {
-        let result = hbb_common::timeout(attempt_timeout, connect(address))
+        let result = hbb_common::timeout(attempt_timeout, connect(&address))
             .await
             .context("Managed host address timed out")
             .and_then(|result| result);
         match result {
-            Ok(authorized) => return Ok(authorized),
+            Ok(authorized) => return Ok((address, authorized)),
             Err(error) => {
                 // A failed fallback must not hide an address awaiting the next policy refresh.
                 if handshake_closed(&error) || !last_error.as_ref().is_some_and(handshake_closed) {
@@ -206,11 +209,7 @@ where
         .unwrap_or_else(|| hbb_common::anyhow::anyhow!("No authorized host address is available")))
 }
 
-async fn connect_target(
-    address: HostAddress,
-    permit: SessionPermit,
-) -> ResultType<(Stream, Vec<u8>)> {
-    let endpoint = address.to_string();
+async fn connect_target(endpoint: String, permit: SessionPermit) -> ResultType<(Stream, Vec<u8>)> {
     let mut stream = Stream::Tcp(FramedStream::new(endpoint, None, CONNECT_TIMEOUT).await?);
     stream.set_send_timeout(CONNECT_TIMEOUT);
     stream.set_max_packet_length(4096);
@@ -280,11 +279,18 @@ mod tests {
             }
         }
 
+        let addresses = [
+            "[2001:db8::1]:21118",
+            "192.0.2.1:21118",
+            "host.example.test:21119",
+        ]
+        .map(|endpoint| HostAddress::parse(endpoint, 21118).unwrap());
         let connecting = Cell::new(false);
         let attempts = Cell::new(0);
-        let connect = |index| {
+        let connect = |address: &HostAddress| {
             let connecting = &connecting;
             let attempts = &attempts;
+            let index = addresses.iter().position(|item| item == address).unwrap();
             async move {
                 assert_eq!(attempts.replace(index + 1), index);
                 assert!(
@@ -299,19 +305,20 @@ mod tests {
                 }
             }
         };
-        let authorized = tokio::time::timeout(
+        let (address, authorized) = tokio::time::timeout(
             Duration::from_secs(2),
-            first_authorized_candidate(30, 0..3, connect),
+            first_authorized_candidate(30, addresses.iter().cloned(), connect),
         )
         .await
         .expect("an unreachable first address must not delay a valid later host")
         .unwrap();
+        assert_eq!(address, addresses[2]);
         assert_eq!(authorized, "authorized host");
     }
 
     #[tokio::test]
     async fn immediately_rejected_address_does_not_delay_the_next_authorized_host() {
-        let connect = |index| async move {
+        let connect = |&index: &i32| async move {
             if index == 0 {
                 bail!("Managed host proof required");
             }
@@ -324,12 +331,12 @@ mod tests {
         .await
         .expect("an immediate refusal must advance without waiting for the timeout")
         .unwrap();
-        assert_eq!(authorized, "authorized host");
+        assert_eq!(authorized, (1, "authorized host"));
     }
 
     #[tokio::test]
     async fn rejected_candidates_cannot_become_a_managed_connection() {
-        let connect = |_| async {
+        let connect = |_: &i32| async {
             ResultType::<()>::Err(hbb_common::anyhow::anyhow!("Managed host proof required"))
         };
         assert_eq!(
@@ -347,7 +354,7 @@ mod tests {
         let connected = retry_closed_handshake(|| {
             rounds += 1;
             let round = rounds;
-            first_authorized_candidate(500, [0, 1], move |index| async move {
+            first_authorized_candidate(500, [0, 1], move |&index| async move {
                 match (index, round) {
                     (0, 1) => Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -361,7 +368,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(connected, "primary address");
+        assert_eq!(connected, (0, "primary address"));
         assert_eq!(rounds, 2);
     }
 

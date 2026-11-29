@@ -32,6 +32,8 @@ pub use cursor::{log_cursor_render_failure, CursorShape, CursorSnapshot};
 mod direct_address;
 pub use direct_address::{direct_device, parse_direct_address};
 mod metrics;
+#[cfg(all(target_os = "linux", feature = "hwcodec"))]
+pub mod moonlight_video;
 mod frames;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod nv12;

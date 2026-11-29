@@ -389,18 +389,25 @@ impl HwRamDecoder {
         let Some(info) = info else {
             bail!("unsupported format: {:?}", format);
         };
+        Self::from_codec_info(info).inspect_err(|_| HwCodecConfig::clear(false, false))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new_software_h264() -> ResultType<Self> {
+        let info = CodecInfo::soft()
+            .h264
+            .expect("invariant: software H.264 decoder profile exists");
+        Self::from_codec_info(info)
+    }
+
+    fn from_codec_info(info: CodecInfo) -> ResultType<Self> {
         let ctx = DecodeContext {
             name: info.name.clone(),
             device_type: info.hwdevice.clone(),
             thread_count: codec_thread_num(16) as _,
         };
-        match Decoder::new(ctx) {
-            Ok(decoder) => Ok(HwRamDecoder { decoder, info }),
-            Err(_) => {
-                HwCodecConfig::clear(false, false);
-                Err(anyhow!(format!("Failed to create decoder")))
-            }
-        }
+        let decoder = Decoder::new(ctx).map_err(|_| anyhow!("Failed to create decoder"))?;
+        Ok(Self { decoder, info })
     }
     pub fn decode<'a>(&'a mut self, data: &[u8]) -> ResultType<Vec<HwRamDecoderImage<'a>>> {
         match self.decoder.decode(data) {
