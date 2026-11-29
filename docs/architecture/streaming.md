@@ -1,4 +1,16 @@
-# 串流模式
+# 原生串流
+
+## Sunshine 与 Moonlight 接入
+
+Windows、Linux 和 macOS 桌面应用提供控制及被控功能。Android、iOS 和 iPadOS 使用原生控制端。One-KVM Web 继续使用现有 WebRTC 和硬件采集链路。
+
+- Sunshine `2026.914.233613` 提供采集、编码与主机输入。XSCC 在已固定证书的回环 HTTPS 上管理 Sunshine 配对。 [主机适配器](../../crates/sunshine-host/src/lib.rs)
+- Moonlight Common C 接收流并处理客户端协议。XSCC 的桥接层由单个工作线程管理会话，将有界的 H.264 Annex B 帧交给应用。 [Moonlight 客户端接入](../../crates/moonlight-client/README.md)
+- XSCS 继续提供设备归属、共享和租约。XSCC 逐地址尝试连接，通过现有加密握手认证实际主机和控制端。Sunshine 授权补丁须将启动、恢复和待激活会话绑定到实际 TLS 请求的客户证书。授权过期或撤销时，主机同时拒绝尚未激活的会话并终止活跃串流。 [认证连接入口](../../src/management/transport.rs)
+
+回环测试已用官方 Sunshine 包、独立 Xvfb 和实际 Moonlight 引擎接收并解码 30 帧 H.264 视频。默认后端切换须完成真实客户端音视频和输入验收，覆盖授权撤销、首地址身份不符、备用地址连接以及桌面和移动平台的原生打包。
+
+## RustDesk 串流实验记录
 
 本分支以 Windows 主机与 Windows 客户端的高帧率、低延迟交互为首个目标场景。优先使用局域网直连、DXGI 采集、GPU 硬件编解码和纹理呈现。支持平台为 Windows 11 x86_64、Linux x86_64 Wayland、macOS 26 Apple Silicon、iOS/iPadOS 26 和 Android ARM64。
 
