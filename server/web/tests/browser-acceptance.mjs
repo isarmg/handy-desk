@@ -151,13 +151,22 @@ async function adminScenario(page, url) {
   await page.getByRole('link', { name: '返回实例列表' }).click();
   await page.getByRole('button', { name: '新建实例', exact: true }).click();
   await page.getByLabel('实例名称').fill(created.name);
+  const confirmedCreation = page.waitForResponse(async response =>
+    new URL(response.url()).pathname === '/api/v1/rustdesk/devices'
+    && response.request().method() === 'GET'
+    && (await response.json()).some(device => device.id === created.id));
   await page.getByRole('button', { name: '创建实例并生成密码' }).click();
+  await confirmedCreation;
   await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
   await page.getByRole('button', { name: '显示实例密码' }).click();
   await expect(page.getByText('b'.repeat(36))).toBeVisible();
   await page.getByRole('button', { name: '隐藏实例密码' }).click();
   await expect(page.getByText('b'.repeat(36))).toHaveCount(0);
-  await page.getByRole('link', { name: '返回实例列表' }).click();
+  devices = devices.filter(device => device.id !== created.id);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByText('实例不存在。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '显示实例密码' })).toHaveCount(0);
+  await page.getByRole('link', { name: '实例', exact: true }).click();
   await page.getByRole('link', { name: host.name }).click();
   const peer = page.getByRole('checkbox', { name: controller.name });
   const saveAccess = page.getByRole('button', { name: '保存控制权限' });

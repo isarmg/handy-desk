@@ -111,17 +111,12 @@ function AdminAccount({ session, onExpired }) {
 export default function AdminWorkspace({ session, onExpired }) {
   const [location, setLocation] = useState(route);
   const [creating, setCreating] = useState(false);
-  const [newDevice, setNewDevice] = useState(null);
   const [revision, setRevision] = useState(0);
-  const { data, error } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
-  const selected = data?.find(device => device.id === location.id) || (newDevice?.id === location.id ? newDevice : null);
+  const { data, error, loading } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
+  const selected = data?.find(device => device.id === location.id);
 
   useEffect(() => {
-    const onChange = () => {
-      const next = route();
-      setLocation(next);
-      if (next.page !== 'details') setNewDevice(null);
-    };
+    const onChange = () => setLocation(route());
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
@@ -141,10 +136,10 @@ export default function AdminWorkspace({ session, onExpired }) {
       </div>
       <Failure error={error} />
       {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired} onCancel={() => setCreating(false)}
-        onCreated={value => { setNewDevice(value.device); setCreating(false); window.location.hash = `details/${value.device.id}`; refresh(); }} />}
+        onCreated={value => { setCreating(false); window.location.hash = `details/${value.device.id}`; refresh(); }} />}
       {location.page === 'details' ? selected ?
-        <DeviceDetails key={selected.id} device={selected} devices={data ?? []} session={session} onExpired={onExpired} refresh={refresh} /> :
-        <p className="muted" role="status">{data === null ? '正在读取实例…' : '实例不存在。'}</p> :
+        <DeviceDetails key={selected.id} device={selected} devices={data} session={session} onExpired={onExpired} refresh={refresh} /> :
+        <p className="muted" role="status">{loading || data === null ? '正在读取实例…' : '实例不存在。'}</p> :
         data === null ? <p className="muted" role="status">正在读取实例…</p> : <DeviceTable devices={data} session={session}
           onExpired={onExpired} onRemoved={refresh} />}
     </>}
