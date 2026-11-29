@@ -1,5 +1,22 @@
 //! Device-only HTTP and authenticated management session lifecycle.
-use super::*;
+use super::WorkerState;
+use crate::{AppError, AppResult, db};
+use axum::{
+    Json,
+    extract::{
+        State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
+use std::{collections::HashSet, time::Duration};
+use tokio::time::{Instant, timeout};
+use xcss::server_cli::ContractJson;
+use xscs_protocol::{
+    Binding, ClientMessage, DeliveryMode, EnrollmentRequest, MAX_MESSAGE_BYTES, ManagerMessage,
+    PairingRequest, WEBSOCKET_SUBPROTOCOL,
+};
 
 pub(super) async fn client_access(
     State(state): State<WorkerState>,
