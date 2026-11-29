@@ -125,11 +125,6 @@ pub enum Request {
         name: String,
         addresses: Vec<HostAddress>,
     },
-    Enroll {
-        server: String,
-        authorization_code: String,
-        addresses: Vec<HostAddress>,
-    },
     Resume {},
     Unbind {},
     SetAddresses {
@@ -144,7 +139,7 @@ pub enum Request {
         host_proof: String,
     },
     Check {
-        permit: Option<SessionPermit>,
+        permit: SessionPermit,
     },
 }
 impl std::fmt::Debug for Request {
@@ -410,10 +405,9 @@ impl NativeManager {
                 Request::Target { device_id, direct } => {
                     serde_json::to_value(self.target(device_id, !direct)?).map_err(storage)?
                 }
-                Request::Check { permit } => serde_json::json!(permit.as_ref().map_or_else(
-                    || !self.configured(),
-                    |permit| self.permits(permit, InstanceRole::Controller)
-                )),
+                Request::Check { permit } => {
+                    serde_json::json!(self.permits(&permit, InstanceRole::Controller))
+                }
                 Request::Prove {
                     transcript,
                     host_proof,
@@ -433,14 +427,6 @@ impl NativeManager {
                 } => {
                     self.sign_in(&server, &username, password, &name, addresses)
                         .await?;
-                    serde_json::to_value(self.status()).map_err(storage)?
-                }
-                Request::Enroll {
-                    server,
-                    authorization_code,
-                    addresses,
-                } => {
-                    self.enroll(&server, &authorization_code, addresses).await?;
                     serde_json::to_value(self.status()).map_err(storage)?
                 }
                 Request::Resume {} => {
@@ -862,10 +848,6 @@ mod tests {
         let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
         assert!(NativeManager::open(root.clone(), Arc::new(UnavailableHost)).is_err());
         assert!(!manager.status().configured);
-        assert_eq!(
-            manager.handle(Request::Check { permit: None }).await.value,
-            Some(serde_json::json!(true))
-        );
         let origin = ServerOrigin::parse("https://example.invalid").unwrap();
         let binding = Binding {
             manager_id: uuid::Uuid::new_v4(),
@@ -888,10 +870,6 @@ mod tests {
             }))
             .await
             .unwrap();
-        assert_eq!(
-            manager.handle(Request::Check { permit: None }).await.value,
-            Some(serde_json::json!(false))
-        );
         drop(manager);
         let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
         assert_eq!(manager.installation_id, binding.installation_id);
@@ -916,10 +894,12 @@ mod tests {
         assert_eq!(
             format!(
                 "{:?}",
-                Request::Enroll {
+                Request::SignIn {
                     server: origin.as_str().into(),
-                    authorization_code: "secret".into(),
-                    addresses: Vec::new()
+                    username: "account.name".into(),
+                    password: "secret".into(),
+                    name: "Device".into(),
+                    addresses: Vec::new(),
                 }
             ),
             "ManagementRequest(<redacted>)"
@@ -928,6 +908,30 @@ mod tests {
         root.write("active.json", b"corrupt", false).unwrap();
         assert!(NativeManager::open(root, Arc::new(UnavailableHost)).is_err());
     }
+
+    #[test]
+    fn management_boundary_requires_account_sign_in() {
+        assert!(
+            serde_json::from_value::<Request>(serde_json::json!({
+                "type": "enroll",
+                "server": "https://manager.example",
+                "authorization_code": "a".repeat(36),
+                "addresses": [],
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn management_boundary_requires_session_permit() {
+        for request in [
+            serde_json::json!({"type": "check"}),
+            serde_json::json!({"type": "check", "permit": null}),
+        ] {
+            assert!(serde_json::from_value::<Request>(request).is_err());
+        }
+    }
+
     #[test]
     fn management_boundary_rejects_platform_display_commands() {
         assert!(

@@ -250,7 +250,6 @@ pub(crate) async fn rpc_owner(request: OwnerRequest) -> ResultType<serde_json::V
         OwnerRequest::Display(_)
             | OwnerRequest::Management(
                 Request::SignIn { .. }
-                    | Request::Enroll { .. }
                     | Request::Unbind { .. }
                     | Request::Resume {}
             )

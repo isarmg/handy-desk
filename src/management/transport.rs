@@ -1,7 +1,7 @@
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::{MANAGER, owner};
 use super::{Request, SessionPermit, rpc};
-use crate::client::{Client, Interface};
+use crate::client::Interface;
 use device_management::protocol::HostAddress;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use device_management::protocol::InstanceRole;
@@ -112,17 +112,6 @@ pub(crate) async fn connect(
             bail!("Only desktop sessions are available in LAN test mode");
         }
         let (stream, key, kind) = crate::test_lan::connect(peer).await?;
-        return Ok((stream, key, kind, None));
-    }
-    let unconfigured = rpc(Request::Check { permit: None })
-        .await?
-        .as_bool()
-        .context("Invalid management availability response")?;
-    if unconfigured {
-        if direct_address.is_some() || peer.starts_with("managed:") {
-            bail!("Managed authorization is unavailable");
-        }
-        let (stream, key, kind) = Client::start(peer, conn_type, interface).await?;
         return Ok((stream, key, kind, None));
     }
     if conn_type != ConnType::DEFAULT_CONN || config::is_incoming_only() {
@@ -259,11 +248,12 @@ async fn connect_target(
 }
 
 pub(crate) async fn check_controller(permit: Option<&SessionPermit>) -> bool {
-    rpc(Request::Check {
-        permit: permit.cloned(),
-    })
-    .await
-    .is_ok_and(|v| v == serde_json::Value::Bool(true))
+    let Some(permit) = permit.cloned() else {
+        return false;
+    };
+    rpc(Request::Check { permit })
+        .await
+        .is_ok_and(|v| v == serde_json::Value::Bool(true))
 }
 
 #[cfg(test)]

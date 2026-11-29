@@ -1,23 +1,23 @@
 # Windows GPUI host lifecycle
 
-The Windows host is a separately compiled application (`native-host`), installed as
-`Program Files\XSCC-Host\xscc-host.exe`. The controller is built with `live-session`.
-Renaming a controller executable does not turn it into a host.
+The Windows installer includes `native-host` support in its single executable,
+`Program Files\XSCC\xscc-desktop.exe`. It opens the controller by default. Select
+「被控设置」 or pass `--host` to configure the host with administrator approval.
 
 ## Service and configuration
 
-- `xscc-host.exe --install-service-only`: administrator-only, creates and starts the
+- `xscc-desktop.exe --install-service-only`: administrator-only, creates and starts the
   automatic LocalSystem service `XSCC Host`. An existing service must refer to the
   same installed executable and `--service` command. A conflict is an error, never
   silently replaced. The command returns nonzero on failure.
-- `xscc-host.exe --service`: Windows service dispatcher. Its existing native
+- `xscc-desktop.exe --service`: Windows service dispatcher. Its existing native
   session supervisor launches the same executable with `--server` as SYSTEM in
   the active Windows session. That process runs actual desktop capture, encoded
   transport, input, and the single management owner.
-- `xscc-host.exe`: GPUI configuration, elevated by its administrator manifest.
+- `xscc-desktop.exe --host`: GPUI host configuration, opened with administrator approval.
   It does not start a user-owned fallback manager or copy credentials into the
   interactive user's profile. If the service is absent/stopped, the UI reports it.
-- `xscc-host.exe --uninstall-service-only`: stops and deletes only a matching
+- `xscc-desktop.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
   configuration. The installer must not delete application files when this fails.
 
@@ -32,19 +32,18 @@ system account's Known Folder LocalAppData `xscc-managed` directory, with existi
 private DACL enforcement. Uninstall keeps this directory; reinstall therefore
 keeps identity. There is no second user-profile host identity.
 
-In the configuration window, enter the management HTTPS address and the host
-instance's “密码” (server authorization code). Configure up to four reachable
-IP/domain + port entries; leave them empty to report addresses from the default
-network interface. The direct listener defaults to TCP 21118. Router/NAT and
-firewall reachability are deployment requirements, and the application neither
-installs a driver nor configures a TLS reverse proxy.
+In host settings, enter the management HTTPS address, account, password, and device
+name. Enter up to four reachable IP addresses or domains, separated by commas. Each
+entry can include a port. An empty list reports addresses from the default network
+interface. The direct listener defaults to TCP 21118. Verify routing and firewall
+reachability from the controller to the host.
 
-The host refuses connections until bound. A valid current server-issued permit
-is mandatory; after scope/privacy checks, managed login goes directly into the
-native session without legacy password or approval-window fallback. Revocation
-continues through the existing permit checks. The controller never starts an
-incoming direct listener. The legacy application updater is disabled for this
-host build; updates use the dedicated host installer.
+The host refuses connections until bound. The controlled device and controller each
+have their own credentials and can sign in with the same account. A controller can
+also select a device shared with its account. The session requires a current
+server-issued permit, including when the controller supplies an IP address or
+domain manually. Permit checks also enforce revocation during the session. The host
+service owns the incoming listener.
 
 ## Verification boundary
 

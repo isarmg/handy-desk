@@ -1903,6 +1903,7 @@ mod tests {
         Data::Message(msg)
     }
 
+    #[cfg(not(feature = "managed"))]
     #[tokio::test]
     async fn non_desktop_sessions_are_rejected_before_connecting() {
         for conn_type in [

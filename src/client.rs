@@ -32,14 +32,15 @@ use crate::{
 #[cfg(not(feature = "flutter"))]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use hbb_common::tokio::sync::mpsc::UnboundedSender;
+#[cfg(any(not(feature = "managed"), not(target_os = "linux")))]
+use hbb_common::anyhow::Context;
+#[cfg(not(feature = "managed"))]
+use hbb_common::{config::CONNECT_TIMEOUT, Stream};
 use hbb_common::{
     allow_err,
-    anyhow::{anyhow, Context},
+    anyhow::anyhow,
     bail,
-    config::{
-        self, Config, LocalConfig, PeerConfig, PeerInfoSerde, Resolution,
-        CONNECT_TIMEOUT,
-    },
+    config::{self, Config, LocalConfig, PeerConfig, PeerInfoSerde, Resolution},
     get_version_number, log,
     protobuf::{Message as _, MessageField},
     rand,
@@ -53,7 +54,7 @@ use hbb_common::{
         },
         time::{Duration, Instant},
     },
-    ResultType, Stream,
+    ResultType,
 };
 use base::{
     config::keys,
@@ -144,7 +145,9 @@ lazy_static::lazy_static! {
 }
 
 pub(crate) use base::direct_transport::client::{normalize_direct_endpoint, DIRECT_PORT};
-use base::direct_transport::client::{connect_handshake, load_direct_identity, persist_direct_identity};
+#[cfg(not(feature = "managed"))]
+use base::direct_transport::client::connect_handshake;
+use base::direct_transport::client::{load_direct_identity, persist_direct_identity};
 
 fn direct_identity_path(endpoint: &str) -> std::path::PathBuf {
     Config::path("direct-identities").join(format!("{:x}", Sha256::digest(endpoint.as_bytes())))
@@ -155,6 +158,7 @@ impl Client {
     const CLIENT_CLIPBOARD_NAME: &'static str = "client-clipboard";
 
     /// Open only a direct TCP transport, then require an encrypted identity handshake.
+    #[cfg(not(feature = "managed"))]
     pub async fn start(
         peer: &str,
         conn_type: ConnType,
@@ -2949,7 +2953,7 @@ pub fn handle_login_error(
 /// * `lc` - Login config.
 /// * `hash` - Hash sent by peer.
 /// * `interface` - [`Interface`] for sending data.
-/// * `peer` - [`Stream`] for communicating with peer.
+/// * `peer` - [`SessionTransport`] for communicating with peer.
 pub async fn handle_hash(
     lc: Arc<RwLock<LoginConfigHandler>>,
     password_preset: &str,
@@ -3081,7 +3085,7 @@ fn try_get_password_from_personal_ab(lc: Arc<RwLock<LoginConfigHandler>>, passwo
 /// * `os_username` - OS username.
 /// * `os_password` - OS password.
 /// * `password` - Password.
-/// * `peer` - [`Stream`] for communicating with peer.
+/// * `peer` - [`SessionTransport`] for communicating with peer.
 async fn send_login(
     lc: Arc<RwLock<LoginConfigHandler>>,
     os_username: String,
@@ -3105,7 +3109,7 @@ async fn send_login(
 /// * `os_password` - OS password.
 /// * `password` - Password.
 /// * `remember` - Whether to remember password.
-/// * `peer` - [`Stream`] for communicating with peer.
+/// * `peer` - [`SessionTransport`] for communicating with peer.
 pub async fn handle_login_from_ui(
     lc: Arc<RwLock<LoginConfigHandler>>,
     os_username: String,
