@@ -167,6 +167,7 @@ pub(crate) struct Enrollment<'a> {
 struct PreviousDevice {
     device_id: String,
     role: String,
+    name: String,
     credential_hash: Option<Vec<u8>>,
     revoked_at_micros: Option<i64>,
 }
@@ -183,7 +184,7 @@ pub(crate) async fn enroll(
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let previous: Option<PreviousDevice> = sqlx::query_as(
-        "SELECT d.device_id,d.role,d.credential_hash,d.revoked_at_micros FROM account_devices a \
+        "SELECT d.device_id,d.role,d.name,d.credential_hash,d.revoked_at_micros FROM account_devices a \
          JOIN devices d USING(device_id) WHERE a.account_id=? AND a.installation_id=?",
     )
     .bind(account_id)
@@ -229,6 +230,21 @@ pub(crate) async fn enroll(
             audit(
                 &mut tx,
                 "account.device.enroll",
+                &previous.device_id,
+                account_id,
+                None,
+            )
+            .await?;
+        } else if previous.name != value.name {
+            sqlx::query("UPDATE devices SET name=?,updated_at_micros=? WHERE device_id=?")
+                .bind(value.name)
+                .bind(now)
+                .bind(&previous.device_id)
+                .execute(&mut *tx)
+                .await?;
+            audit(
+                &mut tx,
+                "device.rename",
                 &previous.device_id,
                 account_id,
                 None,

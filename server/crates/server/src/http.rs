@@ -1008,6 +1008,35 @@ mod tests {
             private_host
         );
 
+        let renamed = request(
+            &app,
+            Method::POST,
+            "/xscc/v4/account/enroll",
+            None,
+            Some(json!({
+                "username": "alice",
+                "password": "long account password",
+                "role": "controlled",
+                "name": "Office host",
+                "installation_id": host_policy.binding.installation_id,
+                "credential": host_token,
+            })),
+        )
+        .await;
+        assert_eq!(
+            renamed,
+            (
+                StatusCode::OK,
+                serde_json::to_value(&host_policy.binding).unwrap()
+            )
+        );
+        let refreshed = policy(&app, &bob_controller_token).await;
+        assert_eq!(refreshed.peers[0].name, "Office host");
+        assert_eq!(
+            refreshed.peers[0].session_key,
+            bob_policy.peers[0].session_key
+        );
+
         let removed = request(
             &app,
             Method::PUT,
