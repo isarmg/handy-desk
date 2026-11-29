@@ -19,6 +19,11 @@ def api(endpoint, **parameters):
     return json.loads(subprocess.check_output(arguments, text=True))
 
 
+def sha256_file(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
 def expected_artifacts(version, sha):
     return {
         'gpui-windows-beta.yml': {
@@ -169,7 +174,7 @@ def verify_checksums(directory):
             file = directory / name
             if Path(name).name != name or not file.is_file():
                 raise ValueError(f'Invalid checksum target: {name}')
-            if hashlib.sha256(file.read_bytes()).hexdigest() != match[1].lower():
+            if sha256_file(file) != match[1].lower():
                 raise ValueError(f'Checksum mismatch: {name}')
 
 
@@ -207,7 +212,7 @@ def collect(repo, sha, version, output):
                 archive = temporary / 'artifact.zip'
                 with archive.open('wb') as stream:
                     subprocess.run(['gh', 'api', f'repos/{repo}/actions/artifacts/{artifact["id"]}/zip'], stdout=stream, check=True)
-                digest = 'sha256:' + hashlib.sha256(archive.read_bytes()).hexdigest()
+                digest = 'sha256:' + sha256_file(archive)
                 if artifact.get('digest') != digest:
                     raise ValueError(f'Artifact archive digest mismatch: {name}')
                 directory = temporary / 'files'
@@ -224,7 +229,7 @@ def collect(repo, sha, version, output):
             provenance.append({'artifact': name, 'id': artifact['id'], 'digest': digest, 'run': run['html_url'], 'source_sha': sha, 'native_job_ids': native_jobs})
     (output / 'release-provenance.json').write_text(json.dumps({'source_sha': sha, 'version': version, 'artifacts': provenance}, indent=2) + '\n')
     files = sorted(output.iterdir())
-    (output / 'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n' for file in files))
+    (output / 'SHA256SUMS').write_text(''.join(f'{sha256_file(file)}  {file.name}\n' for file in files))
     print(f'Collected {len(provenance)} source-matched native candidates, {len(files) + 1} release assets')
 
 

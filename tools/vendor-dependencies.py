@@ -151,7 +151,7 @@ def export(scope, output):
             raise ValueError("the exported package checksums differ from Cargo.lock")
         if reachable(workspaces, config) != graph:
             raise ValueError("the supported build graph changed after pruning")
-        if locked_inventory(workspaces)[0] != lockfiles:
+        if any(digest(ROOT / path) != checksum for path, checksum in lockfiles.items()):
             raise ValueError("a Cargo lockfile changed while exporting dependencies")
         (bundle / "VENDOR.json").write_text(json.dumps({
             "lockfiles": lockfiles, "workspaces": workspaces, "packages": catalog,

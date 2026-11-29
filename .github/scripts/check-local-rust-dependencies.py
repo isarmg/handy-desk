@@ -25,8 +25,7 @@ def index_file(name):
 
 def locked_packages():
     locks = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-         "--", "*Cargo.lock", ":(exclude)server/**"], cwd=ROOT
+        ["git", "ls-files", "-z", "--", "*Cargo.lock", ":(exclude)server/**"], cwd=ROOT
     ).decode().split("\0")
     packages = {}
     for lock in sorted(set(filter(None, locks))):
