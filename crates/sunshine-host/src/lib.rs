@@ -2,6 +2,7 @@
 //! The managed API is implemented in `vendor/sunshine/src/confighttp.cpp`.
 //! Provision the peer leaf certificate locally. Rustls verifies the TLS handshake signature.
 
+pub mod identity;
 pub mod stream_control;
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode, header::HeaderValue, redirect};

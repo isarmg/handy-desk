@@ -179,6 +179,11 @@ pub struct NativeManager {
     _lock: File,
 }
 impl NativeManager {
+    /// Protected storage for credentials owned by this application installation.
+    pub fn private_directory(&self) -> &PrivateDirectory {
+        &self.root
+    }
+
     pub fn open(root: PrivateDirectory, host: Arc<dyn NativeHost>) -> Result<Arc<Self>> {
         let identity = host.identity();
         if cfg!(any(target_os = "android", target_os = "ios"))

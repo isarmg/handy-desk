@@ -147,6 +147,8 @@ int xscc_moonlight_pointer_button(uint8_t button, bool pressed) {
         case 0: moonlight_button = BUTTON_LEFT; break;
         case 1: moonlight_button = BUTTON_MIDDLE; break;
         case 2: moonlight_button = BUTTON_RIGHT; break;
+        case 3: moonlight_button = BUTTON_X1; break;
+        case 4: moonlight_button = BUTTON_X2; break;
         default: return LI_ERR_UNSUPPORTED;
     }
     return LiSendMouseButtonEvent(pressed ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, moonlight_button);

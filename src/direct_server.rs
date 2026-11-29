@@ -8,6 +8,7 @@ use hbb_common::{
     log, sleep, tokio,
 };
 
+#[cfg(not(feature = "gpui-host"))]
 use crate::server::{check_zombie, new as new_server, ConnectionMeta, ServerPtr};
 
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -31,15 +32,18 @@ impl DirectServer {
         if crate::platform::is_installed() && crate::is_server() {
             crate::updater::start_auto_update();
         }
-        check_zombie();
-        let server = new_server();
-        #[cfg(not(target_os = "ios"))]
-        std::thread::spawn(move || {
-            allow_err!(super::lan::start_listening());
-        });
-        scrap::codec::test_av1();
-
-        direct_server(server).await;
+        #[cfg(feature = "gpui-host")]
+        direct_server().await;
+        #[cfg(not(feature = "gpui-host"))]
+        {
+            check_zombie();
+            let server = new_server();
+            std::thread::spawn(move || {
+                allow_err!(super::lan::start_listening());
+            });
+            scrap::codec::test_av1();
+            direct_server(server).await;
+        }
     }
 }
 
@@ -55,37 +59,44 @@ pub fn direct_server_running() -> bool {
     DIRECT_SERVER_RUNNING.load(Ordering::Acquire)
 }
 
-async fn direct_server(server: ServerPtr) {
+pub(crate) fn host_listening_disabled() -> bool {
+    config::is_outgoing_only()
+        || config::is_disable_tcp_listen()
+        || Config::get_bool_option("stop-service")
+        || crate::platform::installing_service()
+}
+
+async fn direct_server(#[cfg(not(feature = "gpui-host"))] server: ServerPtr) {
     let mut listener = None;
-    #[cfg(feature = "udp-media")]
-    let mut _udp_listener = None;
+    #[cfg(all(not(feature = "gpui-host"), feature = "udp-media"))]
+    let mut udp_listener = None;
     let mut port = 0;
     loop {
-        #[cfg(feature = "udp-media")]
-        if _udp_listener
+        #[cfg(all(not(feature = "gpui-host"), feature = "udp-media"))]
+        if udp_listener
             .as_ref()
             .is_some_and(xscc_session_transport::host::HostListener::is_finished)
         {
             log::warn!("Restarting direct listener after UDP media receive task stopped");
             listener = None;
-            _udp_listener = None;
+            udp_listener = None;
             DIRECT_SERVER_RUNNING.store(false, Ordering::Release);
         }
-        let disabled = config::is_outgoing_only()
-            || config::is_disable_tcp_listen()
-            || Config::get_bool_option("stop-service")
-            || crate::platform::installing_service();
+        let disabled = host_listening_disabled();
         let requested_port = get_direct_port();
         let restarted = RESTART_REQUESTED.swap(false, Ordering::SeqCst);
         if disabled || port != requested_port || restarted {
             listener = None;
-            #[cfg(feature = "udp-media")]
+            #[cfg(all(not(feature = "gpui-host"), feature = "udp-media"))]
             {
-                _udp_listener = None;
+                udp_listener = None;
             }
             DIRECT_SERVER_RUNNING.store(false, Ordering::Release);
         }
         if disabled {
+            #[cfg(feature = "gpui-host")]
+            crate::management::sunshine_host::stop().await;
+            #[cfg(not(feature = "gpui-host"))]
             server.write().unwrap().close_connections();
             sleep(1.).await;
             continue;
@@ -94,7 +105,18 @@ async fn direct_server(server: ServerPtr) {
             port = requested_port;
             match hbb_common::tcp::listen_any(port).await {
                 Ok(bound) => {
-                    #[cfg(feature = "udp-media")]
+                    #[cfg(feature = "gpui-host")]
+                    if let Err(error) = crate::management::sunshine_host::ready().await {
+                        hbb_common::throttled_log!(
+                            std::time::Duration::from_secs(60),
+                            error,
+                            "Unable to start Sunshine media host: {error:#}"
+                        );
+                        drop(bound);
+                        sleep(1.).await;
+                        continue;
+                    }
+                    #[cfg(all(not(feature = "gpui-host"), feature = "udp-media"))]
                     match xscc_session_transport::host::bind(port) {
                         Ok(udp) => {
                             match udp.local_addr() {
@@ -105,7 +127,7 @@ async fn direct_server(server: ServerPtr) {
                                     log::warn!("Unable to inspect UDP listener address: {error}")
                                 }
                             }
-                            _udp_listener = Some(udp);
+                            udp_listener = Some(udp);
                         }
                         Err(error) => {
                             hbb_common::throttled_log!(
@@ -148,22 +170,29 @@ async fn direct_server(server: ServerPtr) {
                         continue;
                     }
                 };
+                #[cfg(not(feature = "gpui-host"))]
                 let server = server.clone();
-                let media_registration = _udp_listener
+                #[cfg(all(not(feature = "gpui-host"), feature = "udp-media"))]
+                let media_registration = udp_listener
                     .as_ref()
                     .map(|listener| listener.registration());
                 tokio::spawn(async move {
-                    if let Err(err) = crate::server::create_tcp_connection(
+                    let stream = hbb_common::Stream::from(stream, local_addr);
+                    #[cfg(feature = "gpui-host")]
+                    let result = crate::management::sunshine_session::serve(stream, addr).await;
+                    #[cfg(not(feature = "gpui-host"))]
+                    let result = crate::server::create_tcp_connection(
                         server,
-                        hbb_common::Stream::from(stream, local_addr),
+                        stream,
                         addr,
                         ConnectionMeta {
+                            #[cfg(feature = "udp-media")]
                             media_registration,
                             ..Default::default()
                         },
                     )
-                    .await
-                    {
+                    .await;
+                    if let Err(err) = result {
                         hbb_common::throttled_log!(
                             std::time::Duration::from_secs(60),
                             warn,

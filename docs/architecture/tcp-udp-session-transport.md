@@ -1,9 +1,8 @@
 # TCP management and UDP media
 
-The native product enables `udp-media` through `gpui-session` on Windows,
-Linux, macOS, Android and iOS. QUIC has been removed.
-The implementation is owned by `crates/session-transport`; all native rates and
-applications use the same sender and transport lifecycle.
+One-KVM native sessions and explicit LAN diagnostics use the transport in
+`crates/session-transport`. XSCC desktop and mobile sessions to XSCC hosts use
+Sunshine and Moonlight. [Native streaming](streaming.md)
 
 ## Network layout
 

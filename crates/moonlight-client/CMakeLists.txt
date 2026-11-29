@@ -1,8 +1,13 @@
 cmake_minimum_required(VERSION 3.16)
 project(xscc_moonlight_client LANGUAGES C)
 
-find_package(OpenSSL 1.0.2 REQUIRED COMPONENTS Crypto)
-file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/libcrypto-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:OpenSSL::Crypto>")
+if(NOT EXISTS "${XSCC_OPENSSL_INCLUDE_DIR}/openssl/crypto.h")
+    message(FATAL_ERROR "Moonlight needs the target OpenSSL headers provided by Cargo")
+endif()
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL XSCC_TARGET_SYSTEM)
+    message(FATAL_ERROR "CMake is targeting ${CMAKE_SYSTEM_NAME}; Cargo needs ${XSCC_TARGET_SYSTEM}")
+endif()
 
 set(BUILD_SHARED_LIBS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

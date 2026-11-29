@@ -47,10 +47,10 @@ impl Pending {
     }
 }
 
-pub(super) struct AudioSender(Arc<AudioQueue>);
+pub(crate) struct AudioSender(Arc<AudioQueue>);
 
 impl AudioSender {
-    pub(super) fn set_format(&self, format: AudioFormat) {
+    pub(crate) fn set_format(&self, format: AudioFormat) {
         let mut pending = self.0.pending.lock().unwrap();
         pending.frames.clear();
         pending.discontinuity = false;
@@ -58,7 +58,7 @@ impl AudioSender {
         self.0.ready.notify_one();
     }
 
-    pub(super) fn push(&self, frame: AudioFrame) {
+    pub(crate) fn push(&self, frame: AudioFrame) {
         self.push_at(frame, Instant::now());
     }
 

@@ -141,7 +141,7 @@ pub(super) fn supported(format: CodecFormat) -> bool {
         .is_some_and(|codec| unsafe { VTIsHardwareDecodeSupported(codec.id()) })
 }
 
-pub(super) struct Decoder {
+pub struct Decoder {
     codec: Codec,
     parameters: [Vec<u8>; 3],
     sample: Vec<u8>,
@@ -150,7 +150,7 @@ pub(super) struct Decoder {
 }
 
 impl Decoder {
-    pub(super) fn new(format: CodecFormat) -> Option<Self> {
+    pub fn new(format: CodecFormat) -> Option<Self> {
         let codec = Codec::from_format(format)?;
         supported(format).then(|| Self {
             codec,
@@ -164,46 +164,48 @@ impl Decoder {
     pub(super) fn decode(&mut self, frames: &EncodedVideoFrames) -> ResultType<bool> {
         self.output = None;
         for picture in &frames.frames {
-            self.sample.clear();
-            let mut has_picture = false;
-            let mut format_changed = false;
-            let units = annex_b::units(&picture.data)
-                .ok_or_else(|| anyhow!("Missing H.26x Annex B start code"))?;
-            for nal in units {
-                let kind = self.codec.unit_kind(nal)?;
-                if let Some(index) = self.codec.parameter_set(kind) {
-                    if self.parameters[index] != nal {
-                        self.parameters[index].clear();
-                        self.parameters[index].extend_from_slice(nal);
-                        format_changed = true;
-                    }
-                    continue;
-                }
-                self.sample
-                    .extend_from_slice(&u32::try_from(nal.len())?.to_be_bytes());
-                self.sample.extend_from_slice(nal);
-                has_picture |= self.codec.picture(kind);
-            }
-            if format_changed {
-                self.session = None;
-            }
-            if !has_picture {
-                continue;
-            }
-            if self.session.is_none() {
-                self.session = Some(Session::new(
-                    self.codec.format_description(&self.parameters)?,
-                )?);
-            }
-            let session = self
-                .session
-                .as_ref()
-                .expect("VideoToolbox session was initialized");
-            if let Some(surface) = session.decode(&self.sample, picture.pts)? {
+            if let Some(surface) = self.decode_access_unit(&picture.data, picture.pts)? {
                 self.output = Some(surface);
             }
         }
         Ok(self.output.is_some())
+    }
+
+    pub fn decode_access_unit(&mut self, annex_b: &[u8], pts_ms: i64) -> ResultType<Option<Surface>> {
+        self.sample.clear();
+        let mut has_picture = false;
+        let mut format_changed = false;
+        let units = annex_b::units(annex_b).ok_or_else(|| anyhow!("Missing H.26x Annex B start code"))?;
+        for nal in units {
+            let kind = self.codec.unit_kind(nal)?;
+            if let Some(index) = self.codec.parameter_set(kind) {
+                if self.parameters[index] != nal {
+                    self.parameters[index].clear();
+                    self.parameters[index].extend_from_slice(nal);
+                    format_changed = true;
+                }
+                continue;
+            }
+            self.sample
+                .extend_from_slice(&u32::try_from(nal.len())?.to_be_bytes());
+            self.sample.extend_from_slice(nal);
+            has_picture |= self.codec.picture(kind);
+        }
+        if format_changed {
+            self.session = None;
+        }
+        if !has_picture {
+            return Ok(None);
+        }
+        if self.session.is_none() {
+            self.session = Some(Session::new(
+                self.codec.format_description(&self.parameters)?,
+            )?);
+        }
+        self.session
+            .as_ref()
+            .expect("invariant: VideoToolbox session initialized above")
+            .decode(&self.sample, pts_ms)
     }
 
     pub(super) fn take_surface(&mut self) -> Option<Surface> {

@@ -76,7 +76,16 @@ pub struct Remote<T: InvokeUiSession> {
     chroma: Arc<RwLock<Option<Chroma>>>,
     sent_close_reason: bool,
     cursor_dedupe: CursorDedupe,
+    #[cfg(feature = "managed")]
+    managed_connection: Option<ManagedConnection>,
 }
+
+#[cfg(feature = "managed")]
+pub(crate) type ManagedConnection = (
+    hbb_common::stream::Stream,
+    Vec<u8>,
+    crate::management::SessionPermit,
+);
 
 #[derive(Default)]
 struct ParsedPeerInfo {
@@ -121,7 +130,14 @@ impl<T: InvokeUiSession> Remote<T> {
             chroma: Default::default(),
             sent_close_reason: false,
             cursor_dedupe: Default::default(),
+            #[cfg(feature = "managed")]
+            managed_connection: None,
         }
+    }
+
+    #[cfg(feature = "gpui-session")]
+    pub(crate) fn use_managed_connection(&mut self, connection: ManagedConnection) {
+        self.managed_connection = Some(connection);
     }
 
     pub async fn io_loop(&mut self, round: u32) {
@@ -152,14 +168,18 @@ impl<T: InvokeUiSession> Remote<T> {
         let conn_type = self.handler.lc.read().unwrap().conn_type;
 
         #[cfg(feature = "managed")]
-        let (result, managed_permit) = match crate::management::connect(
-            &self.handler.get_id(),
-            self.handler.direct_address.clone(),
-            conn_type,
-            self.handler.clone(),
-        )
-        .await
-        {
+        let connection = match self.managed_connection.take() {
+            Some((stream, key, permit)) => Ok((stream, key, "TCP", Some(permit))),
+            None => crate::management::connect(
+                &self.handler.get_id(),
+                self.handler.direct_address.clone(),
+                conn_type,
+                self.handler.clone(),
+            )
+            .await,
+        };
+        #[cfg(feature = "managed")]
+        let (result, managed_permit) = match connection {
             Ok((stream, key, kind, permit)) => {
                 (Ok((SessionTransport::from(stream), key, kind)), permit)
             }

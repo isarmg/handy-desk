@@ -13,6 +13,7 @@
 #endif
 
 // standard includes
+#include <cstdlib>
 #include <fcntl.h>
 #include <ifaddrs.h>
 
@@ -103,6 +104,9 @@ namespace platf {
   }
 
   fs::path appdata() {
+    if (const auto *profile = std::getenv("XSCC_SUNSHINE_PROFILE"); profile && *profile) {
+      return fs::path {profile};
+    }
     const char *homedir;
     if ((homedir = getenv("HOME")) == nullptr) {
       homedir = getpwuid(geteuid())->pw_dir;

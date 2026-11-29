@@ -32,8 +32,9 @@ pub use cursor::{log_cursor_render_failure, CursorShape, CursorSnapshot};
 mod direct_address;
 pub use direct_address::{direct_device, parse_direct_address};
 mod metrics;
-#[cfg(all(target_os = "linux", feature = "hwcodec"))]
-pub mod moonlight_video;
+mod moonlight_input;
+mod moonlight_session;
+mod moonlight_video;
 mod frames;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod nv12;
@@ -145,12 +146,12 @@ fn mobile_pointer_permitted(enabled: bool, input: &InputCommand) -> bool {
 
 #[cfg(any(test, all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session")))]
 fn mobile_keyboard_permitted(enabled: bool, platform: &str, input: &InputCommand) -> bool {
-    if !enabled || !matches!(platform, "Mac OS" | "Windows" | "Linux") { return false; }
+    if !enabled || !matches!(platform, "Mac OS" | "Windows" | "Linux" | "Moonlight") { return false; }
     let InputCommand::Key(event) = input else { return false; };
     if event.down || event.mode.enum_value() != Ok(KeyboardMode::Legacy) { return false; }
     if !event.modifiers.is_empty() {
         // These hosts release one-shot modifiers inside the same input operation.
-        if !matches!(platform, "Windows" | "Linux") || !event.press || event.modifiers.len() > 4 {
+        if !matches!(platform, "Windows" | "Linux" | "Moonlight") || !event.press || event.modifiers.len() > 4 {
             return false;
         }
         let mut seen = 0;
@@ -319,6 +320,7 @@ pub enum SessionEvent {
 }
 
 struct Mailbox {
+    moonlight: bool,
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     platform: RwLock<String>,
     frame: ArrayQueue<Frame>,
@@ -340,6 +342,7 @@ struct Mailbox {
 impl Default for Mailbox {
     fn default() -> Self {
         Self {
+            moonlight: false,
             #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
             platform: RwLock::new(String::new()),
             // Hardware decoder output can arrive in pairs between two UI vsyncs.
@@ -447,6 +450,9 @@ impl SessionHandle {
         use crate::client::Interface as _;
 
         let mailbox = &self.session.ui_handler.0;
+        if mailbox.moonlight {
+            return;
+        }
         let (previous, active_display) = {
             let monitors = mailbox.monitors.read().unwrap();
             let active = (!mailbox.closed.load(Ordering::Acquire)
@@ -568,27 +574,30 @@ impl SessionHandle {
             && !mailbox.closed.load(Ordering::Acquire)
             && mailbox.keyboard.load(Ordering::Acquire)
             && mailbox.monitors.read().unwrap().pending.is_none()
-            && matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows" | "Linux")
+            && (mailbox.moonlight || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows" | "Linux"))
     }
 
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     pub fn native_unicode_supported(&self) -> bool {
-        matches!(self.session.ui_handler.0.platform.read().unwrap().as_str(), "Mac OS" | "Windows")
+        let mailbox = &self.session.ui_handler.0;
+        mailbox.moonlight || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows")
     }
 
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     pub fn common_shortcuts_supported(&self) -> bool {
         self.keyboard_input_allowed()
-            && matches!(self.session.ui_handler.0.platform.read().unwrap().as_str(), "Windows" | "Linux")
+            && (self.session.ui_handler.0.moonlight || matches!(self.session.ui_handler.0.platform.read().unwrap().as_str(), "Windows" | "Linux"))
     }
 
     pub fn send_input(&self, input: InputCommand) -> ResultType<()> {
         #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
         {
             let config = self.session.lc.read().unwrap();
+            let mailbox = &self.session.ui_handler.0;
+            let platform = mailbox.platform.read().unwrap();
             if !mobile_pointer_permitted(config.mobile_touch_enabled, &input)
                 && !mobile_keyboard_permitted(config.mobile_keyboard_enabled,
-                    &self.session.ui_handler.0.platform.read().unwrap(), &input) {
+                    if mailbox.moonlight { "Moonlight" } else { &platform }, &input) {
                 bail!("Mobile input capability or target text support does not permit this command");
             }
         }
@@ -671,6 +680,12 @@ impl SessionHandle {
         let mailbox = &self.session.ui_handler.0;
         if !mailbox.connected.load(Ordering::Acquire) || mailbox.closed.load(Ordering::Acquire) {
             bail!("Session is not connected");
+        }
+        if mailbox.moonlight {
+            if target != TargetFps::FPS_60 {
+                bail!("This stream runs at 60 FPS");
+            }
+            return Ok(());
         }
         let sender = self.session.sender.read().unwrap();
         let Some(sender) = sender.as_ref() else {

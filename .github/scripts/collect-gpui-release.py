@@ -53,6 +53,7 @@ def required_native_jobs(workflow):
             'Compile and test test-only IP role', 'Build standalone executable',
             'Prepare and verify final application manifest',
             'Smoke test release CLI and bounded hardware codec probe',
+            'Build vendored Windows Sunshine host',
             'Assemble unsigned packages and integrity manifest',
         )
         return {
@@ -80,7 +81,10 @@ def required_native_jobs(workflow):
                   'Record candidate provenance and validation limits')
         jobs = {}
         for platform in ('linux', 'macos'):
-            steps = common + (f'Package and smoke-test unpacked {"Linux executable" if platform == "linux" else "macOS application"}',)
+            steps = common + (
+                'Build vendored Linux Sunshine host' if platform == 'linux' else 'Build vendored macOS Sunshine host bundle',
+                f'Package and smoke-test unpacked {"Linux executable" if platform == "linux" else "macOS application"}',
+            )
             if platform == 'macos':
                 steps += ('Verify native Apple Silicon and macOS 26 SDK', 'Test macOS packaging validation')
             else:

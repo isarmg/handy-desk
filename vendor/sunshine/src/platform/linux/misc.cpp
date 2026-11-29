@@ -277,6 +277,9 @@ namespace platf {
    * @return The path of the appdata directory that should be used.
    */
   fs::path appdata() {
+    if (std::string profile; lizardbyte::common::get_env("XSCC_SUNSHINE_PROFILE", profile) && !profile.empty()) {
+      return fs::path {profile};
+    }
     static std::once_flag migration_flag;
     static fs::path config_path;
 

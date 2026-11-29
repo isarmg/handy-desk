@@ -392,7 +392,17 @@ impl HwRamDecoder {
         Self::from_codec_info(info).inspect_err(|_| HwCodecConfig::clear(false, false))
     }
 
-    #[cfg(target_os = "linux")]
+    /// Open H.264 for a stream which requires that codec even without hardware support.
+    pub fn new_preferred_h264() -> ResultType<Self> {
+        let Some(info) = Self::try_get(CodecFormat::H264) else {
+            return Self::new_software_h264();
+        };
+        Self::from_codec_info(info).or_else(|hardware_error| {
+            log::warn!("H.264 hardware decoding unavailable, using software: {hardware_error}");
+            Self::new_software_h264().context(hardware_error)
+        })
+    }
+
     pub fn new_software_h264() -> ResultType<Self> {
         let info = CodecInfo::soft()
             .h264

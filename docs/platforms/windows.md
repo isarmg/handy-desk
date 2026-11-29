@@ -19,10 +19,14 @@ Windows 管理员提示。两个模式各自保存设备凭据，可使用同一
 ## Scope / 范围
 
 The `GPUI Windows beta candidates` workflow builds `apps/desktop` for
-`x86_64-pc-windows-msvc` with `native-host-vram` and packages a single
-`xscc-desktop.exe`. The application includes a controller and host settings.
-Native libraries use the root vcpkg manifest and pinned revision. Actual codec
-capability depends on the device.
+`x86_64-pc-windows-msvc` with `native-host-vram` and packages
+`xscc-desktop.exe` with its embedded `sunshine/sunshine.exe` host process.
+The desktop application includes the controller and host settings.
+Native controller libraries use the root vcpkg manifest and pinned revision.
+The vendored Sunshine build includes its required Windows capture shaders and
+the installer scopes firewall rules to the two programs. Across routed networks,
+use the configured XSCC direct TCP port (default 21118) and the Sunshine ports
+TCP 47984 and 48010 plus UDP 47998–48000. Codec availability depends on the device.
 
 The presentation path transfers ownership of decoded packed BGRA8 pixels to
 GPUI, compacts padded rows only when needed, and reuses same-size DirectX atlas

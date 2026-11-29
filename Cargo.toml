@@ -25,7 +25,7 @@ flutter = ["flutter_rust_bridge"]
 default = ["use_dasp", "gpui-mobile-session"]
 managed = ["dep:xscc-native-management"]
 udp-media = ["managed", "base/udp-media"]
-gpui-session = ["managed", "udp-media"]
+gpui-session = ["managed", "udp-media", "dep:sunshine-host", "dep:xscc-moonlight-client", "dep:rustls-pki-types"]
 gpui-mobile-session = ["gpui-session"]
 gpui-host = ["gpui-session", "dep:objc2", "dep:objc2-foundation"]
 test-lan-direct = ["gpui-session"]
@@ -50,6 +50,9 @@ xscc-session-model = { path = "crates/session-model" }
 async-trait = "0.1"
 device-management = { path = "crates/management" }
 xscc-native-management = { path = "crates/native-management", optional = true }
+sunshine-host = { path = "crates/sunshine-host", optional = true }
+xscc-moonlight-client = { path = "crates/moonlight-client", optional = true }
+rustls-pki-types = { version = "1", optional = true }
 scrap = { path = "libs/scrap" }
 hbb_common = { path = "libs/hbb_common" }
 base = { path = "libs/base" }
@@ -85,6 +88,7 @@ fon = "0.6"
 shutdown_hooks = "0.1"
 totp-rs = { version = "5.4", default-features = false, features = ["gen_secret", "otpauth"] }
 reqwest = { version = "0.12", features = ["blocking", "json", "native-tls", "rustls-tls", "rustls-tls-native-roots", "gzip", "zstd"], default-features=false }
+zeroize = "1.9.1"
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 default-net = "0.14"
@@ -95,7 +99,6 @@ cpal = { path = "vendor/platform/audio-device-io" }
 ringbuf = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-zeroize = "1.9.1"
 mac_address = "1.1"
 sys-locale = "0.3"
 enigo = { path = "libs/enigo", features = [ "with_serde" ] }
@@ -221,7 +224,7 @@ block = "0.1"
 
 [workspace]
 resolver = "3"
-members = ["crates/native-ui", "crates/session-model", "crates/session-transport", "libs/hardware-video-codecs", "apps/desktop", "apps/mobile", "crates/native-management", "crates/management", "crates/sunshine-host", "libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/windows-display-control", "libs/portable"]
+members = ["crates/native-ui", "crates/session-model", "crates/session-transport", "libs/hardware-video-codecs", "apps/desktop", "apps/mobile", "crates/native-management", "crates/management", "crates/sunshine-host", "crates/moonlight-client", "libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/windows-display-control", "libs/portable"]
 exclude = ["vendor/gpui", "vendor/platform", "one-kvm", "server"]
 
 [patch.crates-io]

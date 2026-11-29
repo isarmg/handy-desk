@@ -2468,7 +2468,7 @@ fn start_video_thread<F, T>(
     });
 }
 
-fn start_audio_thread() -> audio_queue::AudioSender {
+pub(crate) fn start_audio_thread() -> audio_queue::AudioSender {
     use audio_queue::{AudioItem, AudioQueue};
     let (audio_sender, audio_receiver) = AudioQueue::new();
     std::thread::spawn(move || {

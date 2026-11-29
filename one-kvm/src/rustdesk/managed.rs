@@ -2,7 +2,9 @@
 use super::crypto::SigningKeyPair;
 use anyhow::{bail, Context};
 use hbb_common::Stream;
-use one_kvm_management::{nonce, ManagedKvm, SessionPermit, Transcript, WireMessage};
+use one_kvm_management::{
+    nonce, ManagedKvm, SessionBackend, SessionPermit, Transcript, WireMessage,
+};
 use std::{sync::Arc, time::Duration};
 
 const PROOF_LIMIT: usize = 4096;
@@ -66,7 +68,13 @@ pub async fn accept(
         if !manager.native_permits(&transcript.permit) {
             bail!("authorization expired");
         }
-        send(&mut stream, &WireMessage::Accepted {}).await?;
+        send(
+            &mut stream,
+            &WireMessage::Accepted {
+                backend: SessionBackend::OneKvm,
+            },
+        )
+        .await?;
         Ok((stream, transcript.permit))
     })
     .await
@@ -93,10 +101,19 @@ mod tests {
         let key = hbb_common::sodiumoxide::crypto::secretbox::Key([0x39; 32]);
         controller.set_key(key.clone());
         host.set_key(key);
-        send(&mut host, &WireMessage::Accepted {}).await.unwrap();
+        send(
+            &mut host,
+            &WireMessage::Accepted {
+                backend: SessionBackend::OneKvm,
+            },
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             receive(&mut controller).await.unwrap(),
-            WireMessage::Accepted {}
+            WireMessage::Accepted {
+                backend: SessionBackend::OneKvm
+            }
         ));
     }
 }

@@ -27,13 +27,14 @@ CLIENT = (
 ANDROID = (b"android_frame_pipeline", b"android_gpu_pipeline")
 ANDROID_SESSION = (b"android_fps_control",)
 REQUIRED = {
-    "desktop": HOST + CLIENT,
-    "host": HOST,
+    "desktop": (b"session_pipeline",),
+    "host": (),
     "controller": CLIENT,
     "management": CLIENT + ANDROID + ANDROID_SESSION,
     "landirect": CLIENT + ANDROID + ANDROID_SESSION,
     "smoke": ANDROID,
 }
+# Release checks still cover diagnostic strings from the test-only and KVM paths.
 MARKERS = HOST + CLIENT + ANDROID + ANDROID_SESSION
 
 

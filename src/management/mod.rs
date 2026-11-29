@@ -3,7 +3,11 @@ pub use xscc_native_management::{binding_store as store, enrollment};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod owner;
-mod transport;
+#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) mod sunshine_host;
+#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) mod sunshine_session;
+pub(crate) mod transport;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use owner::{DisplayRequest, OwnerRequest};
 #[cfg(all(target_os = "android", feature = "gpui-mobile-session"))]
@@ -220,6 +224,8 @@ pub(crate) fn permits_host(permit: Option<&SessionPermit>) -> bool {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn shutdown() {
+    #[cfg(feature = "gpui-host")]
+    sunshine_host::stop().await;
     if let Ok(manager) = owner() {
         if let Err(error) = manager.shutdown().await {
             log::error!("Management shutdown failed: {error}");

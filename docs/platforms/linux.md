@@ -28,11 +28,17 @@ From the repository root:
 .github/scripts/check-gpui-linux.sh check
 .github/scripts/check-gpui-linux.sh test
 cargo build --locked --release --manifest-path apps/desktop/Cargo.toml
-packaging/gpui-linux/package.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
+python3 .github/scripts/build-gpui-sunshine.py --platform linux-x86_64 \
+  --build "$PWD/target/sunshine-build" --output "$PWD/target/sunshine-package"
+XSCC_SUNSHINE_STAGE="$PWD/target/sunshine-package" \
+  packaging/gpui-linux/package.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
 ```
 
-The same executable serves both roles. The dynamically linked archive includes
-the user-session launcher, README, license and a SHA-256 checksum sidecar.
+The same executable serves both roles. The archive contains the capture engine,
+its shaders and input-device permission rules under `sunshine/`. It also includes
+the user-session launcher, license and a SHA-256 checksum sidecar. The desktop
+workflow lists the native build dependencies for the capture engine.
+[Linux build workflow](../../.github/workflows/gpui-unix-beta.yml)
 
 ## Runtime requirements and remaining acceptance
 

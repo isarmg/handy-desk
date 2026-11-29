@@ -31,7 +31,7 @@ pub use device_management::protocol;
 pub use device_management::protocol::{Binding, HostAddress, InstanceRole, SessionKey};
 pub use xscc_native_management::enrollment::ServerOrigin;
 pub use xscc_native_management::manager::{PeerView, Status as DeviceStatus};
-pub use xscc_native_management::session::{SessionPermit, Transcript, WireMessage, nonce};
+pub use xscc_native_management::session::{SessionBackend, SessionPermit, Transcript, WireMessage, nonce};
 
 pub const COOKIE_NAME: &str = "one_kvm_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";

@@ -100,6 +100,13 @@ pub fn nonce() -> Result<String, SessionError> {
     Ok(hex::encode(bytes))
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionBackend {
+    Sunshine,
+    OneKvm,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WireMessage {
@@ -114,12 +121,37 @@ pub enum WireMessage {
     Proof {
         proof: String,
     },
-    Accepted {},
+    Accepted {
+        backend: SessionBackend,
+    },
+    SunshineClient {
+        certificate_pem: String,
+    },
+    SunshineReady {
+        certificate_pem: String,
+        https_port: u16,
+        rtsp_port: u16,
+    },
+    SunshineHeartbeat {},
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_sessions_require_an_explicit_backend() {
+        assert!(serde_json::from_str::<WireMessage>(r#"{"type":"accepted"}"#).is_err());
+        for (wire, expected) in [
+            ("sunshine", SessionBackend::Sunshine),
+            ("one_kvm", SessionBackend::OneKvm),
+        ] {
+            let json = format!(r#"{{"type":"accepted","backend":"{wire}"}}"#);
+            assert!(
+                matches!(serde_json::from_str::<WireMessage>(&json).unwrap(), WireMessage::Accepted { backend } if backend == expected)
+            );
+        }
+    }
 
     #[test]
     fn permit_epoch_matches_only_the_current_canonical_key_digest() {

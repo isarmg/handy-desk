@@ -5,6 +5,8 @@ on:
     paths:
       - 'apps/desktop/**'
       - 'vendor/gpui/**'
+      - 'vendor/sunshine/**'
+      - 'scripts/prepare-sunshine-dependencies.py'
       - 'libs/hardware-video-codecs/**'
       - 'vcpkg.json'
       - 'res/vcpkg*/**'
@@ -320,7 +322,7 @@ jobs:
           }
           cargo test --locked -p xscc-session-transport --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
-          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport')) {
+          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
             ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
           }
       - name: Test frame-rate-aware codec budget and timestamp duration
@@ -428,12 +430,41 @@ jobs:
             if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
           }
           if (-not $nsisInstalled) { throw 'NSIS installation failed after three attempts' }
+      - name: Install native Sunshine toolchain
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Build vendored Windows Sunshine host
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export CC=gcc CXX=g++
+          python .github/scripts/build-gpui-sunshine.py --platform windows-amd64 \
+            --build "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine-build")" \
+            --output "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine")" \
+            --windows-runtime "$(cygpath -m /ucrt64/bin)"
       - name: Assemble unsigned packages and integrity manifest
         env:
           SOURCE_SHA: ${{ github.sha }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           RUN_ID: ${{ github.run_id }}
+          XSCC_SUNSHINE_STAGE: ${{ runner.temp }}/xscc-sunshine
         run: ./packaging/gpui-windows/package.ps1
       - name: Smoke test host service install and uninstall on disposable runner
         if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}

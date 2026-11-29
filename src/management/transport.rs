@@ -1,25 +1,56 @@
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::{MANAGER, owner};
-use super::{Request, SessionPermit, rpc};
+use super::{owner, MANAGER};
+use super::{rpc, Request, SessionPermit};
 use crate::client::Interface;
 use device_management::protocol::HostAddress;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use device_management::protocol::InstanceRole;
 use hbb_common::{
-    ResultType,
     anyhow::{Context, Error},
     bail,
     config::{self, CONNECT_TIMEOUT},
     rendezvous_proto::ConnType,
     stream::Stream,
     tcp::FramedStream,
-    tokio,
+    tokio, ResultType,
 };
+#[cfg(feature = "gpui-session")]
+use rustls_pki_types::{pem::PemObject, CertificateDer};
 use std::{future::Future, time::Duration};
+#[cfg(feature = "gpui-session")]
+use std::{net::SocketAddr, num::NonZeroU16, sync::Mutex};
+#[cfg(feature = "gpui-session")]
+use sunshine_host::{
+    identity::Identity,
+    stream_control::{PreparedStream, StreamControl, VideoMode},
+};
 use xscc_native_management::{
     manager::Target,
-    session::{Transcript, WireMessage, nonce},
+    session::{nonce, SessionBackend, Transcript, WireMessage},
 };
+
+const SUNSHINE_CONTROL_LIMIT: usize = 32 * 1024;
+
+#[cfg(feature = "gpui-session")]
+pub(crate) enum ManagedTarget {
+    OneKvm {
+        stream: Stream,
+        key: Vec<u8>,
+        permit: SessionPermit,
+    },
+    Sunshine {
+        launch: PreparedStream,
+        keepalive: Stream,
+        permit: SessionPermit,
+    },
+}
+
+struct AuthenticatedTarget {
+    stream: Stream,
+    key: Vec<u8>,
+    permit: SessionPermit,
+    backend: SessionBackend,
+}
 
 async fn send(stream: &mut Stream, message: &WireMessage) -> ResultType<()> {
     stream.send_raw(serde_json::to_vec(message)?).await
@@ -34,7 +65,7 @@ async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
                 "Management peer closed during handshake",
             )
         })??;
-    if packet.len() > 4096 {
+    if packet.len() > SUNSHINE_CONTROL_LIMIT {
         bail!("Management handshake is too large");
     }
     Ok(serde_json::from_slice(&packet)?)
@@ -90,7 +121,13 @@ pub(crate) async fn accept(
     if !manager.permits(&transcript.permit, InstanceRole::Controlled) {
         bail!("Management authorization expired");
     }
-    send(stream, &WireMessage::Accepted {}).await?;
+    send(
+        stream,
+        &WireMessage::Accepted {
+            backend: SessionBackend::Sunshine,
+        },
+    )
+    .await?;
     Ok(Some(transcript.permit))
 }
 
@@ -123,19 +160,32 @@ pub(crate) async fn connect(
         .parse()?;
     interface.update_direct(None);
     interface.update_received(false);
-    let (stream, key, permit, _) = connect_authenticated_target(id, direct_address).await?;
+    let AuthenticatedTarget {
+        stream,
+        key,
+        permit,
+        backend,
+    } = try_target_addresses(id, direct_address, 0, |target| async { Ok(target) }).await?;
+    if backend != SessionBackend::OneKvm {
+        bail!("This XSCC device requires the Moonlight session backend");
+    }
     interface.update_direct(Some(true));
     Ok((stream, key, "TCP", Some(permit)))
 }
 
-/// Keep the proven address candidate with the connection. A separate connection
-/// to a service at that address still needs to authenticate its peer.
-pub(crate) async fn connect_authenticated_target(
+async fn try_target_addresses<T, F, A>(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
-) -> ResultType<(Stream, Vec<u8>, SessionPermit, HostAddress)> {
+    setup_timeout: u64,
+    setup: F,
+) -> ResultType<T>
+where
+    F: Fn(AuthenticatedTarget) -> A + Clone,
+    A: Future<Output = ResultType<T>>,
+{
     retry_closed_handshake(|| {
         let direct_address = direct_address.clone();
+        let setup = setup.clone();
         async move {
             let Target { permit, addresses } = serde_json::from_value(
                 rpc(Request::Target {
@@ -146,13 +196,24 @@ pub(crate) async fn connect_authenticated_target(
             )?;
             // A manual address changes the destination while keeping the authorized peer identity.
             let addresses = direct_address.map_or(addresses, |address| vec![address]);
-            let attempt_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
-            let (address, (stream, key)) =
-                first_authorized_candidate(attempt_timeout, addresses, |address| {
-                    connect_target(address.to_string(), permit.clone())
-                })
-                .await?;
-            Ok((stream, key, permit, address))
+            let handshake_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
+            let (_, target) = first_authorized_candidate(
+                handshake_timeout + setup_timeout,
+                addresses,
+                |address| {
+                    let connect = hbb_common::timeout(
+                        handshake_timeout,
+                        connect_target(address.to_string(), permit.clone()),
+                    );
+                    let setup = setup.clone();
+                    async move {
+                        let target = connect.await.context("Managed host address timed out")??;
+                        setup(target).await
+                    }
+                },
+            )
+            .await?;
+            Ok(target)
         }
     })
     .await
@@ -209,7 +270,10 @@ where
         .unwrap_or_else(|| hbb_common::anyhow::anyhow!("No authorized host address is available")))
 }
 
-async fn connect_target(endpoint: String, permit: SessionPermit) -> ResultType<(Stream, Vec<u8>)> {
+async fn connect_target(
+    endpoint: String,
+    permit: SessionPermit,
+) -> ResultType<AuthenticatedTarget> {
     let mut stream = Stream::Tcp(FramedStream::new(endpoint, None, CONNECT_TIMEOUT).await?);
     stream.set_send_timeout(CONNECT_TIMEOUT);
     stream.set_max_packet_length(4096);
@@ -245,12 +309,139 @@ async fn connect_target(endpoint: String, permit: SessionPermit) -> ResultType<(
         .context("Invalid managed proof response")?
         .to_owned();
     send(&mut stream, &WireMessage::Proof { proof }).await?;
-    if !matches!(receive(&mut stream).await?, WireMessage::Accepted {})
-        || !check_controller(Some(&permit)).await
-    {
+    let WireMessage::Accepted { backend } = receive(&mut stream).await? else {
+        bail!("Managed host did not select a session backend");
+    };
+    if !check_controller(Some(&permit)).await {
         bail!("Management authorization expired");
     }
-    Ok((stream, key))
+    Ok(AuthenticatedTarget {
+        stream,
+        key,
+        permit,
+        backend,
+    })
+}
+
+#[cfg(feature = "gpui-session")]
+pub(crate) async fn send_sunshine_heartbeat(stream: &mut Stream) -> ResultType<()> {
+    send(stream, &WireMessage::SunshineHeartbeat {}).await
+}
+
+#[cfg(feature = "gpui-session")]
+fn controller_identity() -> ResultType<Identity> {
+    static CREATE: Mutex<()> = Mutex::new(());
+    const FILE: &str = "sunshine-controller.pem";
+    const CERT_END: &str = "-----END CERTIFICATE-----";
+    let _creation = CREATE
+        .lock()
+        .map_err(|_| hbb_common::anyhow::anyhow!("Controller identity storage is unavailable"))?;
+    let owner = super::owner()?;
+    let directory = owner.private_directory();
+    if let Some(bytes) = directory.read(FILE, 16 * 1024)? {
+        let document = std::str::from_utf8(&bytes)?;
+        let end = document
+            .find(CERT_END)
+            .context("Invalid stored Sunshine controller certificate")?
+            + CERT_END.len();
+        let (certificate, private_key) = document.split_at(end);
+        return Ok(Identity::from_pem(
+            certificate.to_owned(),
+            zeroize::Zeroizing::new(private_key.trim_start().to_owned()),
+        )?);
+    }
+    let identity = Identity::generate()?;
+    let document = zeroize::Zeroizing::new(format!(
+        "{}\n{}",
+        identity.certificate_pem(),
+        identity.private_key_pem()
+    ));
+    directory.write(FILE, document.as_bytes(), true)?;
+    Ok(identity)
+}
+
+#[cfg(feature = "gpui-session")]
+pub(crate) async fn open_sunshine_target(
+    id: uuid::Uuid,
+    direct_address: Option<HostAddress>,
+    mode: VideoMode,
+) -> ResultType<ManagedTarget> {
+    if config::is_incoming_only() {
+        bail!("Unsupported managed session type");
+    }
+    try_target_addresses(id, direct_address, 24_000, |target| {
+        prepare_sunshine(target, mode)
+    })
+    .await
+}
+
+#[cfg(feature = "gpui-session")]
+async fn prepare_sunshine(
+    target: AuthenticatedTarget,
+    mode: VideoMode,
+) -> ResultType<ManagedTarget> {
+    let AuthenticatedTarget {
+        mut stream,
+        key,
+        permit,
+        backend,
+    } = target;
+    if backend == SessionBackend::OneKvm {
+        return Ok(ManagedTarget::OneKvm {
+            stream,
+            key,
+            permit,
+        });
+    }
+    let peer = stream
+        .peer_addr()
+        .context("Authenticated Sunshine endpoint is unavailable")?;
+    let identity = tokio::task::spawn_blocking(controller_identity).await??;
+    stream.set_max_packet_length(SUNSHINE_CONTROL_LIMIT);
+    send(
+        &mut stream,
+        &WireMessage::SunshineClient {
+            certificate_pem: identity.certificate_pem().to_owned(),
+        },
+    )
+    .await?;
+    let WireMessage::SunshineReady {
+        certificate_pem,
+        https_port,
+        rtsp_port,
+    } = receive(&mut stream).await?
+    else {
+        bail!("Managed Sunshine host did not prepare a stream");
+    };
+    let mut certificates = CertificateDer::pem_slice_iter(certificate_pem.as_bytes());
+    let pin = certificates
+        .next()
+        .context("Missing Sunshine host certificate")??;
+    if certificates.next().is_some() {
+        bail!("Expected one Sunshine host certificate");
+    }
+    let control = StreamControl::new(
+        SocketAddr::new(peer.ip().to_canonical(), https_port),
+        NonZeroU16::new(rtsp_port).context("Invalid Sunshine RTSP port")?,
+        permit.controller.installation_id,
+        pin,
+        identity.certificate_der(),
+        identity.private_key_der(),
+    )?;
+    let launch = control.launch(mode);
+    tokio::pin!(launch);
+    let mut heartbeat = tokio::time::interval(Duration::from_millis(750));
+    let launch = loop {
+        tokio::select! {
+            launch = &mut launch => break launch?,
+            _ = heartbeat.tick() => send_sunshine_heartbeat(&mut stream).await?,
+        }
+    };
+    Ok(ManagedTarget::Sunshine {
+        launch,
+        keepalive: stream,
+        permit,
+    })
 }
 
 pub(crate) async fn check_controller(permit: Option<&SessionPermit>) -> bool {
@@ -472,10 +663,19 @@ mod tests {
             panic!("host did not receive the encrypted controller proof");
         };
         host_transcript.verify(&key, false, &proof).unwrap();
-        send(&mut host, &WireMessage::Accepted {}).await.unwrap();
+        send(
+            &mut host,
+            &WireMessage::Accepted {
+                backend: SessionBackend::Sunshine,
+            },
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             receive(&mut controller).await.unwrap(),
-            WireMessage::Accepted {}
+            WireMessage::Accepted {
+                backend: SessionBackend::Sunshine
+            }
         ));
     }
 
@@ -486,9 +686,11 @@ mod tests {
         // send path. Application JSON must instead pass through send_raw.
         controller
             .send_bytes(
-                serde_json::to_vec(&WireMessage::Accepted {})
-                    .unwrap()
-                    .into(),
+                serde_json::to_vec(&WireMessage::Accepted {
+                    backend: SessionBackend::Sunshine,
+                })
+                .unwrap()
+                .into(),
             )
             .await
             .unwrap();
@@ -506,14 +708,25 @@ mod tests {
                 if attempt == 1 {
                     drop(host);
                 } else {
-                    send(&mut host, &WireMessage::Accepted {}).await?;
+                    send(
+                        &mut host,
+                        &WireMessage::Accepted {
+                            backend: SessionBackend::Sunshine,
+                        },
+                    )
+                    .await?;
                 }
                 receive(&mut controller).await
             }
         })
         .await
         .unwrap();
-        assert!(matches!(reply, WireMessage::Accepted {}));
+        assert!(matches!(
+            reply,
+            WireMessage::Accepted {
+                backend: SessionBackend::Sunshine
+            }
+        ));
     }
 
     #[tokio::test]

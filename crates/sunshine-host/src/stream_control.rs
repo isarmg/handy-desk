@@ -115,6 +115,8 @@ impl StreamControl {
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(retry::never())
+            // Sunshine closes each GameStream XML response without a Connection header.
+            .pool_max_idle_per_host(0)
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(10))
             .build()?;

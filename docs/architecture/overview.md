@@ -12,8 +12,9 @@ repository. Management and native session messages use protocol revision 4.
 | Device HTTP / WebSocket boundary | `server/crates/server/src/http/` | Account login, input parsing and management connection lifetime |
 | Device executor | `crates/management` | Management stream, task execution and acknowledged journal |
 | Native identity | XSCC `crates/native-management` | Protected binding files, enrollment, live permits and channel-bound proofs |
-| Reliable control and native media | XSCC `crates/session-transport` | Encrypted TCP control and authenticated bounded UDP video/audio |
-| Host capture and codecs | XSCC core / `libs/scrap` | Hardware selection, encoder state and GPU retirement |
+| XSCC desktop media | `vendor/sunshine` and `crates/moonlight-client` | Desktop capture, encrypted GameStream, audio and input |
+| One-KVM native media | `crates/session-transport` | Encrypted TCP control and authenticated bounded UDP video/audio |
+| Native frame decoding | `libs/scrap` | Decoder selection and platform pixel buffers |
 | Local platform operations | XSCC `src/management/owner.rs` | Typed host display requests outside identity management |
 | Frame lifetime contract | XSCC `crates/session-model` | Borrowed pixels, extent/stride and submission receipt |
 | Shared presentation and input fields | XSCC `crates/native-ui` | GPUI resources, Maple fonts and controls; no capture/codec dependency |

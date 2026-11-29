@@ -8,6 +8,8 @@ on:
       - 'crates/native-ui/**'
       - 'crates/session-model/**'
       - 'crates/session-transport/**'
+      - 'crates/moonlight-client/**'
+      - 'crates/sunshine-host/**'
       - 'crates/management/**'
       - 'crates/native-management/**'
       - 'server/crates/protocol/**'
@@ -271,7 +273,8 @@ jobs:
           for line in open(sys.argv[1]):
               package, features = line.rstrip().split('|', 1)
               graph.setdefault(package.split()[0], set()).update(filter(None, features.removesuffix(' (*)').split(',')))
-          assert {'rustdesk', 'scrap'} <= graph.keys(), "Missing real native-video client"
+          assert {'rustdesk', 'scrap', 'xscc-moonlight-client', 'openssl-sys'} <= graph.keys(), "Missing real native-video client or target TLS"
+          assert 'vendored' in graph['openssl-sys'], "Missing vendored Android OpenSSL"
           assert not ({'flutter_rust_bridge', 'flutter_rust_bridge_macros', 'dart-sys', 'enigo', 'clipboard', 'hwcodec'} & graph.keys()), "Unexpected Flutter/host/FFmpeg dependency"
           assert {'gpui-mobile-session', 'managed', 'mediacodec'} <= graph['rustdesk'], "Missing managed mobile MediaCodec boundary"
           assert not ({'default', 'flutter', 'gpui-host', 'hwcodec', 'vram', 'drm', 'screencapturekit'} & graph['rustdesk']), "Unexpected root capabilities"

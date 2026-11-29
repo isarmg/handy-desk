@@ -60,10 +60,12 @@ if (USE_MBEDTLS)
     # For sub project added via CMake
     target_link_libraries(moonlight-common-c PRIVATE mbedcrypto)
   endif()
-else()
+elseif(NOT XSCC_OPENSSL_INCLUDE_DIR)
   find_package(OpenSSL 1.0.2 REQUIRED)
   target_link_libraries(moonlight-common-c PRIVATE ${OPENSSL_CRYPTO_LIBRARY})
   target_include_directories(moonlight-common-c SYSTEM PRIVATE ${OPENSSL_INCLUDE_DIR})
+else()
+  target_include_directories(moonlight-common-c SYSTEM PRIVATE "${XSCC_OPENSSL_INCLUDE_DIR}")
 endif()
 
 if("${BUILD_TYPE}" STREQUAL "XDEBUG")

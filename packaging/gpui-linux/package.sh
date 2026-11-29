@@ -20,6 +20,10 @@ staging=$(mktemp -d -- "$output/.xscc-package.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 mkdir -- "$staging/$name"
 python3 "$root/.github/scripts/check-gpui-package-mode.py" "$executable" --output "$staging/$name/build-capabilities.json"
+sunshine=${XSCC_SUNSHINE_STAGE:?Set XSCC_SUNSHINE_STAGE to the staged Sunshine engine}
+[[ -x $sunshine/sunshine && -f $sunshine/assets/shaders/opengl/Scene.frag ]] || { echo 'Incomplete staged Sunshine engine' >&2; exit 1; }
+file -b "$sunshine/sunshine" | grep -Eq 'ELF 64-bit LSB.*x86-64' || { echo 'Expected the x86_64 Sunshine engine' >&2; exit 1; }
+cp -R -- "$sunshine" "$staging/$name/sunshine"
 install -m 755 -- "$executable" "$staging/$name/xscc-desktop"
 install -m 755 -- "$root/packaging/gpui-linux/launch.sh" "$staging/$name/launch.sh"
 cp -- "$root/packaging/gpui-linux/README.txt" "$staging/$name/README.txt"

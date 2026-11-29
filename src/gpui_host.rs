@@ -79,10 +79,6 @@ pub fn initialize(host: bool) -> Result<(), String> {
             },
         )
     });
-    #[cfg(all(target_os = "linux", feature = "gpui-host"))]
-    if host {
-        crate::platform::linux::start_gpui_host_audio()?;
-    }
     #[cfg(all(windows, feature = "gpui-host"))]
     if host {
         windows_host::installed_executable().map_err(|e| e.to_string())?;

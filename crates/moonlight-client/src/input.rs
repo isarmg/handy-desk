@@ -1,6 +1,6 @@
 use std::{
     error::Error,
-    ffi::{c_int, c_short},
+    ffi::{c_char, c_int, c_short, c_uint},
     fmt,
     num::NonZeroU8,
 };
@@ -11,6 +11,8 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+    Back,
+    Forward,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,6 +62,7 @@ pub enum InputEvent {
 #[derive(Debug, PartialEq, Eq)]
 pub enum InputError {
     InvalidPointerPosition,
+    TextTooLong,
     Engine(c_int),
 }
 
@@ -69,6 +72,7 @@ impl fmt::Display for InputError {
             Self::InvalidPointerPosition => {
                 f.write_str("Moonlight pointer position is outside its reference area")
             }
+            Self::TextTooLong => f.write_str("Moonlight text input exceeds the packet limit"),
             Self::Engine(code) => write!(f, "Moonlight could not queue input ({code})"),
         }
     }
@@ -85,6 +89,8 @@ unsafe extern "C" {
     fn scroll_vertical(units: c_short) -> c_int;
     #[link_name = "LiSendHighResHScrollEvent"]
     fn scroll_horizontal(units: c_short) -> c_int;
+    #[link_name = "LiSendUtf8TextEvent"]
+    fn send_utf8(text: *const c_char, length: c_uint) -> c_int;
     fn xscc_moonlight_pointer_button(button: u8, pressed: bool) -> c_int;
     fn xscc_moonlight_key(
         virtual_key: u8,
@@ -95,6 +101,21 @@ unsafe extern "C" {
         meta: bool,
         extended: bool,
     ) -> c_int;
+}
+
+pub(crate) fn send_text(text: &str) -> Result<(), InputError> {
+    // Bounds the message enqueued by Limelight, including for pasted text.
+    if text.len() > 4096 {
+        return Err(InputError::TextTooLong);
+    }
+    if text.is_empty() {
+        return Ok(());
+    }
+    // Limelight copies exactly the supplied length into its owned input packet.
+    match unsafe { send_utf8(text.as_ptr().cast(), text.len() as c_uint) } {
+        0 => Ok(()),
+        code => Err(InputError::Engine(code)),
+    }
 }
 
 pub(crate) fn send(input: InputEvent) -> Result<(), InputError> {

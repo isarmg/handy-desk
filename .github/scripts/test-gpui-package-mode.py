@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -93,8 +94,15 @@ class PackageModeTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + script + '\n')
                 path.chmod(0o755)
             output = root / 'out'
+            sunshine = root / 'sunshine'
+            shaders = sunshine / 'assets/shaders/opengl'
+            shaders.mkdir(parents=True)
+            (shaders / 'Scene.frag').write_text('capture shader')
+            (sunshine / 'sunshine').write_bytes(b'staged ELF')
+            (sunshine / 'sunshine').chmod(0o755)
             command = ['bash', str(LINUX), '1.0.0', str(binary), str(output)]
-            environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}', XSCC_PACKAGE_MODE='managed')
+            environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}',
+                               XSCC_PACKAGE_MODE='managed', XSCC_SUNSHINE_STAGE=str(sunshine))
             result = subprocess.run(command, env=environment, capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(output.iterdir()), [])
@@ -104,6 +112,10 @@ class PackageModeTests(unittest.TestCase):
             archive = output / 'xscc-desktop-1.0.0-linux-x86_64.tar.gz'
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             self.assertEqual(archive.with_suffix('.gz.sha256').read_text().split(), [digest, archive.name])
+            with tarfile.open(archive) as packaged:
+                self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/sunshine', packaged.getnames())
+                self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/assets/shaders/opengl/Scene.frag',
+                              packaged.getnames())
 
 
 if __name__ == '__main__':

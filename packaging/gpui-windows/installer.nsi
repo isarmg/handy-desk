@@ -23,6 +23,27 @@ ShowInstDetails show
 ShowUninstDetails show
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XSCC"
 !define MUI_WELCOMEPAGE_TEXT "This unsigned build installs XSCC and registers a LocalSystem service for hosting. The controller starts with standard user permissions. Open host settings with administrator approval. Signed virtual display driver files are included; the driver is installed on demand for an authorized virtual display request or headless session. Program-scoped inbound TCP and UDP firewall rules are installed and removed with the host. Close the application before removal. Device identity and configuration are preserved on uninstall."
+!macro AddSunshineFirewall Protocol
+  ClearErrors
+  StrCpy $0 -1
+  ExecWait '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="XSCC Sunshine ${Protocol}" dir=in action=allow program="$INSTDIR\sunshine\sunshine.exe" protocol=${Protocol} enable=yes profile=any' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    SetErrorLevel 1
+    Abort "Could not install the ${Protocol} streaming firewall rule. Uninstall before retrying."
+  ${EndIf}
+!macroend
+!macro RemoveSunshineFirewall Protocol
+  ClearErrors
+  ExecWait '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="XSCC Sunshine ${Protocol}" program="$INSTDIR\sunshine\sunshine.exe" protocol=${Protocol}' $1
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Abort "Could not launch streaming firewall cleanup. Retry uninstall."
+  ${EndIf}
+  ${If} $1 != 0
+    DetailPrint "Sunshine ${Protocol} firewall cleanup returned $1 (the rule may already be absent)."
+  ${EndIf}
+!macroend
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PAYLOAD_DIR}\LICENCE"
 !insertmacro MUI_PAGE_INSTFILES
@@ -68,6 +89,8 @@ Section "XSCC Desktop"
   File "${PAYLOAD_DIR}\README.txt"
   File "${PAYLOAD_DIR}\build-info.json"
   File "${PAYLOAD_DIR}\dependencies.txt"
+  SetOutPath "$INSTDIR\sunshine"
+  File /r "${PAYLOAD_DIR}\sunshine\*"
   SetOutPath "$INSTDIR\mtt_vdd"
   File "${PAYLOAD_DIR}\mtt_vdd\MttVDD.inf"
   File "${PAYLOAD_DIR}\mtt_vdd\MttVDD.dll"
@@ -117,6 +140,8 @@ Section "XSCC Desktop"
     SetErrorLevel 1
     Abort "Could not install the program-scoped UDP firewall rule. Uninstall before retrying."
   ${EndIf}
+  !insertmacro AddSunshineFirewall TCP
+  !insertmacro AddSunshineFirewall UDP
   CreateDirectory "$SMPROGRAMS\XSCC"
   CreateShortcut "$SMPROGRAMS\XSCC\XSCC.lnk" "$INSTDIR\xscc-desktop.exe"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "XSCC Desktop (unsigned)"
@@ -154,6 +179,8 @@ Section "Uninstall"
   ${If} $1 != 0
     DetailPrint "UDP firewall cleanup returned $1 (the rule may already be absent)."
   ${EndIf}
+  !insertmacro RemoveSunshineFirewall TCP
+  !insertmacro RemoveSunshineFirewall UDP
   Delete "$SMPROGRAMS\XSCC\XSCC.lnk"
   RMDir "$SMPROGRAMS\XSCC"
   Delete "$INSTDIR\xscc-desktop.exe"
@@ -164,6 +191,20 @@ Section "Uninstall"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\build-info.json"
   Delete "$INSTDIR\dependencies.txt"
+  Delete "$INSTDIR\sunshine\sunshine.exe"
+  Delete "$INSTDIR\sunshine\zlib1.dll"
+  Delete "$INSTDIR\sunshine\SUNSHINE-LICENSE.txt"
+  Delete "$INSTDIR\sunshine\SUNSHINE-NOTICE.txt"
+  Delete "$INSTDIR\sunshine\SUNSHINE-SOURCE.md"
+  Delete "$INSTDIR\sunshine\MOONLIGHT-LICENSE.txt"
+  Delete "$INSTDIR\sunshine\assets\desktop.png"
+  Delete "$INSTDIR\sunshine\assets\shaders\directx\*.hlsl"
+  Delete "$INSTDIR\sunshine\assets\shaders\directx\include\*.hlsl"
+  RMDir "$INSTDIR\sunshine\assets\shaders\directx\include"
+  RMDir "$INSTDIR\sunshine\assets\shaders\directx"
+  RMDir "$INSTDIR\sunshine\assets\shaders"
+  RMDir "$INSTDIR\sunshine\assets"
+  RMDir "$INSTDIR\sunshine"
   Delete "$INSTDIR\mtt_vdd\MttVDD.inf"
   Delete "$INSTDIR\mtt_vdd\MttVDD.dll"
   Delete "$INSTDIR\mtt_vdd\mttvdd.cat"

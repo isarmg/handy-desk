@@ -40,6 +40,12 @@ if (($dependencies | Out-String) -match '(?im)^\s*(VCRUNTIME|MSVCP|CONCRT|VCOMP)
     throw 'Executable imports a VC++ redistributable DLL despite requested static CRT; resolve before packaging'
 }
 Copy-Item $exe (Join-Path $payload $name)
+$sunshine = $env:XSCC_SUNSHINE_STAGE
+if (-not $sunshine -or -not (Test-Path (Join-Path $sunshine 'sunshine.exe') -PathType Leaf) -or
+    -not (Test-Path (Join-Path $sunshine 'assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
+    throw 'Set XSCC_SUNSHINE_STAGE to the complete staged Sunshine engine'
+}
+Copy-Item -LiteralPath $sunshine -Destination (Join-Path $payload 'sunshine') -Recurse
 Copy-Item "$root/LICENCE" $payload
 Copy-Item "$root/packaging/gpui-windows/THIRD_PARTY_NOTICES.txt" $payload
 Copy-Item "$root/packaging/gpui-windows/GPUI-LICENSE-APACHE.txt" $payload

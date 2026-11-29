@@ -5,7 +5,9 @@
 // standard includes
 #include <cerrno>
 #include <codecvt>
+#include <cstdio>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -39,11 +41,11 @@
 #include "logging.h"
 #include "main.h"
 #include "nvhttp.h"
+#include "rtsp.h"
 #include "video.h"
 
 #ifdef __linux__
   #include "platform/common.h"
-#include "rtsp.h"
   #include "platform/linux/misc.h"
 #endif
 
@@ -355,6 +357,13 @@ int main(int argc, char *argv[]) {
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);
+  if (std::getenv("XSCC_SUNSHINE_LIFELINE")) {
+    // The native owner keeps this pipe open only while it owns the host process.
+    std::thread([shutdown_event]() {
+      while (std::getchar() != EOF) {}
+      shutdown_event->raise(true);
+    }).detach();
+  }
   on_signal(SIGINT, [&force_shutdown, &display_device_deinit_guard, shutdown_event]() {
     BOOST_LOG(info) << "Interrupt handler called"sv;
 

@@ -17,7 +17,13 @@ export CARGO_TARGET_DIR="$PWD/target/gpui-desktop"
 cargo build --locked --release \
   --manifest-path apps/desktop/Cargo.toml \
   --target aarch64-apple-darwin
-python3 packaging/gpui-macos/package.py \
+python3 .github/scripts/build-gpui-sunshine.py --platform macos-arm64 \
+  --build "$PWD/target/sunshine-build" --output "$PWD/target/sunshine-package" \
+  --cmake-arg=-DCMAKE_OSX_ARCHITECTURES=arm64 \
+  --cmake-arg="-DICU_ROOT=$(brew --prefix icu4c@78)" \
+  --cmake-arg="-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" \
+  --cmake-arg="-DOpus_ROOT_DIR=$(brew --prefix opus)"
+XSCC_SUNSHINE_STAGE="$PWD/target/sunshine-package" python3 packaging/gpui-macos/package.py \
   --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" \
   --version 4.0.0-beta.1 \
   --output "$PWD/dist/XSCC.app"
@@ -31,7 +37,8 @@ The packager checks the actual Mach-O executable, arm64-only architecture,
 macOS deployment target 26.0 and linked native library paths before creating
 an app. Non-system dylibs fail packaging rather than producing a bundle that
 only runs on the build machine. Build static codec dependencies. The combined
-bundle uses identifier `com.xscc.gpui.desktop` and executable `xscc-desktop`. The beta revision
+bundle uses identifier `com.xscc.gpui.desktop` and executable `xscc-desktop`, with
+the capture engine nested at `Contents/Helpers/Sunshine.app`. The beta revision
 plus one is the bundle build counter, while the three-component release version
 is the short version. The output must not already exist.
 

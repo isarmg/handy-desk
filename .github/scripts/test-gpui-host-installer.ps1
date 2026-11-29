@@ -24,9 +24,10 @@ $identity = Join-Path $state 'installation.uuid'
 $sentinel = Join-Path $installed 'preserve-smoke-test.txt'
 $servicesBefore = @(Get-CimInstance Win32_Service | Select-Object -ExpandProperty Name)
 $driversBefore = @(Get-CimInstance Win32_SystemDriver | Select-Object -ExpandProperty Name)
-$firewallNames = @('XSCC Host TCP', 'XSCC Host UDP')
+$sunshine = Join-Path $installed 'sunshine\sunshine.exe'
+$firewallNames = @('XSCC Host TCP', 'XSCC Host UDP', 'XSCC Sunshine TCP', 'XSCC Sunshine UDP')
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
-    throw 'Refusing to test over existing XSCC Host TCP/UDP firewall rules'
+    throw 'Refusing to test over existing XSCC firewall rules'
 }
 if ('XSCC Host' -in $servicesBefore -or (Test-Path $installed) -or (Test-Path $key) -or (Test-Path $state)) {
     throw 'Refusing to test over an existing host installation or management identity'
@@ -59,17 +60,32 @@ $identityHash = $null
 try {
     Write-Host 'HOST_CI_STAGE=install'
     Invoke-Installer $installer
-    Write-Host 'HOST_CI_STAGE=verify-service'
-    foreach ($protocol in @('TCP', 'UDP')) {
-        $rules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -eq "XSCC Host $protocol")
-        if ($rules.Count -ne 1 -or $rules[0].Direction -ne 'Inbound' -or
-            $rules[0].Action -ne 'Allow' -or $rules[0].Enabled -ne 'True') {
-            throw "Missing or incorrect executable-scoped $protocol firewall rule"
+    if (-not (Test-Path $sunshine -PathType Leaf) -or
+        -not (Test-Path (Join-Path $installed 'sunshine/assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
+        throw 'Embedded Sunshine or its Windows capture shaders are missing'
+    }
+    $sunshineProfile = $env:XSCC_SUNSHINE_PROFILE
+    try {
+        $env:XSCC_SUNSHINE_PROFILE = Join-Path $env:RUNNER_TEMP 'sunshine-embedded-smoke'
+        $sunshineVersion = & $sunshine --version 2>&1
+        if ($LASTEXITCODE -ne 0 -or ($sunshineVersion | Out-String) -notmatch 'Sunshine version:\s+\d+\.\d+\.\d+') {
+            throw 'Installed Sunshine failed to start with its packaged dependencies'
         }
-        $application = $rules[0] | Get-NetFirewallApplicationFilter -ErrorAction Stop
-        $portFilter = $rules[0] | Get-NetFirewallPortFilter -ErrorAction Stop
-        if ($application.Program -ine $exe -or $portFilter.Protocol -ne $protocol) {
-            throw "Firewall rule is not scoped to this Host executable and $protocol"
+    } finally { $env:XSCC_SUNSHINE_PROFILE = $sunshineProfile }
+    Write-Host 'HOST_CI_STAGE=verify-service'
+    foreach ($program in @(@{ Name = 'XSCC Host'; Path = $exe }, @{ Name = 'XSCC Sunshine'; Path = $sunshine })) {
+        foreach ($protocol in @('TCP', 'UDP')) {
+            $name = "$($program.Name) $protocol"
+            $rules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -eq $name)
+            if ($rules.Count -ne 1 -or $rules[0].Direction -ne 'Inbound' -or
+                $rules[0].Action -ne 'Allow' -or $rules[0].Enabled -ne 'True') {
+                throw "Missing or incorrect $name firewall rule"
+            }
+            $application = $rules[0] | Get-NetFirewallApplicationFilter -ErrorAction Stop
+            $portFilter = $rules[0] | Get-NetFirewallPortFilter -ErrorAction Stop
+            if ($application.Program -ine $program.Path -or $portFilter.Protocol -ne $protocol) {
+                throw "Firewall rule does not match $name"
+            }
         }
     }
     $fontLicense = Join-Path $installed 'MAPLE-FONT-OFL.txt'
@@ -223,7 +239,7 @@ if ((Get-HostService) -or (Test-Path $key)) { throw 'Service/uninstall registrat
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'
 }
-foreach ($name in @('xscc-desktop.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt')) {
+foreach ($name in @('xscc-desktop.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
     if (Test-Path (Join-Path $installed $name)) { throw "Known package file was not removed: $name" }
 }
 if (-not (Test-Path $sentinel)) { throw 'Uninstaller deleted the unknown sentinel file' }

@@ -8084,6 +8084,7 @@ dependencies = [
  "ringbuf",
  "roxmltree 0.20.0",
  "rubato",
+ "rustls-pki-types",
  "samplerate",
  "scrap",
  "serde",
@@ -8094,6 +8095,7 @@ dependencies = [
  "shared_memory",
  "shutdown_hooks",
  "softbuffer",
+ "sunshine-host",
  "sys-locale",
  "system_shutdown",
  "tao",
@@ -8117,6 +8119,7 @@ dependencies = [
  "winres",
  "wol-rs",
  "xkbcommon-dl",
+ "xscc-moonlight-client",
  "xscc-native-management",
  "xscc-session-model",
  "xscc-session-transport",
@@ -9030,6 +9033,7 @@ dependencies = [
 name = "sunshine-host"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "rcgen",
  "reqwest",
  "ring",
@@ -11901,6 +11905,13 @@ dependencies = [
  "unicode-segmentation",
  "xscc-native-management",
  "xscc-native-ui",
+]
+
+[[package]]
+name = "xscc-moonlight-client"
+version = "0.1.0"
+dependencies = [
+ "openssl-sys",
 ]
 
 [[package]]

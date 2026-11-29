@@ -1,4 +1,8 @@
-//! An opt-in native bridge to the pinned Moonlight Common C engine.
+//! Native bridge to the pinned Moonlight Common C engine.
+
+// Link the same target OpenSSL used to compile the C library.
+extern crate openssl_sys as _;
+
 mod audio;
 mod input;
 
@@ -39,6 +43,8 @@ unsafe extern "C" {
     fn stop_connection();
     #[link_name = "LiWasConnectionTerminated"]
     fn was_connection_terminated() -> bool;
+    #[link_name = "LiRequestIdrFrame"]
+    fn request_idr_frame();
     fn xscc_moonlight_start(launch: *const NativeLaunch, audio: *const NativeAudioSink) -> c_int;
     fn xscc_moonlight_poll_video(
         buffer: *mut u8,
@@ -221,6 +227,17 @@ impl Connection {
     /// Queue input on the same worker that owns this connection.
     pub fn send_input(&mut self, event: InputEvent) -> Result<(), InputError> {
         input::send(event)
+    }
+
+    /// Send committed UTF-8 text through the connection's input channel.
+    pub fn send_text(&mut self, text: &str) -> Result<(), InputError> {
+        input::send_text(text)
+    }
+
+    /// Request a new keyframe after a local decoder reset.
+    pub fn request_keyframe(&mut self) {
+        // A successful connection owns the global Moonlight control stream until drop.
+        unsafe { request_idr_frame() };
     }
 }
 

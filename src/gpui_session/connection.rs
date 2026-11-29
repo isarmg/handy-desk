@@ -1,9 +1,33 @@
-use super::{parse_direct_address, Handler, SessionEvent, SessionHandle};
-use crate::{client::io_loop::Remote, ui_session_interface::Session};
+use super::{
+    moonlight_session, parse_direct_address, Handler, Mailbox, SessionEvent, SessionHandle,
+};
+use crate::{
+    client::io_loop::{ManagedConnection, Remote},
+    management::{
+        transport::{self, ManagedTarget},
+        SessionPermit,
+    },
+    ui_session_interface::Session,
+};
 use device_management::protocol::HostAddress;
-use hbb_common::{rendezvous_proto::ConnType, tokio, ResultType};
-use std::sync::{atomic::Ordering, Arc, RwLock};
-use xscc_native_management::manager::Request;
+use hbb_common::{rendezvous_proto::ConnType, stream::Stream, tokio, ResultType};
+use std::{
+    num::NonZeroU16,
+    sync::{atomic::Ordering, Arc, RwLock},
+};
+use sunshine_host::stream_control::{PreparedStream, VideoMode};
+
+enum Backend {
+    OneKvm(ManagedConnection),
+    Sunshine {
+        launch: PreparedStream,
+        keepalive: Stream,
+        permit: SessionPermit,
+        mode: VideoMode,
+    },
+    #[cfg(feature = "test-lan-direct")]
+    TestLan,
+}
 
 pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
     connect_mode(device_id, None, false, false).await
@@ -60,15 +84,31 @@ async fn connect_mode(
     keyboard_enabled: bool,
 ) -> ResultType<SessionHandle> {
     let device_id = uuid::Uuid::parse_str(device_id)?;
-    // The transport checks current authorization again before dialing.
-    crate::management::rpc(Request::Target {
-        device_id,
-        direct: direct_address.is_some(),
-    })
-    .await?;
+    let mode = VideoMode {
+        width: NonZeroU16::new(1280).expect("invariant: default width is positive"),
+        height: NonZeroU16::new(720).expect("invariant: default height is positive"),
+        fps: NonZeroU16::new(60).expect("invariant: default FPS is positive"),
+    };
+    let backend = match transport::open_sunshine_target(device_id, direct_address, mode).await? {
+        ManagedTarget::OneKvm {
+            stream,
+            key,
+            permit,
+        } => Backend::OneKvm((stream, key, permit)),
+        ManagedTarget::Sunshine {
+            launch,
+            keepalive,
+            permit,
+        } => Backend::Sunshine {
+            launch,
+            keepalive,
+            permit,
+            mode,
+        },
+    };
     Ok(start_session(
         format!("managed:{device_id}"),
-        direct_address,
+        backend,
         touch_enabled,
         keyboard_enabled,
     ))
@@ -99,7 +139,7 @@ pub(super) fn connect_test_lan_mode(
     let endpoint = crate::test_lan::target(endpoint)?;
     Ok(start_session(
         format!("{}{}", crate::test_lan::PREFIX, endpoint),
-        None,
+        Backend::TestLan,
         interactive,
         interactive,
     ))
@@ -107,16 +147,18 @@ pub(super) fn connect_test_lan_mode(
 
 fn start_session(
     peer: String,
-    direct_address: Option<HostAddress>,
+    backend: Backend,
     _touch_enabled: bool,
     _keyboard_enabled: bool,
 ) -> SessionHandle {
-    let handler = Handler::default();
+    let handler = Handler(Arc::new(Mailbox {
+        moonlight: matches!(backend, Backend::Sunshine { .. }),
+        ..Default::default()
+    }));
     handler.0.virtual_requests.lock().unwrap().runtime = Some(tokio::runtime::Handle::current());
     handler.event(SessionEvent::Connecting);
     let session = Session {
         ui_handler: handler.clone(),
-        direct_address,
         server_keyboard_enabled: Arc::new(RwLock::new(true)),
         server_clipboard_enabled: Arc::new(RwLock::new(false)),
         ..Default::default()
@@ -162,8 +204,29 @@ fn start_session(
             feature = "gpui-mobile-session"
         ))]
         let audio = running.lc.read().unwrap().mobile_audio.clone();
-        let mut remote = Remote::new(running, receiver, sender);
-        remote.io_loop(round).await;
+        match backend {
+            Backend::OneKvm(connection) => {
+                let mut remote = Remote::new(running, receiver, sender);
+                remote.use_managed_connection(connection);
+                remote.io_loop(round).await;
+            }
+            Backend::Sunshine {
+                launch,
+                keepalive,
+                permit,
+                mode,
+            } => {
+                if let Err(error) =
+                    moonlight_session::run(running, receiver, launch, keepalive, permit, mode).await
+                {
+                    if !handler.0.closed.load(Ordering::Acquire) {
+                        handler.event(SessionEvent::Error(format!("{error:#}")));
+                    }
+                }
+            }
+            #[cfg(feature = "test-lan-direct")]
+            Backend::TestLan => Remote::new(running, receiver, sender).io_loop(round).await,
+        }
         #[cfg(all(
             any(target_os = "ios", target_os = "android"),
             feature = "gpui-mobile-session"

@@ -72,6 +72,14 @@ def package(binary, output, version):
         raise ValueError("Expected a regular native executable")
     if output.exists() or output.is_symlink() or output.suffix != ".app":
         raise ValueError("Output must be a new .app path")
+    staged_sunshine = os.environ.get("XSCC_SUNSHINE_STAGE")
+    if not staged_sunshine:
+        raise ValueError("Set XSCC_SUNSHINE_STAGE to the staged Sunshine engine")
+    sunshine = Path(staged_sunshine) / "Sunshine.app"
+    if not all(path.is_file() for path in (sunshine / "Contents/MacOS/Sunshine",
+                                           sunshine / "Contents/Info.plist",
+                                           sunshine / "Contents/Resources/assets/desktop.png")):
+        raise ValueError("Incomplete nested Sunshine application")
     def run(*args):
         return subprocess.check_output(args, text=True)
     validate_native_output(run("lipo", "-archs", str(binary)),
@@ -86,6 +94,7 @@ def package(binary, output, version):
         executable.parent.mkdir(parents=True)
         shutil.copyfile(binary, executable)
         executable.chmod(0o755)
+        shutil.copytree(sunshine, contents / "Helpers/Sunshine.app", symlinks=True)
         resources = contents / "Resources"
         resources.mkdir()
         subprocess.run([sys.executable, str(ROOT / ".github/scripts/check-gpui-package-mode.py"),
