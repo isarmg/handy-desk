@@ -121,7 +121,7 @@ impl Agent {
         let mut options: dbus::arg::PropMap = std::collections::HashMap::new();
         options.insert(
             "ServiceRecord".into(),
-            dbus::arg::Variant(Box::new(crate::protocol::sdp())),
+            dbus::arg::Variant(Box::new(super::protocol::sdp())),
         );
         options.insert(
             "Role".into(),
@@ -141,7 +141,7 @@ impl Agent {
                 "RegisterProfile",
                 (
                     Path::from("/org/onekvm/bluetooth/profile"),
-                    crate::protocol::HID_UUID,
+                    super::protocol::HID_UUID,
                     options,
                 ),
             )
