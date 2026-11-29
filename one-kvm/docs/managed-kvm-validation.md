@@ -44,7 +44,7 @@ Fetch/XHR 401、退出、迟到的麦克风权限返回后，所有 WebSocket/MJ
 
 ## 来源与未覆盖边界
 
-XSCS Web 三组件的 128 个来源文件与原始 Git archive 一致；本地 Opus 四份完整 npm 原包与 SHA-512、一致性文件清单已核对。原始 Vue Web 的 **272/272** 个已跟踪文件在 `web/legacy-vue` 中与原始 HEAD 字节一致。生产不回退到 Vue。
+XSCS Web 三组件的 128 个来源文件与原始 Git archive 一致。本地 Opus 四份完整 npm 原包与 SHA-512、一致性文件清单已核对。导入时归档的 272 个 Vue Web 文件与原始 HEAD 字节一致，归档见导入提交 `01b5c782`。
 
 本机没有采集卡或实际 HID/ATX/USB 硬件。真实后端 snapshot 返回 503；MJPEG 路由授权得到验证，但没有收到并验收实际视频帧。物理视频、键鼠、麦克风/UAC、ATX 和虚拟媒体仍需要对应设备做现场验收。此记录不声明硬件端到端通过、交叉架构运行通过或已经部署。
 

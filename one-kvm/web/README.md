@@ -8,7 +8,7 @@ cargo +1.99.0 run --locked --manifest-path tools/web-build/Cargo.toml -- build -
 
 命令从 XSCC 的 `one-kvm/` 目录运行，需要 wasm32-unknown-unknown 与 wasm-bindgen 0.2.129。`WASM_BINDGEN` 可指定本机已验证的工具。生产构建不运行 npm、Vite、Vue 或 Pinia。
 
-`xcss-web/src` 提供应用路由、表单、状态和交互，`src/media.js` 仅封装浏览器 Fetch、WebRTC、WebSocket、WebCodecs 及文件上传。构建器和完整框架源码/许可证保存在仓库内，导入记录见 `STACK-SOURCE.json`。`source-archives/` 保留该记录中三个完整原始组件目录的 Git 快照，并保存导入时的文件清单。`tools/web-build/SOURCE.json` 记录构建器当前文件摘要与多实例相对资源路径修改，原始归档和来源修订保持不变。历史 Vue 源码放在 `legacy-vue/`，不参与产品构建或失败回退。
+`xcss-web/src` 提供应用路由、表单、状态和交互，`src/media.js` 封装浏览器 Fetch、WebRTC、WebSocket、WebCodecs 及文件上传。构建器和完整框架源码及许可证保存在仓库内，导入记录见 `STACK-SOURCE.json`。`source-archives/` 保存三个原始组件目录的 Git 快照和导入时的文件清单。`tools/web-build/SOURCE.json` 记录当前构建器文件摘要和多实例相对资源路径修改。
 
 当前界面提供：
 
