@@ -86,14 +86,6 @@ namespace crypto {
   sha256_t hash(const std::string_view &plaintext);
 
   /**
-   * @brief Derive the AES key used by the pairing protocol.
-   *
-   * @param salt Random salt used when deriving the pairing secret.
-   * @param pin PIN supplied by the client during pairing.
-   * @return Parsed or generated OpenSSL object or PEM data.
-   */
-  aes_t gen_aes_key(const std::array<uint8_t, 16> &salt, const std::string_view &pin);
-  /**
    * @brief Parse PEM text into an X.509 certificate object.
    *
    * @param x Certificate object or PEM text, depending on the overload.
@@ -229,49 +221,6 @@ namespace crypto {
       aes_t key;  ///< AES key used by the cipher context.
 
       bool padding;  ///< Enables block padding for the cipher.
-    };
-
-    /**
-     * @brief AES-ECB cipher helper used by pairing and stream encryption code.
-     */
-    class ecb_t: public cipher_t {
-    public:
-      ecb_t() = default;
-      /**
-       * @brief Construct an AES-ECB cipher helper with key material.
-       */
-      ecb_t(ecb_t &&) noexcept = default;
-      /**
-       * @brief Assign state from another instance while preserving ownership semantics.
-       *
-       * @return Reference or value produced by the operator.
-       */
-      ecb_t &operator=(ecb_t &&) noexcept = default;
-
-      /**
-       * @brief Construct an AES-ECB cipher helper with key material.
-       *
-       * @param key AES key material used to initialize the cipher.
-       * @param padding Whether the cipher should use block padding.
-       */
-      ecb_t(const aes_t &key, bool padding = true);
-
-      /**
-       * @brief Encrypt plaintext into the supplied ciphertext buffer.
-       *
-       * @param plaintext Plaintext bytes to encrypt.
-       * @param cipher Ciphertext bytes to decrypt or output buffer for encryption.
-       * @return Number of bytes written, signature bytes, or an error status depending on the overload.
-       */
-      int encrypt(const std::string_view &plaintext, std::vector<std::uint8_t> &cipher);
-      /**
-       * @brief Decrypt ciphertext into the supplied plaintext buffer.
-       *
-       * @param cipher Ciphertext bytes to decrypt or output buffer for encryption.
-       * @param plaintext Plaintext bytes to encrypt.
-       * @return Number of bytes written, signature bytes, or an error status depending on the overload.
-       */
-      int decrypt(const std::string_view &cipher, std::vector<std::uint8_t> &plaintext);
     };
 
     /**

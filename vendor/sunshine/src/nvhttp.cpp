@@ -9,24 +9,27 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <format>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+#include <openssl/pem.h>
 #include <Simple-Web-Server/server_http.hpp>
 
 // local includes
 #include "config.h"
 #include "display_device.h"
-#include "file_handler.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
@@ -83,7 +86,7 @@ namespace nvhttp {
     }
 
     std::function<int(SSL *)> verify;  ///< Callback that validates a client's TLS certificate after handshake.
-    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> on_verify_failed;  ///< Handler used to return the pairing challenge when client verification fails.
+    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> on_verify_failed;  ///< Handler used to reject GameStream requests when client verification fails.
 
   protected:
     boost::asio::ssl::context context;  ///< TLS server context configured with Sunshine's certificate and protocol policy.
@@ -159,14 +162,6 @@ namespace nvhttp {
   using http_server_t = SimpleWeb::Server<SimpleWeb::HTTP>;
 
   /**
-   * @brief Internal HTTPS credential paths for the configuration server.
-   */
-  struct conf_intern_t {
-    std::string servercert;  ///< Server certificate PEM string.
-    std::string pkey;  ///< Private key PEM string or path.
-  } conf_intern;  ///< TLS credential paths loaded from Sunshine's runtime configuration.
-
-  /**
    * @brief Certificate entry associated with a client name and UUID.
    */
   struct named_cert_t {
@@ -191,20 +186,8 @@ namespace nvhttp {
     std::vector<named_cert_t> named_devices;  ///< Persisted Moonlight clients allowed to pair or reconnect.
   };
 
-  // uniqueID, session
-  std::unordered_map<std::string, pair_session_t> map_id_sess;  ///< Pairing sessions keyed by temporary unique ID.
-
-  /**
-   * @brief Get the mutex protecting pairing-session state.
-   *
-   * @return Mutex serializing pairing-session storage and lifecycle transitions.
-   */
-  std::mutex &map_id_sess_mutex() {
-    static std::mutex mutex;
-    return mutex;
-  }
-
-  client_t client_root;  ///< In-memory representation of the paired-client database.
+  client_t client_root;  ///< In-memory representation of XSCC-provisioned client certificates.
+  bool client_registry_valid = true;
   std::atomic<uint32_t> session_id_counter;  ///< Monotonic counter used to allocate GameStream session IDs.
 
   /**
@@ -229,14 +212,6 @@ namespace nvhttp {
   using req_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Request>;
 
   /**
-   * @brief Certificate operations supported by the pairing API.
-   */
-  enum class op_e {
-    ADD,  ///< Add certificate
-    REMOVE  ///< Remove certificate
-  };
-
-  /**
    * @brief Read a named query argument from the HTTP request map.
    *
    * @param args Parsed query-string argument map.
@@ -259,66 +234,158 @@ namespace nvhttp {
   /**
    * @brief Persist the current state to its backing store.
    */
-  void save_state() {
-    pt::ptree root;
-
-    if (fs::exists(config::nvhttp.file_state)) {
-      try {
-        pt::read_json(config::nvhttp.file_state, root);
-      } catch (std::exception &e) {
-        BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-        return;
-      }
+  bool save_state() {
+    if (config::sunshine.flags[config::flag::FRESH_STATE]) {
+      return true;
     }
 
-    root.erase("root"s);
-
-    root.put("root.uniqueid", http::unique_id);
-    client_t &client = client_root;
-    pt::ptree node;
-
-    pt::ptree named_cert_nodes;
-    for (auto &named_cert : client.named_devices) {
-      pt::ptree named_cert_node;
-      named_cert_node.put("name"s, named_cert.name);
-      named_cert_node.put("cert"s, named_cert.cert);
-      named_cert_node.put("uuid"s, named_cert.uuid);
-      named_cert_node.put("enabled"s, named_cert.enabled);
-      named_cert_nodes.push_back(std::make_pair(""s, named_cert_node));
-    }
-    root.add_child("root.named_devices"s, named_cert_nodes);
+    const fs::path state {config::nvhttp.file_state};
+    auto temporary = state;
+    temporary += ".tmp-" + uuid_util::uuid_t::generate().string();
+    const auto cleanup = util::fail_guard([&]() {
+      std::error_code error;
+      fs::remove(temporary, error);
+    });
 
     try {
-      pt::write_json(config::nvhttp.file_state, root);
-    } catch (std::exception &e) {
-      BOOST_LOG(error) << "Couldn't write "sv << config::nvhttp.file_state << ": "sv << e.what();
-      return;
+      pt::ptree root;
+      if (fs::exists(state)) {
+        pt::read_json(state.string(), root);
+      }
+      root.erase("root");
+      root.put("root.uniqueid", http::unique_id);
+
+      pt::ptree clients;
+      for (const auto &entry : client_root.named_devices) {
+        pt::ptree node;
+        node.put("name", entry.name);
+        node.put("cert", entry.cert);
+        node.put("uuid", entry.uuid);
+        node.put("enabled", entry.enabled);
+        clients.push_back({"", std::move(node)});
+      }
+      root.add_child("root.named_devices", std::move(clients));
+
+      std::ofstream output {temporary, std::ios::binary | std::ios::trunc};
+      if (!output) {
+        BOOST_LOG(error) << "Couldn't create the client registry";
+        return false;
+      }
+      fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+      pt::write_json(output, root);
+      output.close();
+      if (!output) {
+        BOOST_LOG(error) << "Couldn't finish writing the client registry";
+        return false;
+      }
+      fs::rename(temporary, state);
+      return true;
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Couldn't store the client registry: "sv << e.what();
+      return false;
     }
   }
 
-  /**
-   * @brief Convert a PEM certificate to Sunshine's canonical OpenSSL serialization.
-   *
-   * @param cert_pem PEM-encoded certificate to canonicalize.
-   * @return Canonical PEM text, or an empty string when the certificate is invalid.
-   */
-  std::string canonical_certificate_pem(const std::string_view cert_pem) {
-    auto certificate = crypto::x509(cert_pem);
+  bool is_valid_client_name(std::string_view name) {
+    return !name.empty() && name.size() <= MAX_CLIENT_NAME_SIZE && std::ranges::none_of(name, [](unsigned char ch) {
+      return ch < 0x20 || ch == 0x7f;
+    });
+  }
+
+  bool is_valid_certificate_sha256(std::string_view digest) {
+    return digest.size() == 64 && std::ranges::all_of(digest, [](char ch) {
+      return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    });
+  }
+
+  crypto::x509_t parse_client_certificate(std::string_view pem) {
+    constexpr auto begin = "-----BEGIN CERTIFICATE-----"sv;
+    constexpr auto end = "-----END CERTIFICATE-----"sv;
+    constexpr auto whitespace = " \t\r\n"sv;
+    if (pem.size() > MAX_CLIENT_CERTIFICATE_PEM_SIZE) {
+      return {};
+    }
+    const auto first = pem.find_first_not_of(whitespace);
+    if (first == std::string_view::npos) {
+      return {};
+    }
+    pem = pem.substr(first, pem.find_last_not_of(whitespace) - first + 1);
+    if (!pem.starts_with(begin) || !pem.ends_with(end) ||
+        pem.find(begin, begin.size()) != std::string_view::npos ||
+        pem.find(end) != pem.size() - end.size()) {
+      return {};
+    }
+    const auto payload = pem.substr(begin.size(), pem.size() - begin.size() - end.size());
+    if (payload.empty() || !std::ranges::all_of(payload, [](char ch) {
+          return std::string_view {"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \t\r\n"}.find(ch) != std::string_view::npos;
+        })) {
+      return {};
+    }
+
+    crypto::bio_t bio {BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()))};
+    unsigned char *der = nullptr;
+    long der_size = 0;
+    const auto release_der = util::fail_guard([&]() {
+      OPENSSL_free(der);
+    });
+    if (!bio || PEM_bytes_read_bio(&der, &der_size, nullptr, PEM_STRING_X509, bio.get(), nullptr, nullptr) != 1 || der_size <= 0) {
+      return {};
+    }
+
+    const unsigned char *cursor = der;
+    crypto::x509_t certificate {d2i_X509(nullptr, &cursor, der_size)};
+    if (!certificate || cursor != der + der_size || !X509_get0_pubkey(certificate.get())) {
+      return {};
+    }
+    return certificate;
+  }
+
+  std::string canonical_certificate_pem(std::string_view pem) {
+    auto certificate = parse_client_certificate(pem);
     return certificate ? crypto::pem(certificate) : std::string {};
   }
 
-  std::string certificate_sha256(std::string_view cert_pem) {
-    const auto certificate = crypto::x509(cert_pem);
+  std::string certificate_sha256(const X509 *certificate) {
     crypto::sha256_t digest;
     unsigned int length = 0;
-    if (!certificate || X509_digest(certificate.get(), EVP_sha256(), digest.data(), &length) != 1 || length != digest.size()) {
+    if (!certificate || X509_digest(certificate, EVP_sha256(), digest.data(), &length) != 1 || length != digest.size()) {
       return {};
     }
     auto fingerprint = util::hex_vec(digest, true);
-    std::ranges::transform(fingerprint, fingerprint.begin(), [](const char c) {
-      return c >= 'A' && c <= 'F' ? static_cast<char>(c + ('a' - 'A')) : c;
-    });
+    boost::to_lower(fingerprint);
     return fingerprint;
+  }
+
+  bool is_valid_client_uuid(std::string_view uuid) {
+    if (uuid.size() != 36) {
+      return false;
+    }
+    bool non_nil = false;
+    for (std::size_t index = 0; index < uuid.size(); ++index) {
+      const auto ch = uuid[index];
+      if (index == 8 || index == 13 || index == 18 || index == 23) {
+        if (ch != '-') {
+          return false;
+        }
+      } else if (std::string_view {"0123456789abcdefABCDEF"}.find(ch) == std::string_view::npos) {
+        return false;
+      } else if (ch != '0') {
+        non_nil = true;
+      }
+    }
+    return non_nil;
+  }
+
+  bool is_valid_client_registry(const client_t &registry) {
+    std::unordered_set<std::string_view> certificates;
+    std::unordered_set<std::string> uuids;
+    for (const auto &client : registry.named_devices) {
+      if (client.cert.empty() || !is_valid_client_name(client.name) || !is_valid_client_uuid(client.uuid) ||
+          !certificates.insert(client.cert).second || !uuids.insert(boost::to_lower_copy(client.uuid)).second) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -346,14 +413,14 @@ namespace nvhttp {
   /**
    * @brief Check whether a certificate exactly matches an enabled paired-client record.
    *
-   * @param certificate Parsed client certificate to compare by canonical X.509 identity.
+   * @param serialized Canonical PEM of the verified client certificate.
    * @return `true` only when exactly one matching paired-client record is enabled.
    * @note The caller must hold `client_auth_mutex()`.
    */
-  bool is_client_enabled(const X509 *certificate) {
+  bool is_client_enabled(std::string_view serialized) {
     bool matched = false;
     for (const auto &named_cert : client_root.named_devices) {
-      if (auto stored_certificate = crypto::x509(named_cert.cert); !stored_certificate || X509_cmp(stored_certificate.get(), certificate) != 0) {
+      if (serialized != named_cert.cert) {
         continue;
       }
 
@@ -372,11 +439,11 @@ namespace nvhttp {
    * @return `nullptr` when authorized, otherwise a non-sensitive error string.
    * @note The caller must hold `client_auth_mutex()`.
    */
-  const char *verify_client_certificate(X509 *certificate) {
-    if (const auto verification_error = cert_chain.verify(certificate); verification_error) {
+  const char *verify_client_certificate(crypto::x509_t &certificate) {
+    if (const auto verification_error = cert_chain.verify(certificate.get()); verification_error) {
       return verification_error;
     }
-    return is_client_enabled(certificate) ? nullptr : "Client certificate identity is not enabled";
+    return is_client_enabled(crypto::pem(certificate)) ? nullptr : "Client certificate identity is not enabled";
   }
 
   struct stream_client_t {
@@ -395,7 +462,7 @@ namespace nvhttp {
     }
 
     std::lock_guard lock {client_auth_mutex()};
-    if (const auto error = verify_client_certificate(certificate.get()); error) {
+    if (const auto error = verify_client_certificate(certificate); error) {
       BOOST_LOG(warning) << "SSL Verification error :: "sv << error;
       return {};
     }
@@ -428,107 +495,99 @@ namespace nvhttp {
    * @brief Load state from its backing store.
    */
   void load_state() {
-    if (!fs::exists(config::nvhttp.file_state)) {
-      BOOST_LOG(info) << "File "sv << config::nvhttp.file_state << " doesn't exist"sv;
-      http::unique_id = uuid_util::uuid_t::generate().string();
-      return;
-    }
-
-    pt::ptree tree;
-    try {
-      pt::read_json(config::nvhttp.file_state, tree);
-    } catch (std::exception &e) {
-      BOOST_LOG(error) << "Couldn't read "sv << config::nvhttp.file_state << ": "sv << e.what();
-
-      return;
-    }
-
-    auto unique_id_p = tree.get_optional<std::string>("root.uniqueid");
-    if (!unique_id_p) {
-      // This file doesn't contain moonlight credentials
-      http::unique_id = uuid_util::uuid_t::generate().string();
-      return;
-    }
-    http::unique_id = std::move(*unique_id_p);
-
-    auto root = tree.get_child("root");
-    client_t client;
-
-    // Import from old format
-    if (root.get_child_optional("devices")) {
-      auto device_nodes = root.get_child("devices");
-      for (auto &[_, device_node] : device_nodes) {
-        auto uniqID = device_node.get<std::string>("uniqueid");
-
-        if (device_node.count("certs")) {
-          for (auto &[_, el] : device_node.get_child("certs")) {
-            named_cert_t named_cert;
-            named_cert.name = ""s;
-            named_cert.cert = el.get_value<std::string>();
-            named_cert.uuid = uuid_util::uuid_t::generate().string();
-            client.named_devices.emplace_back(named_cert);
-          }
-        }
-      }
-    }
-
-    if (root.count("named_devices")) {
-      for (auto &[_, el] : root.get_child("named_devices")) {
-        named_cert_t named_cert;
-        named_cert.name = el.get_child("name").get_value<std::string>();
-        named_cert.cert = el.get_child("cert").get_value<std::string>();
-        named_cert.uuid = el.get_child("uuid").get_value<std::string>();
-        named_cert.enabled = el.get<bool>("enabled", true);
-        client.named_devices.emplace_back(named_cert);
-      }
-    }
-
-    for (auto &named_cert : client.named_devices) {
-      auto canonical_certificate = canonical_certificate_pem(named_cert.cert);
-      if (!canonical_certificate.empty()) {
-        named_cert.cert = std::move(canonical_certificate);
-      }
-    }
-
     std::lock_guard lock {client_auth_mutex()};
     for (auto &entry : client_root.named_devices) {
       entry.revoke_streams();
     }
-    client_root = std::move(client);
-    rebuild_client_cert_chain();
+    client_root = {};
+    cert_chain.clear();
+    client_registry_valid = false;
+
+    try {
+      pt::ptree tree;
+      if (fs::exists(config::nvhttp.file_state)) {
+        pt::read_json(config::nvhttp.file_state, tree);
+      }
+
+      const auto root = tree.get_child_optional("root");
+      if (!root) {
+        http::unique_id = uuid_util::uuid_t::generate().string();
+        client_registry_valid = true;
+        return;
+      }
+
+      http::unique_id = root->get<std::string>("uniqueid");
+      client_t registry;
+      if (const auto rows = root->get_child_optional("named_devices")) {
+        if (!rows->data().empty()) {
+          BOOST_LOG(error) << "Invalid client registry";
+          return;
+        }
+        for (const auto &[key, row] : *rows) {
+          if (!key.empty()) {
+            BOOST_LOG(error) << "Invalid client registry entry";
+            return;
+          }
+          registry.named_devices.push_back({
+            .name = row.get<std::string>("name"),
+            .uuid = row.get<std::string>("uuid"),
+            .cert = canonical_certificate_pem(row.get<std::string>("cert")),
+            .enabled = row.get<bool>("enabled"),
+          });
+        }
+      }
+      if (!is_valid_client_registry(registry)) {
+        BOOST_LOG(error) << "Invalid or duplicate identities in the client registry";
+        return;
+      }
+      client_root = std::move(registry);
+      rebuild_client_cert_chain();
+      client_registry_valid = true;
+    } catch (const std::exception &e) {
+      BOOST_LOG(error) << "Couldn't load the client registry: "sv << e.what();
+    }
   }
 
-  /**
-   * @brief Add authorized client data.
-   *
-   * @param name Human-readable name to assign.
-   * @param cert Certificate data or object used by the operation.
-   * @return Persistent UUID for the added client, or an empty string when the certificate is invalid.
-   */
-  std::string add_authorized_client(const std::string &name, std::string &&cert) {
-    auto canonical_certificate = canonical_certificate_pem(cert);
-    if (canonical_certificate.empty()) {
-      return {};
+  client_registration_t register_client_certificate(std::string_view name, std::string_view certificate_pem, std::string_view expected_sha256) {
+    using enum client_registration_status_e;
+    if (!is_valid_client_name(name) || !is_valid_certificate_sha256(expected_sha256)) {
+      return {invalid, {}};
     }
-
-    named_cert_t named_cert;
-    named_cert.name = name;
-    named_cert.cert = std::move(canonical_certificate);
-    named_cert.uuid = uuid_util::uuid_t::generate().string();
+    auto certificate = parse_client_certificate(certificate_pem);
+    if (!certificate || certificate_sha256(certificate.get()) != expected_sha256) {
+      return {invalid, {}};
+    }
+    auto canonical_pem = crypto::pem(certificate);
+    if (canonical_pem.empty()) {
+      return {invalid, {}};
+    }
 
     std::lock_guard lock {client_auth_mutex()};
-    for (auto &entry : client_root.named_devices) {
-      if (entry.cert == named_cert.cert) {
-        entry.revoke_streams();
-      }
+    if (!client_registry_valid || !is_valid_client_registry(client_root)) {
+      return {rejected, {}};
     }
-    client_root.named_devices.emplace_back(std::move(named_cert));
-    rebuild_client_cert_chain();
+    const auto existing = std::ranges::find(client_root.named_devices, canonical_pem, &named_cert_t::cert);
+    if (existing != client_root.named_devices.end()) {
+      return existing->enabled ? client_registration_t {registered, existing->uuid} : client_registration_t {rejected, {}};
+    }
 
-    if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
-      save_state();
+    auto uuid = boost::to_lower_copy(uuid_util::uuid_t::generate().string());
+    if (std::ranges::any_of(client_root.named_devices, [&](const auto &client) { return boost::iequals(client.uuid, uuid); })) {
+      return {rejected, {}};
     }
-    return client_root.named_devices.back().uuid;
+    client_root.named_devices.push_back({.name = std::string {name}, .uuid = uuid, .cert = std::move(canonical_pem)});
+    if (!save_state()) {
+      client_root.named_devices.pop_back();
+      return {rejected, {}};
+    }
+    cert_chain.add(std::move(certificate));
+    return {registered, std::move(uuid)};
+  }
+
+  void initialize_client_state() {
+    if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
+      load_state();
+    }
   }
 
   /**
@@ -600,374 +659,6 @@ namespace nvhttp {
     return launch_session;
   }
 
-  /**
-   * @brief Write a completed response to the client waiting for PIN approval.
-   *
-   * @param sess Pairing session that owns the waiting response.
-   * @param tree XML response body to write.
-   * @return `true` when a live response was available.
-   */
-  bool write_pairing_response(pair_session_t &sess, const pt::ptree &tree) {
-    std::ostringstream data;
-    pt::write_xml(data, tree);
-
-    auto &response = sess.async_insert_pin.response;
-    if (response.has_left() && response.left()) {
-      response.left()->close_connection_after_response = true;
-      response.left()->write(data.str());
-    } else if (response.has_right() && response.right()) {
-      response.right()->close_connection_after_response = true;
-      response.right()->write(data.str());
-    } else {
-      return false;
-    }
-
-    response = std::monostate {};
-    return true;
-  }
-
-  /**
-   * @brief Publish the final result of a pairing handshake.
-   *
-   * @param sess Pairing session whose waiter should be notified.
-   * @param success Whether the client completed the authenticated handshake.
-   */
-  void complete_pairing(pair_session_t &sess, const bool success) {
-    {
-      std::lock_guard lock {sess.completion->mutex};
-      if (sess.completion->result.has_value()) {
-        return;
-      }
-      sess.completion->result = success;
-    }
-    sess.completion->condition.notify_all();
-  }
-
-  /**
-   * @brief Expire stale pairing sessions while the session mutex is held.
-   *
-   * @param now Monotonic time used to evaluate session deadlines.
-   */
-  void expire_pair_sessions_unlocked(const std::chrono::steady_clock::time_point now) {
-    for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
-      if (it->second.async_insert_pin.expires_at > now) {
-        ++it;
-        continue;
-      }
-
-      pt::ptree tree;
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 408);
-      tree.put("root.<xmlattr>.status_message", "Pairing session expired");
-      write_pairing_response(it->second, tree);
-      complete_pairing(it->second, false);
-      it = map_id_sess.erase(it);
-    }
-  }
-
-  pair_session_insert_e insert_pair_session(pair_session_t sess, std::string &pairing_id) {
-    std::scoped_lock lock {map_id_sess_mutex()};
-    const auto now = std::chrono::steady_clock::now();
-    expire_pair_sessions_unlocked(now);
-    pairing_id.clear();
-
-    if (map_id_sess.contains(sess.client.uniqueID)) {
-      return pair_session_insert_e::ALREADY_EXISTS;
-    }
-    if (map_id_sess.size() >= MAX_PENDING_PAIRING_SESSIONS) {
-      return pair_session_insert_e::FULL;
-    }
-
-    do {
-      pairing_id = crypto::rand_alphabet(PAIRING_ID_SIZE, "0123456789abcdef"sv);
-    } while (std::ranges::any_of(map_id_sess, [&](const auto &entry) {
-      return entry.second.async_insert_pin.id == pairing_id;
-    }));
-
-    sess.async_insert_pin.id = pairing_id;
-    sess.async_insert_pin.expires_at = now + PAIRING_SESSION_TIMEOUT;
-    map_id_sess.emplace(sess.client.uniqueID, std::move(sess));
-    return pair_session_insert_e::ADDED;
-  }
-
-  bool is_valid_pairing_id(const std::string_view pairing_id) {
-    return pairing_id.size() == PAIRING_ID_SIZE && std::ranges::all_of(pairing_id, [](const char character) {
-             return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F');
-           });
-  }
-
-  bool is_valid_certificate_sha256(std::string_view digest) {
-    return digest.size() == 2 * SHA256_DIGEST_LENGTH && std::ranges::all_of(digest, [](const char c) {
-      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-    });
-  }
-
-  bool is_valid_pairing_pin(const std::string_view pin) {
-    return pin.size() == 4 && std::ranges::all_of(pin, [](const char character) {
-             return character >= '0' && character <= '9';
-           });
-  }
-
-  bool is_valid_pairing_name(const std::string_view name) {
-    return !name.empty() && name.size() <= MAX_PAIRING_CLIENT_NAME_SIZE;
-  }
-
-  void expire_pair_sessions(const std::chrono::steady_clock::time_point now) {
-    std::scoped_lock lock {map_id_sess_mutex()};
-    expire_pair_sessions_unlocked(now);
-  }
-
-  std::vector<pending_pairing_t> get_pending_pairings() {
-    std::scoped_lock lock {map_id_sess_mutex()};
-    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
-
-    std::vector<const pair_session_t *> pending_sessions;
-    pending_sessions.reserve(map_id_sess.size());
-    for (const auto &[_, sess] : map_id_sess) {
-      if (sess.last_phase == PAIR_PHASE::NONE) {
-        pending_sessions.push_back(&sess);
-      }
-    }
-    std::ranges::sort(pending_sessions, {}, [](const pair_session_t *sess) {
-      return sess->async_insert_pin.expires_at;
-    });
-
-    std::vector<pending_pairing_t> result;
-    result.reserve(pending_sessions.size());
-    for (const auto *sess : pending_sessions) {
-      auto digest = certificate_sha256(sess->client.cert);
-      if (digest.empty()) {
-        continue;
-      }
-      result.push_back({
-        .id = sess->async_insert_pin.id,
-        .name = sess->async_insert_pin.device_name,
-        .address = sess->async_insert_pin.address,
-        .certificate_sha256 = std::move(digest),
-      });
-    }
-    return result;
-  }
-
-  bool cancel_pairing(const std::string_view pairing_id) {
-    if (!is_valid_pairing_id(pairing_id)) {
-      return false;
-    }
-
-    std::scoped_lock lock {map_id_sess_mutex()};
-    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
-
-    const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
-      return entry.second.last_phase == PAIR_PHASE::NONE && entry.second.async_insert_pin.id == pairing_id;
-    });
-    if (sess_it == map_id_sess.end()) {
-      return false;
-    }
-
-    pt::ptree tree;
-    tree.put("root.paired", 0);
-    tree.put("root.<xmlattr>.status_code", 400);
-    tree.put("root.<xmlattr>.status_message", "Pairing request cancelled by operator");
-    write_pairing_response(sess_it->second, tree);
-    complete_pairing(sess_it->second, false);
-    map_id_sess.erase(sess_it);
-    return true;
-  }
-
-  void remove_session(const pair_session_t &sess) {
-    std::scoped_lock lock {map_id_sess_mutex()};
-    if (const auto sess_it = map_id_sess.find(sess.client.uniqueID); sess_it != map_id_sess.end()) {
-      complete_pairing(sess_it->second, false);
-      map_id_sess.erase(sess_it);
-    }
-  }
-
-  /**
-   * @brief Return the GameStream pairing failure response.
-   *
-   * @param sess Pairing session that owns the request state.
-   * @param tree XML property tree used for the response body.
-   * @param status_msg Status msg.
-   */
-  void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
-    tree.put("root.paired", 0);
-    tree.put("root.<xmlattr>.status_code", 400);
-    tree.put("root.<xmlattr>.status_message", status_msg);
-    sess.failed = true;
-    complete_pairing(sess, false);
-  }
-
-  /**
-   * @brief Return the server certificate text for pairing responses.
-   *
-   * @param sess Pairing session that owns the request state.
-   * @param tree XML property tree used for the response body.
-   * @param pin PIN supplied by the client during pairing.
-   */
-  void getservercert(pair_session_t &sess, pt::ptree &tree, const std::string &pin) {
-    if (sess.last_phase != PAIR_PHASE::NONE) {
-      fail_pair(sess, tree, "Out of order call to getservercert");
-      return;
-    }
-    sess.last_phase = PAIR_PHASE::GETSERVERCERT;
-
-    if (sess.async_insert_pin.salt.size() < 32) {
-      fail_pair(sess, tree, "Salt too short");
-      return;
-    }
-
-    std::string_view salt_view {sess.async_insert_pin.salt.data(), 32};
-
-    auto salt = util::from_hex<std::array<uint8_t, 16>>(salt_view, true);
-
-    auto key = crypto::gen_aes_key(salt, pin);
-    sess.cipher_key = std::make_unique<crypto::aes_t>(key);
-
-    tree.put("root.paired", 1);
-    tree.put("root.plaincert", util::hex_vec(conf_intern.servercert, true));
-    tree.put("root.<xmlattr>.status_code", 200);
-  }
-
-  /**
-   * @brief Handle the client-challenge phase of GameStream pairing.
-   *
-   * @param sess Pairing session that owns the request state.
-   * @param tree XML property tree used for the response body.
-   * @param challenge Client challenge bytes from the pairing request.
-   */
-  void clientchallenge(pair_session_t &sess, pt::ptree &tree, const std::string &challenge) {
-    if (sess.last_phase != PAIR_PHASE::GETSERVERCERT) {
-      fail_pair(sess, tree, "Out of order call to clientchallenge");
-      return;
-    }
-    sess.last_phase = PAIR_PHASE::CLIENTCHALLENGE;
-
-    if (!sess.cipher_key) {
-      fail_pair(sess, tree, "Cipher key not set");
-      return;
-    }
-    crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
-
-    std::vector<uint8_t> decrypted;
-    cipher.decrypt(challenge, decrypted);
-
-    auto x509 = crypto::x509(conf_intern.servercert);
-    auto sign = crypto::signature(x509);
-    auto serversecret = crypto::rand(16);
-
-    decrypted.insert(std::end(decrypted), std::begin(sign), std::end(sign));
-    decrypted.insert(std::end(decrypted), std::begin(serversecret), std::end(serversecret));
-
-    auto hash = crypto::hash({(char *) decrypted.data(), decrypted.size()});
-    auto serverchallenge = crypto::rand(16);
-
-    std::string plaintext;
-    plaintext.reserve(hash.size() + serverchallenge.size());
-
-    plaintext.insert(std::end(plaintext), std::begin(hash), std::end(hash));
-    plaintext.insert(std::end(plaintext), std::begin(serverchallenge), std::end(serverchallenge));
-
-    std::vector<uint8_t> encrypted;
-    cipher.encrypt(plaintext, encrypted);
-
-    sess.serversecret = std::move(serversecret);
-    sess.serverchallenge = std::move(serverchallenge);
-
-    tree.put("root.paired", 1);
-    tree.put("root.challengeresponse", util::hex_vec(encrypted, true));
-    tree.put("root.<xmlattr>.status_code", 200);
-  }
-
-  /**
-   * @brief Handle the server-challenge response phase of GameStream pairing.
-   *
-   * @param sess Pairing session that owns the request state.
-   * @param tree XML property tree used for the response body.
-   * @param encrypted_response Encrypted response.
-   */
-  void serverchallengeresp(pair_session_t &sess, pt::ptree &tree, const std::string &encrypted_response) {
-    if (sess.last_phase != PAIR_PHASE::CLIENTCHALLENGE) {
-      fail_pair(sess, tree, "Out of order call to serverchallengeresp");
-      return;
-    }
-    sess.last_phase = PAIR_PHASE::SERVERCHALLENGERESP;
-
-    if (!sess.cipher_key || sess.serversecret.empty()) {
-      fail_pair(sess, tree, "Cipher key or serversecret not set");
-      return;
-    }
-
-    std::vector<uint8_t> decrypted;
-    crypto::cipher::ecb_t cipher(*sess.cipher_key, false);
-
-    cipher.decrypt(encrypted_response, decrypted);
-
-    sess.clienthash = std::move(decrypted);
-
-    auto serversecret = sess.serversecret;
-    auto sign = crypto::sign256(crypto::pkey(conf_intern.pkey), serversecret);
-
-    serversecret.insert(std::end(serversecret), std::begin(sign), std::end(sign));
-
-    tree.put("root.pairingsecret", util::hex_vec(serversecret, true));
-    tree.put("root.paired", 1);
-    tree.put("root.<xmlattr>.status_code", 200);
-  }
-
-  /**
-   * @brief Handle the client pairing-secret phase of GameStream pairing.
-   *
-   * @param sess Pairing session that owns the request state.
-   * @param tree XML property tree used for the response body.
-   * @param client_pairing_secret Client pairing secret.
-   */
-  void clientpairingsecret(pair_session_t &sess, pt::ptree &tree, const std::string &client_pairing_secret) {
-    if (sess.last_phase != PAIR_PHASE::SERVERCHALLENGERESP) {
-      fail_pair(sess, tree, "Out of order call to clientpairingsecret");
-      return;
-    }
-    sess.last_phase = PAIR_PHASE::CLIENTPAIRINGSECRET;
-
-    auto &client = sess.client;
-
-    if (client_pairing_secret.size() <= 16) {
-      fail_pair(sess, tree, "Client pairing secret too short");
-      return;
-    }
-
-    std::string_view secret {client_pairing_secret.data(), 16};
-    std::string_view sign {client_pairing_secret.data() + secret.size(), client_pairing_secret.size() - secret.size()};
-
-    auto x509 = crypto::x509(client.cert);
-    if (!x509) {
-      fail_pair(sess, tree, "Invalid client certificate");
-      return;
-    }
-    auto x509_sign = crypto::signature(x509);
-
-    std::string data;
-    data.reserve(sess.serverchallenge.size() + x509_sign.size() + secret.size());
-
-    data.insert(std::end(data), std::begin(sess.serverchallenge), std::end(sess.serverchallenge));
-    data.insert(std::end(data), std::begin(x509_sign), std::end(x509_sign));
-    data.insert(std::end(data), std::begin(secret), std::end(secret));
-
-    auto hash = crypto::hash(data);
-
-    // if hash not correct, probably MITM
-    bool same_hash = hash.size() == sess.clienthash.size() && std::equal(hash.begin(), hash.end(), sess.clienthash.begin());
-    auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
-    bool paired = false;
-    if (same_hash && verify) {
-      // The client is now successfully paired and will be authorized to connect
-      paired = !add_authorized_client(client.name, std::move(client.cert)).empty();
-    }
-
-    tree.put("root.paired", paired ? 1 : 0);
-    tree.put("root.<xmlattr>.status_code", 200);
-    complete_pairing(sess, paired);
-  }
-
   template<class T>
   struct tunnel;
 
@@ -994,22 +685,7 @@ namespace nvhttp {
    */
   template<class T>
   void print_req(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-    BOOST_LOG(debug) << "TUNNEL :: "sv << tunnel<T>::to_string;
-
-    BOOST_LOG(debug) << "METHOD :: "sv << request->method;
-    BOOST_LOG(debug) << "DESTINATION :: "sv << request->path;
-
-    for (auto &[name, val] : request->header) {
-      BOOST_LOG(debug) << name << " -- " << val;
-    }
-
-    BOOST_LOG(debug) << " [--] "sv;
-
-    for (auto &[name, val] : request->parse_query_string()) {
-      BOOST_LOG(debug) << name << " -- " << val;
-    }
-
-    BOOST_LOG(debug) << " [--] "sv;
+    BOOST_LOG(debug) << "GameStream "sv << tunnel<T>::to_string << ' ' << request->method << ' ' << request->path;
   }
 
   /**
@@ -1035,190 +711,6 @@ namespace nvhttp {
       << data.str();
 
     response->close_connection_after_response = true;
-  }
-
-  /**
-   * @brief Start a GameStream pairing session for a `getservercert` request.
-   *
-   * @tparam T HTTP server transport type.
-   * @param response HTTP response retained while XSCC PIN approval is pending.
-   * @param request HTTP request containing the client pairing parameters.
-   * @param args Parsed request query parameters.
-   * @param tree XML property tree used for immediate responses.
-   * @param unique_id Client-provided pairing-session identifier.
-   * @return `true` when the response remains pending for XSCC PIN approval.
-   */
-  template<class T>
-  bool start_pairing_session(
-    const std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> &response,
-    const std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> &request,
-    const args_t &args,
-    pt::ptree &tree,
-    const std::string &unique_id
-  ) {
-    pair_session_t sess;
-    sess.client.uniqueID = unique_id;
-    sess.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
-    sess.async_insert_pin.salt = get_arg(args, "salt");
-    sess.async_insert_pin.device_name = get_arg(args, "devicename");
-    sess.async_insert_pin.address = net::addr_to_normalized_string(request->remote_endpoint().address());
-
-    BOOST_LOG(debug) << sess.client.cert;
-    sess.async_insert_pin.response = response;
-
-    std::string pairing_id;
-    switch (insert_pair_session(std::move(sess), pairing_id)) {
-      using enum pair_session_insert_e;
-
-      case ALREADY_EXISTS:
-        tree.put("root.paired", 0);
-        tree.put("root.<xmlattr>.status_code", 409);
-        tree.put("root.<xmlattr>.status_message", "A pairing session with this uniqueid already exists");
-        return false;
-      case FULL:
-        tree.put("root.paired", 0);
-        tree.put("root.<xmlattr>.status_code", 503);
-        tree.put("root.<xmlattr>.status_message", "Too many pending pairing sessions");
-        return false;
-      case ADDED:
-        return true;
-    }
-
-    return false;
-
-  }
-
-  /**
-   * @brief Dispatch the top-level GameStream pairing request by phase.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  template<class T>
-  void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-    print_req<T>(request);
-
-    pt::ptree tree;
-
-    auto fg = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-    });
-
-    auto args = request->parse_query_string();
-    if (args.find("uniqueid"s) == std::end(args)) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing uniqueid parameter");
-
-      return;
-    }
-
-    auto uniqID {get_arg(args, "uniqueid")};
-
-    const auto phrase_it = args.find("phrase");
-    if (phrase_it != std::end(args) && phrase_it->second == "getservercert"sv) {
-      if (start_pairing_session<T>(response, request, args, tree, uniqID)) {
-        fg.disable();
-      }
-      return;
-    }
-    if (phrase_it != std::end(args) && phrase_it->second == "pairchallenge"sv) {
-      tree.put("root.paired", 1);
-      tree.put("root.<xmlattr>.status_code", 200);
-      return;
-    }
-
-    std::scoped_lock lock {map_id_sess_mutex()};
-    expire_pair_sessions_unlocked(std::chrono::steady_clock::now());
-    auto sess_it = map_id_sess.find(uniqID);
-    if (sess_it == std::end(map_id_sess)) {
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
-
-      return;
-    }
-
-    bool pairing_complete = false;
-    args_t::const_iterator it;
-    if (it = args.find("clientchallenge"); it != std::end(args)) {
-      auto challenge = util::from_hex_vec(it->second, true);
-      clientchallenge(sess_it->second, tree, challenge);
-    } else if (it = args.find("serverchallengeresp"); it != std::end(args)) {
-      auto encrypted_response = util::from_hex_vec(it->second, true);
-      serverchallengeresp(sess_it->second, tree, encrypted_response);
-    } else if (it = args.find("clientpairingsecret"); it != std::end(args)) {
-      auto pairingsecret = util::from_hex_vec(it->second, true);
-      clientpairingsecret(sess_it->second, tree, pairingsecret);
-      pairing_complete = true;
-    } else {
-      fail_pair(sess_it->second, tree, "Invalid pairing request");
-    }
-
-    if (pairing_complete || sess_it->second.failed) {
-      map_id_sess.erase(sess_it);
-    }
-  }
-
-  bool pin(const std::string_view pairing_id, const std::string_view expected_certificate_sha256, std::string pin, std::string name) {
-    if (!is_valid_pairing_id(pairing_id) || !is_valid_certificate_sha256(expected_certificate_sha256) ||
-        !is_valid_pairing_pin(pin) || !is_valid_pairing_name(name)) {
-      return false;
-    }
-
-    std::shared_ptr<pairing_completion_t> completion;
-    auto completion_deadline = std::chrono::steady_clock::time_point::min();
-    {
-      std::scoped_lock lock {map_id_sess_mutex()};
-      const auto now = std::chrono::steady_clock::now();
-      expire_pair_sessions_unlocked(now);
-      const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
-        return entry.second.last_phase == PAIR_PHASE::NONE && entry.second.async_insert_pin.id == pairing_id;
-      });
-      if (sess_it == map_id_sess.end()) {
-        return false;
-      }
-
-      auto &sess = sess_it->second;
-      if (certificate_sha256(sess.client.cert) != expected_certificate_sha256) {
-        return false;
-      }
-      pt::ptree tree;
-      getservercert(sess, tree, pin);
-      if (!sess.failed) {
-        sess.client.name = std::move(name);
-      }
-
-      if (!write_pairing_response(sess, tree) || sess.failed) {
-        complete_pairing(sess, false);
-        map_id_sess.erase(sess_it);
-        return false;
-      }
-
-      completion = sess.completion;
-      completion_deadline = std::min(sess.async_insert_pin.expires_at, now + config::stream.ping_timeout);
-    }
-
-    {
-      std::unique_lock lock {completion->mutex};
-      if (completion->condition.wait_until(lock, completion_deadline, [&completion]() {
-            return completion->result.has_value();
-          })) {
-        return *completion->result;
-      }
-    }
-
-    std::scoped_lock lock {map_id_sess_mutex()};
-    if (const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
-          return entry.second.async_insert_pin.id == pairing_id && entry.second.completion == completion;
-        });
-        sess_it != map_id_sess.end()) {
-      complete_pairing(sess_it->second, false);
-      map_id_sess.erase(sess_it);
-    }
-    return false;
   }
 
   /**
@@ -1339,7 +831,7 @@ namespace nvhttp {
     nlohmann::json named_cert_nodes = nlohmann::json::array();
     std::lock_guard lock {client_auth_mutex()};
     for (const auto &named_cert : client_root.named_devices) {
-      auto digest = certificate_sha256(named_cert.cert);
+      auto digest = certificate_sha256(crypto::x509(named_cert.cert).get());
       if (digest.empty()) {
         continue;
       }
@@ -1672,11 +1164,6 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
-  void setup(const std::string &pkey, const std::string &cert) {
-    conf_intern.pkey = pkey;
-    conf_intern.servercert = cert;
-  }
-
   void start() {
     platf::set_thread_name("nvhttp");
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -1684,16 +1171,6 @@ namespace nvhttp {
     auto port_http = net::map_port(PORT_HTTP);
     auto port_https = net::map_port(PORT_HTTPS);
     auto address_family = net::af_from_enum_string(config::sunshine.address_family);
-
-    bool clean_slate = config::sunshine.flags[config::flag::FRESH_STATE];
-
-    if (!clean_slate) {
-      load_state();
-    }
-
-    auto pkey = file_handler::read_file(config::nvhttp.pkey.c_str());
-    auto cert = file_handler::read_file(config::nvhttp.cert.c_str());
-    setup(pkey, cert);
 
     // resume doesn't always get the parameter "localAudioPlayMode"
     // launch will store it in host_audio
@@ -1724,9 +1201,6 @@ namespace nvhttp {
 
     https_server.default_resource["GET"] = not_found<SunshineHTTPS>;
     https_server.resource["^/serverinfo$"]["GET"] = serverinfo<SunshineHTTPS>;
-    https_server.resource["^/pair$"]["GET"] = [](auto resp, auto req) {
-      pair<SunshineHTTPS>(resp, req);
-    };
     https_server.resource["^/applist$"]["GET"] = applist;
     https_server.resource["^/appasset$"]["GET"] = appasset;
     https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
@@ -1743,10 +1217,6 @@ namespace nvhttp {
 
     http_server.default_resource["GET"] = not_found<SimpleWeb::HTTP>;
     http_server.resource["^/serverinfo$"]["GET"] = serverinfo<SimpleWeb::HTTP>;
-    http_server.resource["^/pair$"]["GET"] = [](auto resp, auto req) {
-      pair<SimpleWeb::HTTP>(resp, req);
-    };
-
     http_server.config.reuse_address = true;
     http_server.config.address = net::get_bind_address(address_family);
     http_server.config.port = port_http;
@@ -1780,6 +1250,7 @@ namespace nvhttp {
     tcp.join();
   }
 
+#ifdef SUNSHINE_TESTS
   void erase_all_clients() {
     std::lock_guard lock {client_auth_mutex()};
     for (auto &entry : client_root.named_devices) {
@@ -1807,6 +1278,7 @@ namespace nvhttp {
     save_state();
     return removed;
   }
+#endif
 
   bool set_client_enabled(const std::string_view uuid, bool enabled) {
     std::lock_guard lock {client_auth_mutex()};
@@ -1817,8 +1289,7 @@ namespace nvhttp {
         }
         named_cert.enabled = enabled;
         rebuild_client_cert_chain();
-        save_state();
-        return true;
+        return save_state();
       }
     }
     return false;
@@ -1841,7 +1312,7 @@ namespace nvhttp {
       return true;
     }
     auto certificate = crypto::x509(client->cert);
-    if (!certificate || verify_client_certificate(certificate.get())) {
+    if (!certificate || verify_client_certificate(certificate)) {
       return false;
     }
     if (!client->stream_authorization || !client->stream_authorization->renew(lifetime)) {
@@ -1865,24 +1336,23 @@ namespace nvhttp {
 
 #ifdef SUNSHINE_TESTS
   namespace test_support {
-    void pair_http(
-      std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Response> response,
-      std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Request> request
-    ) {
-      pair<SimpleWeb::HTTP>(std::move(response), std::move(request));
-    }
-
     void reset_client_state() {
       std::lock_guard lock {client_auth_mutex()};
       client_root = {};
       cert_chain.clear();
+      client_registry_valid = true;
     }
 
     std::string add_client(const std::string &name, std::string cert, bool enabled) {
-      auto uuid = add_authorized_client(name, std::move(cert));
-      if (!uuid.empty() && !enabled) {
-        set_client_enabled(uuid, false);
+      auto canonical = canonical_certificate_pem(cert);
+      if (canonical.empty()) {
+        return {};
       }
+      std::lock_guard lock {client_auth_mutex()};
+      auto uuid = uuid_util::uuid_t::generate().string();
+      client_root.named_devices.push_back({.name = name, .uuid = uuid, .cert = std::move(canonical), .enabled = enabled});
+      rebuild_client_cert_chain();
+      save_state();
       return uuid;
     }
 
@@ -1893,26 +1363,12 @@ namespace nvhttp {
       }
 
       std::lock_guard lock {client_auth_mutex()};
-      return verify_client_certificate(certificate.get()) == nullptr;
+      return verify_client_certificate(certificate) == nullptr;
     }
 
     std::shared_ptr<const rtsp_stream::client_authorization_t> stream_authorization(std::string_view cert) {
       const auto client = verified_stream_client(crypto::x509(cert));
       return client ? client->authorization : nullptr;
-    }
-
-    bool complete_pairing(const std::string_view pairing_id, const bool success) {
-      std::scoped_lock lock {map_id_sess_mutex()};
-      const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
-        return entry.second.async_insert_pin.id == pairing_id;
-      });
-      if (sess_it == map_id_sess.end()) {
-        return false;
-      }
-
-      nvhttp::complete_pairing(sess_it->second, success);
-      map_id_sess.erase(sess_it);
-      return true;
     }
 
     void reload_client_state() {

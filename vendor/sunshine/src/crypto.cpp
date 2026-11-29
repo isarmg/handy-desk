@@ -222,63 +222,6 @@ namespace crypto {
       return encrypt(plaintext, tagged_cipher, tagged_cipher + tag_size, iv);
     }
 
-    int ecb_t::decrypt(const std::string_view &cipher, std::vector<std::uint8_t> &plaintext) {
-      auto fg = util::fail_guard([this]() {
-        EVP_CIPHER_CTX_reset(decrypt_ctx.get());
-      });
-
-      // Gen 7 servers use 128-bit AES ECB
-      if (EVP_DecryptInit_ex(decrypt_ctx.get(), EVP_aes_128_ecb(), nullptr, key.data(), nullptr) != 1) {
-        return -1;
-      }
-
-      EVP_CIPHER_CTX_set_padding(decrypt_ctx.get(), padding);
-      plaintext.resize(round_to_pkcs7_padded(cipher.size()));
-
-      int final_outlen;
-      int update_outlen;
-
-      if (EVP_DecryptUpdate(decrypt_ctx.get(), plaintext.data(), &update_outlen, (const std::uint8_t *) cipher.data(), (int) cipher.size()) != 1) {
-        return -1;
-      }
-
-      if (EVP_DecryptFinal_ex(decrypt_ctx.get(), plaintext.data() + update_outlen, &final_outlen) != 1) {
-        return -1;
-      }
-
-      plaintext.resize(update_outlen + final_outlen);
-      return 0;
-    }
-
-    int ecb_t::encrypt(const std::string_view &plaintext, std::vector<std::uint8_t> &cipher) {
-      auto fg = util::fail_guard([this]() {
-        EVP_CIPHER_CTX_reset(encrypt_ctx.get());
-      });
-
-      // Gen 7 servers use 128-bit AES ECB
-      if (EVP_EncryptInit_ex(encrypt_ctx.get(), EVP_aes_128_ecb(), nullptr, key.data(), nullptr) != 1) {
-        return -1;
-      }
-
-      EVP_CIPHER_CTX_set_padding(encrypt_ctx.get(), padding);
-      cipher.resize(round_to_pkcs7_padded(plaintext.size()));
-
-      int final_outlen;
-      int update_outlen;
-
-      // Encrypt into the caller's buffer
-      if (EVP_EncryptUpdate(encrypt_ctx.get(), cipher.data(), &update_outlen, (const std::uint8_t *) plaintext.data(), (int) plaintext.size()) != 1) {
-        return -1;
-      }
-
-      if (EVP_EncryptFinal_ex(encrypt_ctx.get(), cipher.data() + update_outlen, &final_outlen) != 1) {
-        return -1;
-      }
-
-      cipher.resize(update_outlen + final_outlen);
-      return 0;
-    }
-
     /**
      * This function encrypts the given plaintext using the AES key in CBC mode. The initialization vector (IV) is also provided.
      * The function handles the creation and initialization of the encryption context, and manages the encryption process.
@@ -310,10 +253,6 @@ namespace crypto {
       return update_outlen + final_outlen;
     }
 
-    ecb_t::ecb_t(const aes_t &key, bool padding):
-        cipher_t {EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_new(), key, padding} {
-    }
-
     cbc_t::cbc_t(const aes_t &key, bool padding):
         cipher_t {nullptr, nullptr, key, padding} {
     }
@@ -323,25 +262,6 @@ namespace crypto {
     }
 
   }  // namespace cipher
-
-  /**
-   * @brief Derive the AES key used by the pairing protocol.
-   */
-  aes_t gen_aes_key(const std::array<uint8_t, 16> &salt, const std::string_view &pin) {
-    aes_t key(16);
-
-    std::string salt_pin;
-    salt_pin.reserve(salt.size() + pin.size());
-
-    salt_pin.insert(std::end(salt_pin), std::begin(salt), std::end(salt));
-    salt_pin.insert(std::end(salt_pin), std::begin(pin), std::end(pin));
-
-    auto hsh = hash(salt_pin);
-
-    std::copy(std::begin(hsh), std::begin(hsh) + key.size(), std::begin(key));
-
-    return key;
-  }
 
   sha256_t hash(const std::string_view &plaintext) {
     sha256_t hsh;

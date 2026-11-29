@@ -62,8 +62,7 @@ jobs:
             libssl-dev libopus-dev libdrm-dev libgbm-dev libcap-dev libevdev-dev \
             libva-dev libvulkan-dev libnuma-dev libwayland-dev libglib2.0-dev \
             libpipewire-0.3-dev libpulse-dev libx11-dev libx11-xcb-dev libxcb-shm0-dev libxcb-xfixes0-dev \
-            libxfixes-dev libxrandr-dev libxtst-dev libsystemd-dev libudev-dev \
-            libavahi-client-dev nlohmann-json3-dev
+            libxfixes-dev libxrandr-dev libxtst-dev libsystemd-dev libudev-dev nlohmann-json3-dev
       - name: Prepare pinned dependency sources and FFmpeg
         run: |
           python3 scripts/test-prepare-sunshine-dependencies.py
@@ -78,9 +77,9 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DCUDA_FAIL_ON_MISSING=OFF \
             -DFFMPEG_PREPARED_BINARIES="$RUNNER_TEMP/sunshine-ffmpeg"
           cmake --build "$RUNNER_TEMP/sunshine-build" --target sunshine test_sunshine
-      - name: Check host version, administration and pairing
+      - name: Check host version, certificate registration and leases
         run: |
           "$RUNNER_TEMP/sunshine-build/sunshine" --version | tee "$RUNNER_TEMP/sunshine-version.txt"
           grep -F '2026.914.233613' "$RUNNER_TEMP/sunshine-version.txt"
           "$RUNNER_TEMP/sunshine-build/tests/test_sunshine" \
-            --gtest_filter='ConfigHttpTest.*:PairingSessionRegistryTest.*:PairingHttpHandlerTest.*:ClientAuthorizationTest.*'
+            --gtest_filter='ConfigHttpTest.*:ClientAuthorizationTest.*'

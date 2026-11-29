@@ -2,12 +2,19 @@
 //! The managed API is implemented in `vendor/sunshine/src/confighttp.cpp`.
 //! Provision the peer leaf certificate locally. Rustls verifies the TLS handshake signature.
 
+pub mod stream_control;
+
 use reqwest::{Client, Method, RequestBuilder, StatusCode, header::HeaderValue, redirect};
+use ring::digest::{SHA256, digest};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{WebPkiSupportedAlgorithms, ring, verify_tls12_signature, verify_tls13_signature},
-    pki_types::{CertificateDer, ServerName, UnixTime},
+    crypto::{
+        WebPkiSupportedAlgorithms, ring::default_provider, verify_tls12_signature,
+        verify_tls13_signature,
+    },
+    pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject},
+    server::ParsedCertificate,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
@@ -18,6 +25,7 @@ pub const SUNSHINE_VERSION: &str = "2026.914.233613";
 pub const MAX_PASSWORD_BYTES: usize = 4096;
 pub const MAX_LEASE_MS: u32 = 5_000;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+const MAX_CERTIFICATE_PEM_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -52,13 +60,13 @@ pub enum Error {
     #[error("Sunshine lease duration must be at most {MAX_LEASE_MS} ms")]
     LeaseDuration,
     #[error(
-        "Sunshine pairing requires a lowercase SHA-256 fingerprint, a four-digit PIN, and a client name of 1 to 128 bytes"
+        "Sunshine registration requires one client PEM certificate matching the expected SHA-256 fingerprint and a valid name of 1 to 128 bytes"
     )]
-    PairingInput,
-    #[error("Sunshine did not return a unique valid pending pairing for the expected certificate")]
-    PendingPairing,
-    #[error("Sunshine did not return a unique paired client for the expected certificate")]
-    PairedCertificate,
+    RegistrationInput,
+    #[error(
+        "Sunshine did not confirm a unique enabled registration for the expected client certificate"
+    )]
+    RegisteredCertificate,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -100,7 +108,7 @@ impl Admin {
         {
             return Err(Error::Credentials);
         }
-        let provider = Arc::new(ring::default_provider());
+        let provider = Arc::new(default_provider());
         let verifier = PinnedLeaf {
             certificate: leaf_certificate,
             algorithms: provider.signature_verification_algorithms,
@@ -149,52 +157,40 @@ impl Admin {
         Ok(response.named_certs)
     }
 
-    /// Approve the unique pending request matching the certificate authenticated by XSCC.
-    /// Patched Sunshine also checks the certificate when it applies the PIN.
-    pub async fn approve_pairing(
+    /// Register the client certificate whose fingerprint XSCC has already authenticated.
+    pub async fn register_client(
         &mut self,
         expected_certificate_sha256: &str,
-        pin: &str,
+        certificate_pem: &str,
         name: &str,
     ) -> Result<Uuid, Error> {
-        if !is_lowercase_hex(expected_certificate_sha256, 64)
-            || pin.len() != 4
-            || !pin.bytes().all(|byte| byte.is_ascii_digit())
-            || name.is_empty()
-            || name.len() > 128
-        {
-            return Err(Error::PairingInput);
-        }
-        let pending: PendingPairings = json(self.request(Method::GET, "/api/pin")).await?;
-        let mut matches = pending
-            .pairings
-            .iter()
-            .filter(|pairing| pairing.certificate_sha256 == expected_certificate_sha256);
-        let (Some(pairing), None) = (matches.next(), matches.next()) else {
-            return Err(Error::PendingPairing);
+        let request = RegisterClient {
+            name,
+            certificate_pem,
+            certificate_sha256: expected_certificate_sha256,
         };
-        if !is_lowercase_hex(&pairing.id, 32) {
-            return Err(Error::PendingPairing);
-        }
-        self.post(
-            "/api/pin",
-            &ApprovePairing {
-                pairing_id: &pairing.id,
-                pin,
-                name,
-                certificate_sha256: expected_certificate_sha256,
-            },
-        )
-        .await?;
-
+        request.validate()?;
+        let registration: Registration = self.post_json("/api/xscc/clients", &request).await?;
+        check_status(registration.status)?;
+        let uuid = registration
+            .uuid
+            .filter(|uuid| !uuid.is_nil())
+            .ok_or(Error::RegisteredCertificate)?;
         let clients = self.clients().await?;
         let mut matches = clients.iter().filter(|client| {
-            client.certificate_sha256.as_deref() == Some(expected_certificate_sha256)
+            client.uuid == uuid
+                || client.certificate_sha256.as_deref() == Some(expected_certificate_sha256)
         });
         let (Some(client), None) = (matches.next(), matches.next()) else {
-            return Err(Error::PairedCertificate);
+            return Err(Error::RegisteredCertificate);
         };
-        Ok(client.uuid)
+        if client.uuid != uuid
+            || !client.enabled
+            || client.certificate_sha256.as_deref() != Some(expected_certificate_sha256)
+        {
+            return Err(Error::RegisteredCertificate);
+        }
+        Ok(uuid)
     }
 
     /// Disable this pairing. Sunshine also terminates active sessions for its certificate.
@@ -219,6 +215,15 @@ impl Admin {
     }
 
     async fn post<T: Serialize>(&mut self, path: &'static str, body: &T) -> Result<(), Error> {
+        let response: Status = self.post_json(path, body).await?;
+        check_status(response.status)
+    }
+
+    async fn post_json<T: Serialize, R: DeserializeOwned>(
+        &mut self,
+        path: &'static str,
+        body: &T,
+    ) -> Result<R, Error> {
         // Sunshine stores one CSRF token per username. Keep refresh and use serial per client.
         let token: CsrfToken = json(self.request(Method::GET, "/api/csrf-token")).await?;
         if token.csrf_token.len() != 32
@@ -231,13 +236,12 @@ impl Admin {
         }
         let mut header = HeaderValue::from_str(&token.csrf_token).map_err(|_| Error::Csrf)?;
         header.set_sensitive(true);
-        let status: Status = json(
+        json(
             self.request(Method::POST, path)
                 .header("X-CSRF-Token", header)
                 .json(body),
         )
-        .await?;
-        check_status(status.status)
+        .await
     }
 
     fn request(&self, method: Method, path: &'static str) -> RequestBuilder {
@@ -254,13 +258,6 @@ struct Status {
 
 fn check_status(status: bool) -> Result<(), Error> {
     if status { Ok(()) } else { Err(Error::Rejected) }
-}
-
-fn is_lowercase_hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[derive(Deserialize)]
@@ -280,22 +277,48 @@ struct Clients {
 }
 
 #[derive(Deserialize)]
-struct PendingPairings {
-    pairings: Vec<PendingPairing>,
-}
-
-#[derive(Deserialize)]
-struct PendingPairing {
-    id: String,
-    certificate_sha256: String,
+struct Registration {
+    status: bool,
+    uuid: Option<Uuid>,
 }
 
 #[derive(Serialize)]
-struct ApprovePairing<'a> {
-    pairing_id: &'a str,
-    pin: &'a str,
+struct RegisterClient<'a> {
     name: &'a str,
+    certificate_pem: &'a str,
     certificate_sha256: &'a str,
+}
+
+impl RegisterClient<'_> {
+    fn validate(&self) -> Result<(), Error> {
+        if !(1..=128).contains(&self.name.len())
+            || self.name.bytes().any(|byte| byte.is_ascii_control())
+            || self.certificate_pem.len() > MAX_CERTIFICATE_PEM_BYTES
+            || self.certificate_sha256.len() != 64
+        {
+            return Err(Error::RegistrationInput);
+        }
+        let pem = self.certificate_pem.trim_matches([' ', '\t', '\r', '\n']);
+        let body = pem
+            .strip_prefix("-----BEGIN CERTIFICATE-----")
+            .and_then(|pem| pem.strip_suffix("-----END CERTIFICATE-----"))
+            .ok_or(Error::RegistrationInput)?;
+        if body.contains('-') {
+            return Err(Error::RegistrationInput);
+        }
+        let der =
+            CertificateDer::from_pem_slice(pem.as_bytes()).map_err(|_| Error::RegistrationInput)?;
+        ParsedCertificate::try_from(&der).map_err(|_| Error::RegistrationInput)?;
+        let digest = digest(&SHA256, der.as_ref());
+        const HEX: &[u8] = b"0123456789abcdef";
+        let (expected, _) = self.certificate_sha256.as_bytes().as_chunks::<2>();
+        if !digest.as_ref().iter().zip(expected).all(|(&byte, &part)| {
+            part == [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]]
+        }) {
+            return Err(Error::RegistrationInput);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]

@@ -617,7 +617,7 @@ namespace stream {
   }
 
   /**
-   * @brief Start periodic mDNS and service-discovery broadcasts.
+   * @brief Start the GameStream media and control transport.
    *
    * @param ctx Native context object used by the operation or callback.
    * @return 0 on success; nonzero when broadcast setup fails.

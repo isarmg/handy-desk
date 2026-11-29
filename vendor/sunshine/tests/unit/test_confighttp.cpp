@@ -91,15 +91,19 @@ protected:
   std::string saved_salt;
   std::vector<std::string> saved_csrf_allowed_origins;
   std::filesystem::path certificates_dir;
+  std::string saved_state_path;
+  bool saved_fresh_state = false;
 
   void SetUp() override {
     BaseTest::SetUp();
-    nvhttp::expire_pair_sessions(std::chrono::steady_clock::time_point::max());
+    nvhttp::test_support::reset_client_state();
 
     saved_username = config::sunshine.username;
     saved_password = config::sunshine.password;
     saved_salt = config::sunshine.salt;
     saved_csrf_allowed_origins = config::sunshine.csrf_allowed_origins;
+    saved_state_path = config::nvhttp.file_state;
+    saved_fresh_state = config::sunshine.flags[config::flag::FRESH_STATE];
 
     config::sunshine.username = "testuser";
     config::sunshine.salt = "testsalt";
@@ -108,6 +112,10 @@ protected:
 
     certificates_dir = std::filesystem::temp_directory_path() / "sunshine_test_confighttp";
     std::filesystem::create_directories(certificates_dir);
+    const auto state_file = certificates_dir / "state.json";
+    std::filesystem::remove(state_file);
+    config::nvhttp.file_state = state_file.string();
+    config::sunshine.flags[config::flag::FRESH_STATE] = false;
     const auto cert_file = certificates_dir / "test_cert.pem";
     const auto key_file = certificates_dir / "test_key.pem";
     std::ofstream(cert_file) << TEST_PUBLIC_CERT;
@@ -146,7 +154,9 @@ protected:
     config::sunshine.password = saved_password;
     config::sunshine.salt = saved_salt;
     config::sunshine.csrf_allowed_origins = saved_csrf_allowed_origins;
-    nvhttp::expire_pair_sessions(std::chrono::steady_clock::time_point::max());
+    config::nvhttp.file_state = saved_state_path;
+    config::sunshine.flags[config::flag::FRESH_STATE] = saved_fresh_state;
+    nvhttp::test_support::reset_client_state();
     std::filesystem::remove_all(certificates_dir);
     BaseTest::TearDown();
   }
@@ -155,22 +165,8 @@ protected:
     return "Basic " + SimpleWeb::Crypto::Base64::encode(username + ":" + password);
   }
 
-  /**
-   * @brief Insert a test pairing request into the production pending-session registry.
-   *
-   * @return Unguessable approval identifier assigned to the request.
-   */
-  static std::string insert_pending_pairing() {
-    nvhttp::pair_session_t session;
-    session.client.uniqueID = "rest-api-client";
-    session.client.cert = TEST_PUBLIC_CERT;
-    session.async_insert_pin.salt = "ff5dc6eda99339a8a0793e216c4257c4";
-    session.async_insert_pin.device_name = "REST client";
-    session.async_insert_pin.address = "192.0.2.30";
-
-    std::string pairing_id;
-    EXPECT_EQ(nvhttp::insert_pair_session(std::move(session), pairing_id), nvhttp::pair_session_insert_e::ADDED);
-    return pairing_id;
+  static nlohmann::json registration() {
+    return {{"name", "Remote controller"}, {"certificate_pem", TEST_PUBLIC_CERT}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}};
   }
 
   static SimpleWeb::CaseInsensitiveMultimap authorized_json() {
@@ -181,7 +177,7 @@ protected:
 TEST_F(ConfigHttpTest, XsccAdminRoutesRequireBasicAuthentication) {
   EXPECT_EQ(server->config.address, "127.0.0.1");
 
-  for (const auto path : {"/api/config", "/api/csrf-token", "/api/pin", "/api/clients/list"}) {
+  for (const auto path : {"/api/config", "/api/csrf-token", "/api/clients/list"}) {
     SCOPED_TRACE(path);
     const auto response = client->request("GET", path);
     EXPECT_EQ(response->status_code, "401 Unauthorized");
@@ -189,7 +185,7 @@ TEST_F(ConfigHttpTest, XsccAdminRoutesRequireBasicAuthentication) {
   }
 
   const SimpleWeb::CaseInsensitiveMultimap headers {{"Content-Type", "application/json"}};
-  for (const auto path : {"/api/pin", "/api/clients/update", "/api/xscc/lease"}) {
+  for (const auto path : {"/api/xscc/clients", "/api/clients/update", "/api/xscc/lease"}) {
     SCOPED_TRACE(path);
     EXPECT_EQ(client->request("POST", path, "{}", headers)->status_code, "401 Unauthorized");
   }
@@ -222,11 +218,11 @@ TEST_F(ConfigHttpTest, XsccAdminReturnsNotFoundForRemovedRoutes) {
     {"Authorization", create_auth_header("testuser", "testpass")},
     {"Content-Type", "application/json"}
   };
-  for (const auto path : {"/", "/pin", "/config", "/welcome", "/images/sunshine.ico", "/assets/index.js", "/api/apps", "/api/browse", "/api/logs"}) {
+  for (const auto path : {"/", "/pin", "/config", "/welcome", "/images/sunshine.ico", "/assets/index.js", "/api/apps", "/api/browse", "/api/logs", "/api/pin"}) {
     SCOPED_TRACE(path);
     EXPECT_EQ(client->request("GET", path, "", headers)->status_code, "404 Not Found");
   }
-  for (const auto path : {"/api/apps", "/api/clients/unpair", "/api/config", "/api/password", "/api/restart"}) {
+  for (const auto path : {"/api/apps", "/api/clients/unpair", "/api/config", "/api/password", "/api/restart", "/api/pin"}) {
     SCOPED_TRACE(path);
     EXPECT_EQ(client->request("POST", path, "{}", headers)->status_code, "404 Not Found");
   }
@@ -270,91 +266,121 @@ TEST_F(ConfigHttpTest, XsccLeaseRequiresAuthenticatedRequestsAndBoundedIntegerLi
   EXPECT_FALSE(nlohmann::json::parse(response->content.string()).at("status").get<bool>());
 }
 
-TEST_F(ConfigHttpTest, PairingApprovalRejectsCrossOriginWithoutCsrfToken) {
-  const std::string pairing_id = insert_pending_pairing();
-  SimpleWeb::CaseInsensitiveMultimap headers;
-  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
-  headers.emplace("Content-Type", "application/json");
+TEST_F(ConfigHttpTest, ClientRegistrationRequiresCrossOriginCsrfToken) {
+  auto headers = authorized_json();
   headers.emplace("Origin", "https://example.invalid");
+  const auto rejected = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  EXPECT_EQ(rejected->status_code, "400 Bad Request");
+  EXPECT_TRUE(rejected->content.string().contains("Missing CSRF token"));
+  EXPECT_TRUE(nvhttp::get_all_clients().empty());
 
-  const auto post_response = client->request(
-    "POST",
-    "/api/pin",
-    nlohmann::json {
-      {"pairing_id", pairing_id},
-      {"pin", "1234"},
-      {"name", "Client"},
+  const auto csrf = client->request("GET", "/api/csrf-token", "", headers);
+  ASSERT_EQ(csrf->status_code, "200 OK");
+  headers.emplace("X-CSRF-Token", nlohmann::json::parse(csrf->content.string()).at("csrf_token").get<std::string>());
+  const auto accepted = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  ASSERT_EQ(accepted->status_code, "200 OK");
+  EXPECT_TRUE(nlohmann::json::parse(accepted->content.string()).at("status").get<bool>());
+}
+
+TEST_F(ConfigHttpTest, ClientRegistrationPinsTheExactCertificateAndRetriesIdempotently) {
+  const auto headers = authorized_json();
+  const auto accepted = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  ASSERT_EQ(accepted->status_code, "200 OK");
+  const auto first = nlohmann::json::parse(accepted->content.string());
+  ASSERT_TRUE(first.at("status").get<bool>());
+  const auto uuid = first.at("uuid").get<std::string>();
+  EXPECT_FALSE(uuid.empty());
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(TEST_PUBLIC_CERT));
+  EXPECT_FALSE(nvhttp::test_support::stream_authorization(TEST_PUBLIC_CERT));
+  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, std::chrono::milliseconds {5000}));
+  const auto original_authorization = nvhttp::test_support::stream_authorization(TEST_PUBLIC_CERT);
+  ASSERT_TRUE(original_authorization);
+
+  auto second_request = registration();
+  second_request["name"] = "Retry with different label";
+  std::string crlf;
+  for (char ch : TEST_PUBLIC_CERT) {
+    if (ch == '\n') {
+      crlf += '\r';
     }
-      .dump(),
-    headers
-  );
-  EXPECT_EQ(post_response->status_code, "400 Bad Request");
-  EXPECT_TRUE(post_response->content.string().contains("Missing CSRF token"));
-
-  EXPECT_EQ(nvhttp::get_pending_pairings().size(), 1);
-}
-
-TEST_F(ConfigHttpTest, PairingRestApiListsAuthenticatedPendingRequests) {
-  const std::string pairing_id = insert_pending_pairing();
-  SimpleWeb::CaseInsensitiveMultimap headers;
-  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
-
-  const auto response = client->request("GET", "/api/pin", "", headers);
-  ASSERT_EQ(response->status_code, "200 OK");
-  const auto body = nlohmann::json::parse(response->content.string());
-  ASSERT_EQ(body.at("pairings").size(), 1);
-  EXPECT_EQ(body.at("pairings").front().at("id"), pairing_id);
-  EXPECT_EQ(body.at("pairings").front().at("name"), "REST client");
-  EXPECT_EQ(body.at("pairings").front().at("address"), "192.0.2.30");
-  EXPECT_EQ(body.at("pairings").front().at("certificate_sha256"), TEST_CERTIFICATE_SHA256);
-}
-
-TEST_F(ConfigHttpTest, PairingRestApiRejectsMalformedFieldsWithoutConsumingRequest) {
-  const std::string pairing_id = insert_pending_pairing();
-  const std::array invalid_requests {
-    nlohmann::json {{"pairing_id", "not-a-pairing-id"}, {"pin", "1234"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", "Client"}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", "Client"}, {"certificate_sha256", "invalid"}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "123"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "12a4"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", ""}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", std::string(nvhttp::MAX_PAIRING_CLIENT_NAME_SIZE + 1, 'a')}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
-  };
-
-  SimpleWeb::CaseInsensitiveMultimap headers;
-  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
-  headers.emplace("Content-Type", "application/json");
-  for (const auto &request : invalid_requests) {
-    const auto response = client->request("POST", "/api/pin", request.dump(), headers);
-    EXPECT_EQ(response->status_code, "400 Bad Request");
+    crlf += ch;
   }
+  second_request["certificate_pem"] = crlf;
+  const auto retry = client->request("POST", "/api/xscc/clients", second_request.dump(), headers);
+  ASSERT_EQ(retry->status_code, "200 OK");
+  EXPECT_EQ(nlohmann::json::parse(retry->content.string()), first);
+  EXPECT_EQ(nvhttp::test_support::stream_authorization(TEST_PUBLIC_CERT), original_authorization);
 
-  const auto pending = nvhttp::get_pending_pairings();
-  ASSERT_EQ(pending.size(), 1);
-  EXPECT_EQ(pending.front().id, pairing_id);
+  const auto list = client->request("GET", "/api/clients/list", "", headers);
+  ASSERT_EQ(list->status_code, "200 OK");
+  const auto paired = nlohmann::json::parse(list->content.string()).at("named_certs");
+  ASSERT_EQ(paired.size(), 1);
+  EXPECT_EQ(paired[0].at("uuid"), uuid);
+  EXPECT_EQ(paired[0].at("name"), "Remote controller");
+  EXPECT_EQ(paired[0].at("certificate_sha256"), TEST_CERTIFICATE_SHA256);
 }
 
-TEST_F(ConfigHttpTest, PairingRestApiReportsIncompleteHandshakeAsFailure) {
-  const std::string pairing_id = insert_pending_pairing();
-  SimpleWeb::CaseInsensitiveMultimap headers;
-  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
-  headers.emplace("Content-Type", "application/json");
+TEST_F(ConfigHttpTest, ClientRegistrationRejectsMalformedOrMismatchedIdentity) {
+  const auto headers = authorized_json();
+  const std::array<std::pair<std::string, std::string>, 8> invalid_fields {{
+    {"name", ""},
+    {"name", std::string(nvhttp::MAX_CLIENT_NAME_SIZE + 1, 'a')},
+    {"name", "control\ncharacter"},
+    {"certificate_pem", "invalid certificate"},
+    {"certificate_pem", TEST_PUBLIC_CERT + "\n" + TEST_PUBLIC_CERT},
+    {"certificate_pem", std::string(nvhttp::MAX_CLIENT_CERTIFICATE_PEM_SIZE + 1, 'a')},
+    {"certificate_sha256", std::string(64, 'f')},
+    {"certificate_sha256", std::string(64, 'F')},
+  }};
+  for (const auto &[field, invalid] : invalid_fields) {
+    SCOPED_TRACE(field);
+    auto body = registration();
+    body[field] = invalid;
+    EXPECT_EQ(client->request("POST", "/api/xscc/clients", body.dump(), headers)->status_code, "400 Bad Request");
+    EXPECT_TRUE(nvhttp::get_all_clients().empty());
+  }
+}
 
-  const auto response = client->request(
-    "POST",
-    "/api/pin",
-    nlohmann::json {
-      {"pairing_id", pairing_id},
-      {"certificate_sha256", TEST_CERTIFICATE_SHA256},
-      {"pin", "9875"},
-      {"name", "Client"},
-    }
-      .dump(),
-    headers
-  );
+TEST_F(ConfigHttpTest, ClientRegistrationDoesNotRestoreDisabledCertificateAfterReload) {
+  const auto headers = authorized_json();
+  const auto request = registration().dump();
+  const auto accepted = client->request("POST", "/api/xscc/clients", request, headers);
+  ASSERT_EQ(accepted->status_code, "200 OK");
+  const auto identity = nlohmann::json::parse(accepted->content.string());
+  ASSERT_TRUE(identity.at("status").get<bool>());
+  const auto disable = nlohmann::json {{"uuid", identity.at("uuid")}, {"enabled", false}}.dump();
+  const auto disabled = client->request("POST", "/api/clients/update", disable, headers);
+  ASSERT_EQ(disabled->status_code, "200 OK");
+  ASSERT_TRUE(nlohmann::json::parse(disabled->content.string()).at("status").get<bool>());
+
+  nvhttp::test_support::reload_client_state();
+  ASSERT_EQ(nvhttp::get_all_clients().size(), 1);
+  EXPECT_FALSE(nvhttp::get_all_clients()[0].at("enabled").get<bool>());
+  const auto retry = client->request("POST", "/api/xscc/clients", request, headers);
+  ASSERT_EQ(retry->status_code, "200 OK");
+  const nlohmann::json rejected {{"status", false}};
+  EXPECT_EQ(nlohmann::json::parse(retry->content.string()), rejected);
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(TEST_PUBLIC_CERT));
+}
+
+TEST_F(ConfigHttpTest, ClientRegistrationFailsClosedForDuplicateStoredCertificate) {
+  ASSERT_FALSE(nvhttp::test_support::add_client("First", TEST_PUBLIC_CERT, true).empty());
+  ASSERT_FALSE(nvhttp::test_support::add_client("Duplicate", TEST_PUBLIC_CERT, true).empty());
+
+  nvhttp::test_support::reload_client_state();
+  const auto retry = client->request("POST", "/api/xscc/clients", registration().dump(), authorized_json());
+  ASSERT_EQ(retry->status_code, "200 OK");
+  EXPECT_FALSE(nlohmann::json::parse(retry->content.string()).at("status").get<bool>());
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(TEST_PUBLIC_CERT));
+}
+
+TEST_F(ConfigHttpTest, ClientRegistrationRollsBackWhenPersistenceFails) {
+  config::nvhttp.file_state = (certificates_dir / "missing" / "state.json").string();
+  const auto response = client->request("POST", "/api/xscc/clients", registration().dump(), authorized_json());
   ASSERT_EQ(response->status_code, "200 OK");
   EXPECT_FALSE(nlohmann::json::parse(response->content.string()).at("status").get<bool>());
-  EXPECT_TRUE(nvhttp::get_pending_pairings().empty());
+  EXPECT_TRUE(nvhttp::get_all_clients().empty());
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(TEST_PUBLIC_CERT));
 }
 
 // Test: confighttp::authenticate() rejects invalid password

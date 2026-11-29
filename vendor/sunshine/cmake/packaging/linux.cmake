@@ -104,7 +104,6 @@ list(APPEND CPACK_FREEBSD_PACKAGE_DEPS
         audio/opus
         devel/libevdev
         multimedia/pipewire
-        net/avahi
         security/openssl
         x11/libX11
 )

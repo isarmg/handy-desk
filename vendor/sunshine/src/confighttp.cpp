@@ -478,9 +478,7 @@ namespace confighttp {
 
         const auto &uuid = client.get_ref<const std::string &>();
         const bool disabled = nvhttp::set_client_enabled(uuid, false);
-        if (disabled) {
-          stop_client_streams(uuid);
-        }
+        stop_client_streams(uuid);
 
         send_response(response, nlohmann::json {{"status", disabled}});
       } catch (const nlohmann::json::exception &) {
@@ -547,100 +545,37 @@ namespace confighttp {
       send_response(response, prerequisites);
     }
 
-    /**
-     * @brief List client pairing requests that are waiting for PIN approval.
-     *
-     * @api_examples{/api/pin| GET| null}
-     */
-    void getPendingPairings(const resp_https_t &response, const req_https_t &request) {
-      if (!authenticate(response, request)) {
+    void registerClient(const resp_https_t &response, const req_https_t &request) {
+      if (!check_content_type(response, request, "application/json") ||
+          !authenticate(response, request) ||
+          !validate_csrf_token(response, request, get_client_id(request))) {
         return;
       }
 
-      print_req(request);
-
-      nlohmann::json output_tree;
-      output_tree["pairings"] = nlohmann::json::array();
-      for (const auto &pairing : nvhttp::get_pending_pairings()) {
-        output_tree["pairings"].push_back({
-          {"id", pairing.id},
-          {"name", pairing.name},
-          {"address", pairing.address},
-          {"certificate_sha256", pairing.certificate_sha256},
-        });
-      }
-      send_response(response, output_tree);
-    }
-
-    /**
-     * @brief Submit a PIN and return whether the selected client completes pairing.
-     *
-     * The request remains open for up to the configured `ping_timeout` while
-     * Moonlight completes the cryptographic handshake. A wrong PIN, protocol
-     * failure, cancellation, or timeout returns `{"status":false}`.
-     * The body for the post request should be JSON serialized in the following format:
-     * @code{.json}
-     * {
-     *   "pairing_id": "<pairing_id>",
-     *   "certificate_sha256": "<lowercase sha256 of the client certificate DER>",
-     *   "pin": "<pin>",
-     *   "name": "Friendly Client Name"
-     * }
-     * @endcode
-     *
-     * @api_examples{/api/pin| POST| {"pairing_id":"0123456789abcdef0123456789abcdef","certificate_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","pin":"1234","name":"My PC"}}
-     */
-    void savePin(const resp_https_t &response, const req_https_t &request) {
-      if (!check_content_type(response, request, "application/json")) {
-        return;
-      }
-      if (!authenticate(response, request)) {
-        return;
-      }
-
-      std::string client_id = get_client_id(request);
-      if (!validate_csrf_token(response, request, client_id)) {
-        return;
-      }
-
-      print_req(request);
-
-      std::stringstream ss;
-      ss << request->content.rdbuf();
       try {
-        nlohmann::json output_tree;
-        nlohmann::json input_tree = nlohmann::json::parse(ss);
-        const std::string name = input_tree.value("name", "");
-        const std::string pairing_id = input_tree.value("pairing_id", "");
-        const std::string digest = input_tree.value("certificate_sha256", "");
-        const std::string pin = input_tree.value("pin", "");
-        if (!nvhttp::is_valid_pairing_id(pairing_id)) {
-          bad_request(response, "pairing_id must contain exactly 32 hexadecimal characters");
-          return;
+        const auto body = nlohmann::json::parse(request->content);
+        const auto registration = nvhttp::register_client_certificate(
+          body.at("name").get_ref<const std::string &>(),
+          body.at("certificate_pem").get_ref<const std::string &>(),
+          body.at("certificate_sha256").get_ref<const std::string &>()
+        );
+        using enum nvhttp::client_registration_status_e;
+        if (registration.status == invalid) {
+          bad_request(response, "Invalid client name, certificate, or certificate fingerprint");
+        } else if (registration.status == rejected) {
+          send_response(response, nlohmann::json {{"status", false}});
+        } else {
+          send_response(response, nlohmann::json {{"status", true}, {"uuid", registration.uuid}});
         }
-        if (!nvhttp::is_valid_certificate_sha256(digest)) {
-          bad_request(response, "certificate_sha256 must contain exactly 64 lowercase hexadecimal characters");
-          return;
-        }
-        if (!nvhttp::is_valid_pairing_pin(pin)) {
-          bad_request(response, "PIN must contain exactly 4 numeric digits");
-          return;
-        }
-        if (!nvhttp::is_valid_pairing_name(name)) {
-          bad_request(response, "Client name must contain between 1 and 128 bytes");
-          return;
-        }
-
-        output_tree["status"] = nvhttp::pin(pairing_id, digest, pin, name);
-        send_response(response, output_tree);
       } catch (const nlohmann::json::exception &) {
-        bad_request(response, "Invalid pairing approval");
+        bad_request(response, "Invalid client registration");
       }
     }
   }  // namespace
 
   void configure_xscc_admin(https_server_t &server) {
     server.config.address = "127.0.0.1";
+    server.config.max_request_streambuf_size = 128 * 1024;
 
     for (const auto method : {"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}) {
       server.default_resource[method] = not_found;
@@ -650,8 +585,7 @@ namespace confighttp {
     server.resource["^/api/clients/update$"]["POST"] = disableClient;
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/csrf-token$"]["GET"] = getCSRFToken;
-    server.resource["^/api/pin$"]["GET"] = getPendingPairings;
-    server.resource["^/api/pin$"]["POST"] = savePin;
+    server.resource["^/api/xscc/clients$"]["POST"] = registerClient;
     server.resource["^/api/xscc/lease$"]["POST"] = setXsccLease;
   }
 
