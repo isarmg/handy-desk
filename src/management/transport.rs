@@ -7,7 +7,7 @@ use device_management::protocol::HostAddress;
 use device_management::protocol::InstanceRole;
 use hbb_common::{
     ResultType,
-    anyhow::Context,
+    anyhow::{Context, Error},
     bail,
     config::{self, CONNECT_TIMEOUT},
     rendezvous_proto::ConnType,
@@ -167,18 +167,19 @@ where
     let mut retries = 0;
     loop {
         match connect().await {
-            Err(error)
-                if retries < 3
-                    && error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|error| error.kind() == std::io::ErrorKind::UnexpectedEof) =>
-            {
+            Err(error) if retries < 3 && handshake_closed(&error) => {
                 retries += 1;
                 tokio::time::sleep(Duration::from_secs(retries)).await;
             }
             result => return result,
         }
     }
+}
+
+fn handshake_closed(error: &Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::UnexpectedEof)
 }
 
 async fn first_authorized_candidate<T, A, F>(
@@ -197,7 +198,12 @@ where
             .and_then(|result| result);
         match result {
             Ok(authorized) => return Ok(authorized),
-            Err(error) => last_error = Some(error),
+            Err(error) => {
+                // A failed fallback must not hide an address awaiting the next policy refresh.
+                if handshake_closed(&error) || !last_error.as_ref().is_some_and(handshake_closed) {
+                    last_error = Some(error);
+                }
+            }
         }
     }
     Err(last_error
@@ -336,6 +342,30 @@ mod tests {
                 .to_string(),
             "Managed host proof required"
         );
+    }
+
+    #[tokio::test]
+    async fn rejected_backup_does_not_mask_primary_handshake_retry() {
+        let mut rounds = 0;
+        let connected = retry_closed_handshake(|| {
+            rounds += 1;
+            let round = rounds;
+            first_authorized_candidate(500, [0, 1], move |index| async move {
+                match (index, round) {
+                    (0, 1) => Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "Primary address closed before its policy refresh",
+                    )
+                    .into()),
+                    (0, _) => Ok("primary address"),
+                    _ => bail!("Backup address refused the connection"),
+                }
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(connected, "primary address");
+        assert_eq!(rounds, 2);
     }
 
     async fn encrypted_pair() -> (Stream, Stream, Vec<u8>) {
