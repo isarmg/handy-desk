@@ -1,8 +1,8 @@
+use device_management::protocol::{Binding, SessionKey, validate_revision};
 use hmac::{Hmac, KeyInit, Mac};
 use rand::{TryRng, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use xscc::protocol::{Binding, SessionKey, validate_revision};
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("managed session authorization failed")]

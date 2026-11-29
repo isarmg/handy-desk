@@ -7,10 +7,9 @@ use the existing managed session transport, codec and portal backends. This is n
 an unattended host installer; no system service, root access, device permissions
 or compositor policy is changed. Keep the host application open.
 
-The live application is selected with `live-session`; `native-host` additionally
-selects the separate host identity and listener. The default diagnostic build is
-not a remote desktop client. The application uses CPU-backed BGRA presentation;
-GPU zero-copy and physical hardware acceleration are not acceptance claims.
+The default desktop build includes controller and host mode. Open 被控设置 from
+the controller to launch host mode, or run `./launch.sh --host` after packaging.
+Sign in to each role you use. The application uses CPU-backed BGRA presentation.
 
 ## Build and package
 
@@ -26,21 +25,14 @@ From the repository root:
 
 ```sh
 .github/scripts/check-gpui-linux.sh preflight
-.github/scripts/check-gpui-linux.sh check all
-.github/scripts/check-gpui-linux.sh test all
-cargo build --locked --release --manifest-path apps/desktop/Cargo.toml --features live-session
-.github/scripts/package-gpui-linux.sh controller 0.1.0-beta.5 /path/to/release/xscc-desktop /path/to/artifacts
-cargo build --locked --release --manifest-path apps/desktop/Cargo.toml --features native-host
-.github/scripts/package-gpui-linux.sh host 0.1.0-beta.5 /path/to/release/xscc-desktop /path/to/artifacts
+.github/scripts/check-gpui-linux.sh check
+.github/scripts/check-gpui-linux.sh test
+cargo build --locked --release --manifest-path apps/desktop/Cargo.toml
+.github/scripts/package-gpui-linux.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
 ```
 
-Package each executable immediately after its role-specific build: both builds
-have the same Cargo binary name. Archives include a user-session launcher,
-README, license and SHA-256 checksum sidecar. They are dynamically linked native
-archives, not self-contained AppImages. Packaging verifies ELF x86_64 format but
-does not prove the supplied binary was built with the requested role; CI owns the
-role-to-build mapping. Build checks can run in CI containers, while deployment
-and functional acceptance require native desktops.
+The same executable serves both roles. The dynamically linked archive includes
+the user-session launcher, README, license and a SHA-256 checksum sidecar.
 
 ## Runtime requirements and remaining acceptance
 
@@ -59,7 +51,7 @@ and functional acceptance require native desktops.
   Missing devices and listener errors use the existing backend logging. Thread
   creation errors are returned to initialization. No audio device is opened until
   an audio client connects. Existing live listeners are not replaced.
-- Native controller/host startup retains separate identities. No system-level
+- Each role uses a private device identity for the signed-in account. No system-level
   lifecycle or automatic login-screen startup is provided for this package.
 - Hardware codec availability is runtime-probed, not inferred from model names.
   A successful build does not validate a driver, actual encoder/decoder or display.
@@ -76,8 +68,7 @@ missing libraries before launch. Do not add blanket permissions to make a test p
 
 ## Validation boundary
 
-Native CI compiles and tests the actual controller/host feature sets and checks
-their packages. Local library tests and archive checks can run without a compositor;
+Native CI compiles and tests the desktop feature set and checks the combined package. Local library tests and archive checks can run without a compositor;
 they do not establish a working Wayland capture or input session. The Linux audio
 listener hook is limited to `gpui-host`; other GPUI platforms retain their own
 native startup and permission paths.

@@ -1,13 +1,15 @@
 //! Typed management operations for native UI callers; authorization stays with the owner.
 use hbb_common::ResultType;
-use xscc::protocol::HostAddress;
+use device_management::protocol::HostAddress;
 use xscc_native_management::manager::Request;
 pub use xscc_native_management::manager::Status;
 
 pub enum Command {
-    Enroll {
+    SignIn {
         server: String,
-        authorization_code: String,
+        username: String,
+        password: String,
+        name: String,
         addresses: Vec<HostAddress>,
     },
     Resume,
@@ -20,13 +22,17 @@ pub enum Command {
 impl Command {
     fn into_request(self) -> Request {
         match self {
-            Self::Enroll {
+            Self::SignIn {
                 server,
-                authorization_code,
+                username,
+                password,
+                name,
                 addresses,
-            } => Request::Enroll {
+            } => Request::SignIn {
                 server,
-                authorization_code,
+                username,
+                password,
+                name,
                 addresses,
             },
             Self::Resume => Request::Resume {},
@@ -92,10 +98,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enrollment_forwards_server_credentials_and_addresses_to_the_owner() {
-        let request = Command::Enroll {
+    fn sign_in_forwards_account_and_device_registration_to_the_owner() {
+        let request = Command::SignIn {
             server: "https://example.invalid".into(),
-            authorization_code: "server-issued-code".into(),
+            username: "account.name".into(),
+            password: "account-password".into(),
+            name: "Workshop".into(),
             addresses: vec![HostAddress {
                 host: "host.example.invalid".into(),
                 port: 21118,
@@ -105,8 +113,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(request).unwrap(),
             serde_json::json!({
-                "type": "enroll", "server": "https://example.invalid",
-                "authorization_code": "server-issued-code",
+                "type": "sign_in", "server": "https://example.invalid",
+                "username": "account.name", "password": "account-password", "name": "Workshop",
                 "addresses": [{"host": "host.example.invalid", "port": 21118}]
             })
         );

@@ -39,8 +39,8 @@ function Invoke-NativeProbe([string[]] $ProbeArguments, [int] $TimeoutMillisecon
 }
 
 $help = Invoke-NativeProbe -ProbeArguments @('--help') -TimeoutMilliseconds 15000
-if ($help.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($help.Stdout)) {
-    throw 'Release executable --help did not return successfully through redirected stdout'
+if ($help.ExitCode -ne 0 -or $help.Stdout -notmatch '--host') {
+    throw 'Combined desktop --help did not report host mode through redirected stdout'
 }
 $rejected = Invoke-NativeProbe -ProbeArguments @('--check-hwcodec-config') -TimeoutMilliseconds 15000
 if ($rejected.ExitCode -ne 2 -or $rejected.Stdout.Contains('RUSTDESK_HWCODEC_CONFIG=')) {

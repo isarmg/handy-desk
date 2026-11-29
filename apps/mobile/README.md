@@ -11,8 +11,11 @@ credentials or claim physical-device acceptance.
 Implemented paths use the real `xscc-native-management::NativeManager`:
 
 - Persistent installation UUID, private binding store, server settings and single-owner lock.
-- HTTPS enrollment using the server-issued **controller** instance password,
-  restoring a saved binding, and explicit two-step local unbind.
+- Account and password sign-in, automatic resumption using the protected device
+  credential, and sign-out from this controller.
+- Authorized direct connections by IP or domain. An address reported by a single
+  online device can be used directly. To use another address, enter it and choose
+  its device from the authorized list.
 - Authorized device names, identities and online state from the current management
   policy; no fixtures or fake device rows. Revoked/expired authorization is handled
   by the existing manager and its policy, without a second authorization cache.
@@ -120,7 +123,7 @@ unsupported app platform rather than opening a production binding store.
 ## Device acceptance still required
 
 1. Self-sign/install on an iPhone and iPad running OS 26; verify launch and rotation.
-2. Enter a valid HTTPS server and controller instance password. Confirm real rows
+2. Enter a valid HTTPS server, account name and password. Confirm real rows
    match the server policy; reject a controlled/host instance password.
 3. Close/relaunch: the same persisted UUID/binding resumes without re-enrollment.
 4. Revoke or expire the binding on the server: stale peers disappear; restore valid

@@ -1464,6 +1464,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "url",
+ "xscs-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3628,6 +3645,7 @@ name = "one-kvm-management"
 version = "0.2.8"
 dependencies = [
  "async-trait",
+ "device-management",
  "hex",
  "log",
  "rand 0.10.3",
@@ -3637,7 +3655,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
- "xscc",
  "xscc-native-management",
  "zeroize",
 ]
@@ -7306,39 +7323,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
-name = "xscc"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "url",
- "xscc-management-protocol",
- "zeroize",
-]
-
-[[package]]
-name = "xscc-management-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "xscc-native-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management",
  "hex",
  "hmac 0.13.0",
  "libc",
@@ -7352,7 +7341,6 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.61.3",
- "xscc",
  "zeroize",
 ]
 
@@ -7365,6 +7353,18 @@ dependencies = [
  "serde",
  "serde_json",
  "winapi",
+]
+
+[[package]]
+name = "xscs-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

@@ -16,7 +16,7 @@ use tokio::{
     sync::{Mutex, watch},
     task::JoinHandle,
 };
-use xscc::{
+use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{Backend, DiagnosticSnapshot, ExecutionMode, IntegrationState},
 };
@@ -27,8 +27,8 @@ use xscc_native_management::{
 };
 use zeroize::Zeroizing;
 
-pub use xscc::protocol;
-pub use xscc::protocol::{Binding, HostAddress, InstanceRole, SessionKey};
+pub use device_management::protocol;
+pub use device_management::protocol::{Binding, HostAddress, InstanceRole, SessionKey};
 pub use xscc_native_management::enrollment::ServerOrigin;
 pub use xscc_native_management::manager::{PeerView, Status as DeviceStatus};
 pub use xscc_native_management::session::{SessionPermit, Transcript, WireMessage, nonce};

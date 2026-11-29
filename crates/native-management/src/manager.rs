@@ -1,12 +1,24 @@
 use crate::{
     binding_store::FileBindingStore,
-    enrollment::{BindingStore, EnrollmentClient, EnrollmentError, ServerOrigin},
+    enrollment::{
+        BindingStore, EnrollmentClient, EnrollmentError, ServerOrigin, account_username,
+        valid_account_password,
+    },
     identity::ApplicationIdentity,
     journal::FileJournal,
     private_fs::PrivateDirectory,
     session::{self, SessionPermit, Transcript},
 };
 use async_trait::async_trait;
+use device_management::{
+    engine::Executor,
+    host::{HostError, RustDeskHost},
+    protocol::{
+        self, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode, HostAddress,
+        InstanceRole, SessionKey,
+    },
+    transport::{AccessObservation, HealthObservation, TransportError},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -17,15 +29,6 @@ use tokio::{
     sync::{Mutex, watch},
     task::JoinHandle,
     time::Instant,
-};
-use xscc::{
-    engine::Executor,
-    host::{HostError, RustDeskHost},
-    protocol::{
-        self, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode, HostAddress,
-        InstanceRole, SessionKey,
-    },
-    transport::{AccessObservation, HealthObservation, TransportError},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +63,8 @@ impl RustDeskHost for Host {
 struct Settings {
     version: u8,
     server: ServerOrigin,
+    #[serde(default)]
+    account: Option<String>,
     addresses: Vec<HostAddress>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +79,8 @@ pub struct PeerView {
 pub struct Status {
     pub configured: bool,
     pub server: Option<String>,
+    #[serde(default)]
+    pub account: Option<String>,
     pub phase: String,
     pub binding: Option<Binding>,
     pub role: Option<InstanceRole>,
@@ -112,6 +119,13 @@ fn peer_availability(
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status {},
+    SignIn {
+        server: String,
+        username: String,
+        password: String,
+        name: String,
+        addresses: Vec<HostAddress>,
+    },
     Enroll {
         server: String,
         authorization_code: String,
@@ -124,6 +138,7 @@ pub enum Request {
     },
     Target {
         device_id: uuid::Uuid,
+        direct: bool,
     },
     Prove {
         transcript: Transcript,
@@ -204,6 +219,11 @@ impl NativeManager {
                 return Err(Error::Storage);
             }
             protocol::validate_addresses(&s.addresses).map_err(storage)?;
+            if let Some(username) = &s.account
+                && account_username(username).map_err(storage)? != *username
+            {
+                return Err(Error::Storage);
+            }
         }
         let store = FileBindingStore::open(root.path(), installation_id)?;
         Ok(Arc::new(Self {
@@ -249,6 +269,7 @@ impl NativeManager {
         Status {
             configured: settings.is_some(),
             server: settings.as_ref().map(|s| s.server.as_str().to_owned()),
+            account: settings.as_ref().and_then(|s| s.account.clone()),
             phase: if policy.is_some() {
                 "online".into()
             } else {
@@ -297,7 +318,7 @@ impl NativeManager {
         }
         peer_availability(&policy.peers, id, require_address)
     }
-    pub fn target(&self, id: uuid::Uuid) -> Result<Target> {
+    pub fn target(&self, id: uuid::Uuid, require_address: bool) -> Result<Target> {
         let access = self.access.read().unwrap();
         let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
         let policy = observation
@@ -311,7 +332,11 @@ impl NativeManager {
         let peer = policy
             .peers
             .iter()
-            .find(|p| p.binding.device_id == id && p.online && !p.addresses.is_empty())
+            .find(|p| {
+                p.binding.device_id == id
+                    && p.online
+                    && (!require_address || !p.addresses.is_empty())
+            })
             .ok_or(Error::Denied)?;
         Ok(Target {
             permit: SessionPermit {
@@ -379,8 +404,8 @@ impl NativeManager {
         let result: Result<serde_json::Value> = async {
             Ok(match request {
                 Request::Status {} => serde_json::to_value(self.status()).map_err(storage)?,
-                Request::Target { device_id } => {
-                    serde_json::to_value(self.target(device_id)?).map_err(storage)?
+                Request::Target { device_id, direct } => {
+                    serde_json::to_value(self.target(device_id, !direct)?).map_err(storage)?
                 }
                 Request::Check { permit } => serde_json::json!(permit.as_ref().map_or_else(
                     || !self.configured(),
@@ -395,6 +420,17 @@ impl NativeManager {
                         .verify(&key, true, &host_proof)
                         .map_err(|_| Error::Denied)?;
                     serde_json::json!(transcript.proof(&key, false).map_err(|_| Error::Denied)?)
+                }
+                Request::SignIn {
+                    server,
+                    username,
+                    password,
+                    name,
+                    addresses,
+                } => {
+                    self.sign_in(&server, &username, password, &name, addresses)
+                        .await?;
+                    serde_json::to_value(self.status()).map_err(storage)?
                 }
                 Request::Enroll {
                     server,
@@ -458,6 +494,62 @@ impl NativeManager {
         let _guard = self.gate.lock().await;
         self.stop_owner().await
     }
+    pub async fn sign_in(
+        self: &Arc<Self>,
+        server: &str,
+        username: &str,
+        password: String,
+        name: &str,
+        addresses: Vec<HostAddress>,
+    ) -> Result<()> {
+        let password = zeroize::Zeroizing::new(password);
+        let origin = ServerOrigin::parse(server)?;
+        let username = account_username(username)?;
+        let name = name.trim();
+        protocol::validate_addresses(&addresses).map_err(|_| Error::Invalid)?;
+        if !valid_account_password(&password)
+            || !(1..=32).contains(&name.chars().count())
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::Invalid);
+        }
+        let _guard = self.gate.lock().await;
+        if self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(username.as_str()))
+        {
+            return Err(Error::Denied);
+        }
+        let previous = self.store.load(&origin).await?;
+        let client = EnrollmentClient::new(origin.clone(), self.identity)?;
+        let saved = client
+            .sign_in(
+                self.installation_id,
+                &username,
+                &password,
+                name,
+                previous.as_ref(),
+            )
+            .await?;
+        if previous.is_none() {
+            self.store.create(&saved).await?;
+        }
+        self.store.mark_enrolled(&saved).await?;
+        self.save_settings(Some(Settings {
+            version: 1,
+            server: origin,
+            account: Some(username),
+            addresses,
+        }))
+        .await?;
+        self.stop_owner().await?;
+        *self.binding.write().unwrap() = Some(saved.binding().clone());
+        self.start_owner().await;
+        Ok(())
+    }
     pub async fn enroll(
         self: &Arc<Self>,
         server: &str,
@@ -475,7 +567,7 @@ impl NativeManager {
             .read()
             .unwrap()
             .as_ref()
-            .is_some_and(|s| s.server != origin)
+            .is_some_and(|s| s.server != origin || s.account.is_some())
         {
             return Err(Error::Denied);
         }
@@ -483,6 +575,7 @@ impl NativeManager {
         self.save_settings(Some(Settings {
             version: 1,
             server: origin.clone(),
+            account: None,
             addresses,
         }))
         .await?;
@@ -669,7 +762,7 @@ fn storage<T>(_: T) -> Error {
 mod tests {
     use super::*;
     use crate::enrollment::SavedBinding;
-    use xscc::protocol::Backend;
+    use device_management::protocol::Backend;
     use zeroize::Zeroizing;
 
     struct UnavailableHost;
@@ -721,7 +814,10 @@ mod tests {
             peer_availability(&peers, id, false),
             TargetAvailability::Offline
         );
-        assert_eq!(peer_availability(&[], id, false), TargetAvailability::Denied);
+        assert_eq!(
+            peer_availability(&[], id, false),
+            TargetAvailability::Denied
+        );
     }
 
     #[test]
@@ -778,6 +874,7 @@ mod tests {
             .save_settings(Some(Settings {
                 version: 1,
                 server: origin.clone(),
+                account: None,
                 addresses: Vec::new(),
             }))
             .await
@@ -802,7 +899,7 @@ mod tests {
         let status = serde_json::to_string(&manager.status()).unwrap();
         assert!(manager.status().configured && manager.status().peers.is_empty());
         assert!(!manager.target_available(binding.device_id));
-        assert!(manager.target(binding.device_id).is_err());
+        assert!(manager.target(binding.device_id, true).is_err());
         assert!(!status.contains(&"a".repeat(64)) && !status.contains("session_key"));
         assert_eq!(
             format!(
@@ -857,6 +954,7 @@ mod tests {
             .save_settings(Some(Settings {
                 version: 1,
                 server: current.clone(),
+                account: None,
                 addresses: Vec::new(),
             }))
             .await
@@ -877,7 +975,7 @@ mod tests {
         assert_eq!(reopened.installation_id, installation);
         assert!(!reopened.configured());
         assert!(!reopened.target_available(retained.binding().device_id));
-        assert!(reopened.target(retained.binding().device_id).is_err());
+        assert!(reopened.target(retained.binding().device_id, true).is_err());
         assert_eq!(
             reopened
                 .store

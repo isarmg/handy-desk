@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 pub struct Options {
     pub diagnostic: bool,
+    pub host: bool,
     pub virtual_display: Option<crate::virtual_display_cli::Command>,
     pub width: u32,
     pub height: u32,
@@ -40,6 +41,10 @@ impl Options {
                 result.diagnostic = true;
                 continue;
             }
+            if key == "--host" && cfg!(feature = "native-host") {
+                result.host = true;
+                continue;
+            }
             let value = arguments.next().ok_or("each option requires a value")?;
             match key.as_str() {
                 "--width" => result.width = value.parse()?,
@@ -65,6 +70,9 @@ impl Options {
         }
         result.diagnostic |=
             result.seconds.is_some() || result.ivf.is_some() || result.report.is_some();
+        if result.host && result.diagnostic {
+            return Err("Host settings and local diagnostics require separate launches".into());
+        }
         if result.diagnostic && result.seconds.is_none() {
             result.seconds = Some(15);
         }
@@ -76,6 +84,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             diagnostic: false,
+            host: false,
             virtual_display: None,
             width: 1280,
             height: 720,
@@ -91,13 +100,13 @@ impl Default for Options {
 fn help_text() -> String {
     let (name, normal) = if cfg!(feature = "native-host") {
         let normal = if cfg!(windows) {
-            "xscc-host.exe\nOpen the installed host as administrator to bind its instance and configure its system service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)\nLocal management requires the installed administrator Host and its running SYSTEM service."
+            "xscc-desktop.exe opens the controller. Open host settings from its home screen or use --host with administrator approval.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)\nHost settings use the installed SYSTEM service."
         } else if crate::virtual_display_cli::SUPPORTED_BUILD {
-            "xscc-host\nStart XSCC Host on macOS 27, then run its matching binary in the same desktop session.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
+            "xscc-desktop opens the controller. Open host settings from its home screen or use --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
         } else {
-            "xscc-host\nOpen XSCC Host to bind its instance and manage its permitted controllers."
+            "xscc-desktop opens the controller. Open host settings from its home screen or use --host."
         };
-        ("XSCC Host Beta", normal)
+        ("XSCC Desktop", normal)
     } else if cfg!(feature = "live-session") {
         (
             "XSCC Controller Beta",
@@ -130,7 +139,8 @@ mod tests {
             crate::virtual_display_cli::SUPPORTED_BUILD
         );
         if cfg!(feature = "native-host") {
-            assert!(help.contains("XSCC Host Beta"));
+            assert!(help.contains("XSCC Desktop"));
+            assert!(help.contains("--host"));
         } else if cfg!(feature = "live-session") {
             assert!(help.contains("XSCC Controller Beta"));
         }
@@ -156,7 +166,15 @@ mod tests {
     fn default_launch_is_idle_and_persistent() {
         let options = parse(&[]).unwrap();
         assert!(!options.diagnostic);
+        assert!(!options.host);
         assert_eq!(options.seconds, None);
+    }
+
+    #[test]
+    #[cfg(feature = "native-host")]
+    fn host_settings_share_the_desktop_executable() {
+        assert!(parse(&["--host"]).unwrap().host);
+        assert!(parse(&["--host", "--diagnostic"]).is_err());
     }
 
     #[test]

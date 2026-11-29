@@ -1,10 +1,11 @@
 XSCC GPUI macOS native candidate
 
-Target: macOS 26 on Apple Silicon. Controller and Host are separate apps.
+Target: macOS 26 on Apple Silicon. XSCC.app includes the controller and host.
 This candidate is not signed or notarized for distribution. Packaging does not
 install the app, register a service, or grant macOS privacy permissions.
 
-Host is a foreground, logged-in desktop application. Keep it running during
+Open 被控设置 to start host mode from the controller. Sign in with your account
+in each role you use. Host mode runs in the logged-in desktop session. Keep it running during
 remote sessions. Unattended login-window hosting and launchd installation are
 not included. Controller does not need screen-recording/accessibility grants
 merely to view and control a remote computer.

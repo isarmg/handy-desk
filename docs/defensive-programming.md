@@ -43,9 +43,9 @@
 在仓库根目录运行：
 
 ```sh
-cargo fmt -p xscc -p xscc-native-management -- --check
-cargo test --locked -p xscc -p xscc-native-management
-cargo clippy --locked -p xscc -p xscc-native-management --all-targets -- -D warnings
+cargo fmt -p device-management -p xscc-native-management -- --check
+cargo test --locked -p device-management -p xscc-native-management
+cargo clippy --locked -p device-management -p xscc-native-management --all-targets -- -D warnings
 git diff --check
 ```
 

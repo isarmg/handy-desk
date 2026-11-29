@@ -378,7 +378,7 @@ pub enum Data {
 pub async fn start(postfix: &str) -> ResultType<()> {
     let mut incoming = new_listener(postfix).await?;
     #[cfg(all(windows, feature = "managed", feature = "gpui-host"))]
-    if postfix.is_empty() && is_server() {
+    if postfix.is_empty() && is_server() && crate::gpui_host::is_host() {
         tokio::task::spawn_blocking(crate::server::cleanup_orphaned_virtual_displays).await?;
     }
     loop {

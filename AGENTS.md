@@ -13,6 +13,7 @@
 * `src/platform/` platform-specific code
 * `apps/desktop/` GPUI desktop controller and host application
 * `apps/mobile/` GPUI Android and iOS client
+* `server/` account server, shared device protocol and React/Vite management UI
 * `flutter/` archived frontend source and fixtures; outside product builds
 * `libs/hbb_common/` shared with the server: rendezvous proto, sockets, `Config` core
 * `libs/base/` (crate `base`) application-shared: option keys, message proto, platform code
@@ -35,7 +36,7 @@ host or client application code.
 
 ### UI Architecture
 - **UI**: GPUI native applications.
-  - Desktop: `apps/desktop/`; `live-session` builds the controller and `native-host` builds the host.
+  - Desktop: `apps/desktop/`; default features include the controller and host roles in the same executable.
   - Mobile client: `apps/mobile/` with `mobile-session`.
   - Framework source: `vendor/gpui/`; shared application presentation and interaction live in `crates/native-ui/`; frame ownership contracts live in `crates/session-model/`.
   - The root `rustdesk` crate supplies core/media APIs; its old binary is not a GUI entry point.
@@ -92,12 +93,12 @@ for trust boundaries, review questions and validation commands.
 maintainer. Its Rust/WASM browser frontend is governed by `one-kvm/AGENTS.md`;
 the GPUI-only UI rules below apply to the existing desktop/mobile applications.
 
-* GPUI is the only product frontend. Product builds and CI must not require Flutter, Dart, or Flutter Rust Bridge code generation.
+* GPUI is the native application frontend. The account server serves `server/web`, which uses React and Vite. Product builds and CI must not require Flutter, Dart, or Flutter Rust Bridge code generation.
 * The root crate defaults to native GPUI core features on desktop and mobile. Do not add an implicit Flutter fallback for a target platform.
 * Retained Flutter source, bridge inputs and old packagers are historical compatibility material. Do not use them as application entry points or add new product UI there.
 * Do not run `flutter_rust_bridge_codegen` locally or restore a product codegen workflow.
 * Keep retained native keyboard fixtures available to Rust tests.
-* Only native applications are supported. Do not restore Web/JavaScript bridge shims or browser-specific build targets.
+* The management UI uses the HTTP API under `server/`. Keep the native GPUI media and input paths independent of the browser.
 
 ## Supported Platforms
 
@@ -106,7 +107,7 @@ the GPUI-only UI rules below apply to the existing desktop/mobile applications.
 * Windows 11 x86_64; Linux x86_64 with Wayland.
 * macOS 26 on Apple Silicon; iOS 26 and iPadOS 26.
 * Android ARM64, minimum Android 15 / API 35. Android, iOS and iPadOS are client-only; host support is desktop-only.
-* Host and client are being separated into distinct applications in the same repository. Shared protocol code must not depend on either application implementation.
+* The desktop executable supports controller and host roles. Shared protocol code must not depend on either application implementation.
 * Hardware decisions use actual capture, codec, and rendering capabilities, not manufacture dates or model-name lists.
 
 ## Editing Hygiene

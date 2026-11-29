@@ -1,23 +1,24 @@
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::{owner, MANAGER};
-use super::{rpc, Request, SessionPermit};
+use super::{MANAGER, owner};
+use super::{Request, SessionPermit, rpc};
 use crate::client::{Client, Interface};
+use device_management::protocol::HostAddress;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use device_management::protocol::InstanceRole;
 use hbb_common::{
+    ResultType,
     anyhow::Context,
     bail,
     config::{self, CONNECT_TIMEOUT},
-    futures::{stream::FuturesUnordered, StreamExt},
     rendezvous_proto::ConnType,
     stream::Stream,
     tcp::FramedStream,
-    tokio, ResultType,
+    tokio,
 };
 use std::{future::Future, time::Duration};
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use xscc::protocol::InstanceRole;
 use xscc_native_management::{
     manager::Target,
-    session::{nonce, Transcript, WireMessage},
+    session::{Transcript, WireMessage, nonce},
 };
 
 async fn send(stream: &mut Stream, message: &WireMessage) -> ResultType<()> {
@@ -27,10 +28,12 @@ async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
     let packet = hbb_common::timeout(CONNECT_TIMEOUT, stream.next())
         .await
         .context("Management handshake timed out")?
-        .ok_or_else(|| std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            "Management peer closed during handshake",
-        ))??;
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "Management peer closed during handshake",
+            )
+        })??;
     if packet.len() > 4096 {
         bail!("Management handshake is too large");
     }
@@ -93,10 +96,17 @@ pub(crate) async fn accept(
 
 pub(crate) async fn connect(
     peer: &str,
+    direct_address: Option<HostAddress>,
     conn_type: ConnType,
     interface: impl Interface,
 ) -> ResultType<(Stream, Vec<u8>, &'static str, Option<SessionPermit>)> {
-    #[cfg(all(feature = "test-lan-direct", any(feature = "gpui-mobile-session", not(any(target_os = "android", target_os = "ios")))))]
+    #[cfg(all(
+        feature = "test-lan-direct",
+        any(
+            feature = "gpui-mobile-session",
+            not(any(target_os = "android", target_os = "ios"))
+        )
+    ))]
     if peer.starts_with(crate::test_lan::PREFIX) {
         if conn_type != ConnType::DEFAULT_CONN {
             bail!("Only desktop sessions are available in LAN test mode");
@@ -109,7 +119,7 @@ pub(crate) async fn connect(
         .as_bool()
         .context("Invalid management availability response")?;
     if unconfigured {
-        if peer.starts_with("managed:") {
+        if direct_address.is_some() || peer.starts_with("managed:") {
             bail!("Managed authorization is unavailable");
         }
         let (stream, key, kind) = Client::start(peer, conn_type, interface).await?;
@@ -124,20 +134,27 @@ pub(crate) async fn connect(
         .parse()?;
     interface.update_direct(None);
     interface.update_received(false);
-    let (stream, key, permit) = retry_closed_handshake(|| async {
-        let target: Target = serde_json::from_value(rpc(Request::Target { device_id: id }).await?)?;
-        let target_ref = &target;
-        let candidates = target.addresses.iter().map(|address| async move {
-            let endpoint = if address.host.contains(':') {
-                format!("[{}]:{}", address.host, address.port)
-            } else {
-                format!("{}:{}", address.host, address.port)
-            };
-            connect_target(&endpoint, target_ref).await
-        }).collect::<Vec<_>>();
-        let (stream, key) = first_authorized_candidate(candidates).await?;
-        Ok((stream, key, target.permit))
-    }).await?;
+    let (stream, key, permit) = retry_closed_handshake(|| {
+        let direct_address = direct_address.clone();
+        async move {
+            let Target { permit, addresses } = serde_json::from_value(
+                rpc(Request::Target {
+                    device_id: id,
+                    direct: direct_address.is_some(),
+                })
+                .await?,
+            )?;
+            // A manual address changes the destination while keeping the authorized peer identity.
+            let addresses = direct_address.map_or(addresses, |address| vec![address]);
+            let attempt_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
+            let (stream, key) = first_authorized_candidate(attempt_timeout, addresses, |address| {
+                connect_target(address, permit.clone())
+            })
+            .await?;
+            Ok((stream, key, permit))
+        }
+    })
+    .await?;
     interface.update_direct(Some(true));
     Ok((stream, key, "TCP", Some(permit)))
 }
@@ -164,51 +181,38 @@ where
     }
 }
 
-async fn first_authorized_candidate<T, F>(candidates: impl IntoIterator<Item = F>) -> ResultType<T>
+async fn first_authorized_candidate<T, A, F>(
+    attempt_timeout: u64,
+    addresses: impl IntoIterator<Item = A>,
+    mut connect: impl FnMut(A) -> F,
+) -> ResultType<T>
 where
     F: Future<Output = ResultType<T>>,
 {
-    hbb_common::timeout(CONNECT_TIMEOUT, async {
-        let mut remaining = candidates.into_iter().peekable();
-        let mut pending = FuturesUnordered::new();
-        if let Some(candidate) = remaining.next() {
-            pending.push(candidate);
+    let mut last_error = None;
+    for address in addresses {
+        let result = hbb_common::timeout(attempt_timeout, connect(address))
+            .await
+            .context("Managed host address timed out")
+            .and_then(|result| result);
+        match result {
+            Ok(authorized) => return Ok(authorized),
+            Err(error) => last_error = Some(error),
         }
-        let launch_delay = Duration::from_millis(250);
-        let next_launch = tokio::time::sleep(launch_delay);
-        tokio::pin!(next_launch);
-        let mut last_error = None;
-        while !pending.is_empty() {
-            tokio::select! {
-                biased;
-                result = pending.next() => {
-                    let Some(result) = result else { break; };
-                    match result {
-                        Ok(authorized) => return Ok(authorized),
-                        Err(error) => last_error = Some(error),
-                    }
-                    if let Some(candidate) = remaining.next() {
-                        pending.push(candidate);
-                        next_launch.as_mut().reset(tokio::time::Instant::now() + launch_delay);
-                    }
-                }
-                _ = next_launch.as_mut(), if remaining.peek().is_some() => {
-                    if let Some(candidate) = remaining.next() {
-                        pending.push(candidate);
-                    }
-                    next_launch.as_mut().reset(tokio::time::Instant::now() + launch_delay);
-                }
-            }
-        }
-        Err(last_error.unwrap_or_else(|| {
-            hbb_common::anyhow::anyhow!("No authorized host address is available")
-        }))
-    })
-    .await
-    .context("Managed connection timed out")?
+    }
+    Err(last_error
+        .unwrap_or_else(|| hbb_common::anyhow::anyhow!("No authorized host address is available")))
 }
 
-async fn connect_target(endpoint: &str, target: &Target) -> ResultType<(Stream, Vec<u8>)> {
+async fn connect_target(
+    address: HostAddress,
+    permit: SessionPermit,
+) -> ResultType<(Stream, Vec<u8>)> {
+    let endpoint = if address.host.contains(':') {
+        format!("[{}]:{}", address.host, address.port)
+    } else {
+        format!("{}:{}", address.host, address.port)
+    };
     let mut stream = Stream::Tcp(FramedStream::new(endpoint, None, CONNECT_TIMEOUT).await?);
     stream.set_send_timeout(CONNECT_TIMEOUT);
     stream.set_max_packet_length(4096);
@@ -220,7 +224,7 @@ async fn connect_target(endpoint: &str, target: &Target) -> ResultType<(Stream, 
     send(
         &mut stream,
         &WireMessage::Hello {
-            permit: target.permit.clone(),
+            permit: permit.clone(),
             client_nonce: client_nonce.clone(),
         },
     )
@@ -229,7 +233,7 @@ async fn connect_target(endpoint: &str, target: &Target) -> ResultType<(Stream, 
         bail!("Managed host proof required");
     };
     let transcript = Transcript {
-        permit: target.permit.clone(),
+        permit: permit.clone(),
         client_nonce,
         host_nonce,
         transport_host_key: hex::encode(&key),
@@ -245,7 +249,7 @@ async fn connect_target(endpoint: &str, target: &Target) -> ResultType<(Stream, 
         .to_owned();
     send(&mut stream, &WireMessage::Proof { proof }).await?;
     if !matches!(receive(&mut stream).await?, WireMessage::Accepted {})
-        || !check_controller(Some(&target.permit)).await
+        || !check_controller(Some(&permit)).await
     {
         bail!("Management authorization expired");
     }
@@ -263,21 +267,42 @@ pub(crate) async fn check_controller(permit: Option<&SessionPermit>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use device_management::protocol::{Binding, SessionKey};
     use hbb_common::{sodiumoxide::crypto::sign, tcp, uuid};
-    use xscc::protocol::{Binding, SessionKey};
 
     #[tokio::test]
-    async fn authorized_later_address_wins_over_stalled_and_rejected_candidates() {
-        let candidates = (0..3).map(|index| async move {
-            match index {
-                0 => std::future::pending().await,
-                1 => bail!("Managed host proof required"),
-                _ => Ok("authorized host"),
+    async fn candidates_are_tried_in_order_after_timeout_and_rejection() {
+        use std::cell::Cell;
+
+        struct Attempt<'a>(&'a Cell<bool>);
+        impl Drop for Attempt<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
             }
-        });
+        }
+
+        let connecting = Cell::new(false);
+        let attempts = Cell::new(0);
+        let connect = |index| {
+            let connecting = &connecting;
+            let attempts = &attempts;
+            async move {
+                assert_eq!(attempts.replace(index + 1), index);
+                assert!(
+                    !connecting.replace(true),
+                    "previous address is still in progress"
+                );
+                let _attempt = Attempt(connecting);
+                match index {
+                    0 => std::future::pending().await,
+                    1 => bail!("Managed host proof required"),
+                    _ => Ok("authorized host"),
+                }
+            }
+        };
         let authorized = tokio::time::timeout(
             Duration::from_secs(2),
-            first_authorized_candidate(candidates),
+            first_authorized_candidate(30, 0..3, connect),
         )
         .await
         .expect("an unreachable first address must not delay a valid later host")
@@ -287,29 +312,29 @@ mod tests {
 
     #[tokio::test]
     async fn immediately_rejected_address_does_not_delay_the_next_authorized_host() {
-        let candidates = (0..2).map(|index| async move {
+        let connect = |index| async move {
             if index == 0 {
                 bail!("Managed host proof required");
             }
             Ok("authorized host")
-        });
+        };
         let authorized = tokio::time::timeout(
             Duration::from_millis(100),
-            first_authorized_candidate(candidates),
+            first_authorized_candidate(500, 0..2, connect),
         )
         .await
-        .expect("an immediate refusal must advance without the 250 ms launch delay")
+        .expect("an immediate refusal must advance without waiting for the timeout")
         .unwrap();
         assert_eq!(authorized, "authorized host");
     }
 
     #[tokio::test]
     async fn rejected_candidates_cannot_become_a_managed_connection() {
-        let candidates = (0..2).map(|_| async {
+        let connect = |_| async {
             ResultType::<()>::Err(hbb_common::anyhow::anyhow!("Managed host proof required"))
-        });
+        };
         assert_eq!(
-            first_authorized_candidate(candidates)
+            first_authorized_candidate(500, 0..2, connect)
                 .await
                 .unwrap_err()
                 .to_string(),
@@ -455,7 +480,9 @@ mod tests {
                 }
                 receive(&mut controller).await
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert!(matches!(reply, WireMessage::Accepted {}));
     }
 
@@ -486,8 +513,14 @@ mod tests {
         let mut attempts = 0;
         let error = retry_closed_handshake(|| {
             attempts += 1;
-            async { ResultType::<()>::Err(hbb_common::anyhow::anyhow!("Management authorization expired")) }
-        }).await.unwrap_err();
+            async {
+                ResultType::<()>::Err(hbb_common::anyhow::anyhow!(
+                    "Management authorization expired"
+                ))
+            }
+        })
+        .await
+        .unwrap_err();
         assert_eq!(error.to_string(), "Management authorization expired");
         assert_eq!(attempts, 1);
     }

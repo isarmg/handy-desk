@@ -3,13 +3,13 @@ use crate::{
     enrollment::{BindingStore, EnrollmentError, SavedBinding, ServerOrigin},
     private_fs::PrivateDirectory,
 };
+use device_management::protocol::Binding;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 #[cfg(all(test, unix))]
 use std::path::PathBuf;
 use uuid::Uuid;
-use xscc::protocol::Binding;
 use zeroize::{Zeroize, Zeroizing};
 type Result<T> = std::result::Result<T, EnrollmentError>;
 #[derive(Clone)]

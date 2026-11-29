@@ -28,6 +28,9 @@ pub enum DisplayRequest {
 pub(crate) async fn display(request: DisplayRequest) -> super::Reply {
     #[cfg(all(any(windows, target_os = "macos"), feature = "gpui-host"))]
     {
+        if !crate::gpui_host::is_host() {
+            return super::Reply::error("Local virtual display configuration requires host mode");
+        }
         let result = hbb_common::tokio::task::spawn_blocking(
             move || -> hbb_common::ResultType<serde_json::Value> {
                 let state = match request {

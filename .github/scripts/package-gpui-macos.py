@@ -13,17 +13,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def bundle_info(role, version):
-    if role not in ("controller", "host"):
-        raise ValueError("Expected controller or host")
+def bundle_info(version):
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-beta\.(\d+))?", version)
     if not match or (match[2] is None and os.environ.get("XSCC_PACKAGE_MODE", "managed") != "managed"):
         raise ValueError("Expected a managed release version or a beta version for test-only packages")
-    name = f"XSCC {role.title()}"
+    name = "XSCC"
     info = {
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleExecutable": f"xscc-{role}",
-        "CFBundleIdentifier": f"com.xscc.gpui.{role}",
+        "CFBundleExecutable": "xscc-desktop",
+        "CFBundleIdentifier": "com.xscc.gpui.desktop",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": name,
         "CFBundleDisplayName": name,
@@ -34,11 +32,10 @@ def bundle_info(role, version):
         "LSArchitecturePriority": ["arm64"],
         "NSHighResolutionCapable": True,
         "NSLocalNetworkUsageDescription": f"{name} connects to authorized computers on your local network.",
+        "NSScreenCaptureUsageDescription": "Share your screen and system audio with an authorized remote controller.",
+        "NSMicrophoneUsageDescription": "Share audio from your selected input device with an authorized remote controller.",
+        "NSAudioCaptureUsageDescription": "Share system audio with an authorized remote controller.",
     }
-    if role == "host":
-        info["NSScreenCaptureUsageDescription"] = "Share your screen and system audio with an authorized remote controller."
-        info["NSMicrophoneUsageDescription"] = "Share audio from your selected input device with an authorized remote controller."
-        info["NSAudioCaptureUsageDescription"] = "Share system audio with an authorized remote controller."
     return info
 
 
@@ -67,8 +64,8 @@ def validate_native_output(architectures, header, load_commands, dependencies):
             raise ValueError(f"Unbundled native dependency: {path}; use static codec dependencies")
 
 
-def package(binary, output, role, version):
-    info = bundle_info(role, version)
+def package(binary, output, version):
+    info = bundle_info(version)
     if sys.platform != "darwin":
         raise ValueError("Packaging requires macOS and Xcode command-line tools")
     if not binary.is_file() or binary.is_symlink():
@@ -109,10 +106,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--role", choices=("controller", "host"), required=True)
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     try:
-        package(args.binary, args.output, args.role, args.version)
+        package(args.binary, args.output, args.version)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Packaging failed: {error}\n")

@@ -154,6 +154,7 @@ impl<T: InvokeUiSession> Remote<T> {
         #[cfg(feature = "managed")]
         let (result, managed_permit) = match crate::management::connect(
             &self.handler.get_id(),
+            self.handler.direct_address.clone(),
             conn_type,
             self.handler.clone(),
         )

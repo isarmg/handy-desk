@@ -1,6 +1,6 @@
 //! Immutable product identity, chosen by the embedding application.
 use crate::enrollment::EnrollmentError;
-use xscc::protocol::{Backend, InstanceRole, PairingResponse};
+use device_management::protocol::{Backend, InstanceRole, PairingResponse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ApplicationIdentity {

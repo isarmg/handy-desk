@@ -42,21 +42,11 @@ jobs:
     runs-on: ubuntu-22.04
     container: ubuntu:26.04
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - role: controller
-            features: live-session
-            core_features: use_dasp,gpui-session,hwcodec
-          - role: host
-            features: native-host
-            core_features: use_dasp,gpui-host,hwcodec
     defaults:
       run:
         shell: bash
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-${{ matrix.role }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_DEFAULT_HOST_TRIPLET: x64-linux
     steps:
@@ -107,15 +97,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vcpkg-binary-cache"
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
       - name: Save successful native dependency archives
-        if: matrix.role == 'controller' && steps.native-cache.outputs.cache-hit != 'true'
+        if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Verify Linux native prerequisites
-        run: bash .github/scripts/check-gpui-linux.sh preflight "${{ matrix.role }}"
+        run: bash .github/scripts/check-gpui-linux.sh preflight
       - name: Test encrypted UDP media and TCP session binding
-        if: matrix.role == 'controller'
         run: |
           for filter in direct_transport::udp_media::tests; do
             output=$(cargo test --locked -p base --features udp-media --lib "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
@@ -126,12 +115,10 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing UDP session binding tests' >&2; exit 1; }
       - name: Compile optional Linux DRM capture and wake paths
-        if: matrix.role == 'host'
         run: cargo check --locked --lib --no-default-features --features use_dasp,gpui-host,hwcodec,drm,drm-wake --target x86_64-unknown-linux-gnu
-      - name: Lint, test and build real native role
-        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "${{ matrix.features }}" "${{ matrix.core_features }}"
+      - name: Lint, test and build native desktop
+        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "native-host" "use_dasp,gpui-host,hwcodec"
       - name: Test mobile management header touch actions
-        if: matrix.role == 'controller'
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_DEV_DEBUG: '0'
@@ -147,25 +134,22 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Computer keyboard swipe regression did not run' >&2; exit 1; }
       - name: Test mobile audio queue and mute lifecycle
-        if: matrix.role == 'controller'
         run: |
-          output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-unknown-linux-gnu client::mobile_audio::tests 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu client::mobile_audio::tests 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing mobile audio lifecycle tests' >&2; exit 1; }
       - name: Test TCP control and UDP streaming integration
-        if: matrix.role == 'controller'
         run: |
           cargo test --locked -p xscc-session-transport --target x86_64-unknown-linux-gnu
           for filter in gpui_session::tests::connection_type_reports_the_actual_transport; do
-            output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-unknown-linux-gnu "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
+            output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
             printf '%s\n' "$output"
             grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing TCP/UDP integration tests: $filter" >&2; exit 1; }
           done
       - name: Test Wayland capture frame handling
-        if: matrix.role == 'host'
         run: |
           for filter in wayland_capturer_has_one_owner_until_returned screenshot_preserves_channels_and_removes_padded_rows; do
-            output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-unknown-linux-gnu "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
+            output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
             printf '%s\n' "$output"
             grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo "Capture regression did not run: $filter" >&2; exit 1; }
           done
@@ -174,41 +158,31 @@ jobs:
           binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/xscc-desktop"
           ldd "$binary" | tee "$RUNNER_TEMP/dependencies.txt"
           if grep -q 'not found' "$RUNNER_TEMP/dependencies.txt"; then exit 1; fi
-          bash .github/scripts/package-gpui-linux.sh '${{ matrix.role }}' "$PACKAGE_VERSION" "$binary" dist
+          bash .github/scripts/package-gpui-linux.sh "$PACKAGE_VERSION" "$binary" dist
           mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf "dist/xscc-${{ matrix.role }}-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/unpacked"
-          python3 .github/scripts/test-gpui-unix-cli.py "$RUNNER_TEMP/unpacked/xscc-${{ matrix.role }}-$PACKAGE_VERSION-linux-x86_64/xscc-${{ matrix.role }}"
+          tar -xzf "dist/xscc-desktop-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          python3 .github/scripts/test-gpui-unix-cli.py "$RUNNER_TEMP/unpacked/xscc-desktop-$PACKAGE_VERSION-linux-x86_64/xscc-desktop"
           cp "$RUNNER_TEMP/dependencies.txt" dist/dependencies.txt
       - name: Record candidate provenance and validation limits
         run: |
-          printf 'source=%s\nrole=%s\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" '${{ matrix.role }}' 'x86_64-unknown-linux-gnu' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
+          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'x86_64-unknown-linux-gnu' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
           printf 'package_mode=%s\nversion=%s\n' "$XSCC_PACKAGE_MODE" "$PACKAGE_VERSION" >> dist/build-manifest.txt
           if [[ $XSCC_PACKAGE_MODE == test-lan-direct ]]; then echo 'TEST ONLY: unauthenticated unrestricted IP direct capability; never promote to production.' | tee dist/TEST-ONLY.txt >> "$GITHUB_STEP_SUMMARY"; fi
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-${{ matrix.role }}-${{ env.PACKAGE_VERSION }}-linux-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
+          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-linux-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30
   macos:
     runs-on: macos-26
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - role: controller
-            features: live-session
-            core_features: use_dasp,gpui-session,hwcodec
-          - role: host
-            features: native-host
-            core_features: use_dasp,gpui-host,hwcodec
     defaults:
       run:
         shell: bash
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-${{ matrix.role }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
       VCPKG_DEFAULT_TRIPLET: arm64-osx
       VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
       MACOSX_DEPLOYMENT_TARGET: "26.0"
@@ -258,20 +232,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/vcpkg-binary-cache"
           "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
       - name: Save successful native dependency archives
-        if: matrix.role == 'controller' && steps.native-cache.outputs.cache-hit != 'true'
+        if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Lint, test and build real native role
-        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "${{ matrix.features }},librustdesk/screencapturekit" "${{ matrix.core_features }},screencapturekit"
+      - name: Lint, test and build native desktop
+        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit"
       - name: Package and smoke-test unpacked macOS application
         run: |
-          app="XSCC-${{ matrix.role }}.app"
-          python3 .github/scripts/package-gpui-macos.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" --output "$RUNNER_TEMP/$app" --role '${{ matrix.role }}' --version "$PACKAGE_VERSION"
+          app="XSCC.app"
+          python3 .github/scripts/package-gpui-macos.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"
           plutil -lint "$RUNNER_TEMP/$app/Contents/Info.plist"
           mkdir -p dist "$RUNNER_TEMP/unpacked"
-          archive="dist/xscc-${{ matrix.role }}-$PACKAGE_VERSION-macos26-arm64-unsigned.zip"
+          archive="dist/xscc-desktop-$PACKAGE_VERSION-macos26-arm64-unsigned.zip"
           ditto -c -k --keepParent "$RUNNER_TEMP/$app" "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/unpacked"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RUNNER_TEMP/unpacked/$app/Contents/Info.plist")
@@ -279,13 +253,13 @@ jobs:
           (cd dist && shasum -a 256 *.zip > SHA256SUMS)
       - name: Record candidate provenance and validation limits
         run: |
-          printf 'source=%s\nrole=%s\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" '${{ matrix.role }}' 'aarch64-apple-darwin' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
+          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'aarch64-apple-darwin' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
           printf 'package_mode=%s\nversion=%s\n' "$XSCC_PACKAGE_MODE" "$PACKAGE_VERSION" >> dist/build-manifest.txt
           if [[ $XSCC_PACKAGE_MODE == test-lan-direct ]]; then echo 'TEST ONLY: unauthenticated unrestricted IP direct capability; never promote to production.' | tee dist/TEST-ONLY.txt >> "$GITHUB_STEP_SUMMARY"; fi
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-${{ matrix.role }}-${{ env.PACKAGE_VERSION }}-macos-arm64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
+          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-macos-arm64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30

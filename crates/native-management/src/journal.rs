@@ -1,12 +1,12 @@
 use crate::private_fs::PrivateDirectory;
 use async_trait::async_trait;
+use device_management::{
+    engine::{ExecutionRecord, Journal, JournalError, MAX_PENDING_RESULTS, MAX_RECORD_BYTES},
+    protocol::Binding,
+};
 use std::{
     fs,
     sync::{Arc, Mutex},
-};
-use xscc::{
-    engine::{ExecutionRecord, Journal, JournalError, MAX_PENDING_RESULTS, MAX_RECORD_BYTES},
-    protocol::Binding,
 };
 
 const MAX_RETAINED: usize = 131_072;

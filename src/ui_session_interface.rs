@@ -57,6 +57,8 @@ const CHANGE_RESOLUTION_VALID_TIMEOUT_SECS: u64 = 15;
 pub struct Session<T: InvokeUiSession> {
     pub password: String,
     pub args: Vec<String>,
+    #[cfg(feature = "managed")]
+    pub(crate) direct_address: Option<device_management::protocol::HostAddress>,
     pub lc: Arc<RwLock<LoginConfigHandler>>,
     pub sender: Arc<RwLock<Option<mpsc::UnboundedSender<Data>>>>,
     pub thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,

@@ -70,7 +70,7 @@ Windows Host 新默认后端为 Virtual Display Driver 25.7.23。原始 AMD64 �
 | `apps/desktop/src/client.rs` | 持有本地编辑控件，并在主机确认或能力变化时同步；不更改登录折叠或管理逻辑。 |
 | `apps/desktop/src/client/media_controls.rs`、`remote_video/media_controls.rs` | 分段上限滑杆、精确输入、按对端范围启用、Hz 标签与确认、正确区分新旧驱动说明。 |
 | `apps/mobile/src/session_chrome.rs`、`session_view.rs` | 同样的分段上限滑杆、精确输入与模式投影/请求转发，不改变视频区域或输入门禁。 |
-| `.github/scripts/package-gpui-windows.ps1`、`packaging/gpui-windows/host-installer.nsi` | 仅 Host 校验并分发新驱动，卸载不递归删除配置，不安装显示驱动。 |
+| `.github/scripts/package-gpui-windows.ps1`、`packaging/gpui-windows/installer.nsi` | 桌面包校验并分发新驱动，卸载不递归删除配置，不安装显示驱动。 |
 | `packaging/gpui-windows/README-host.txt`、`THIRD_PARTY_NOTICES.txt`、`docs/gpui-windows-beta.md` | 说明新默认后端、原始许可、能力范围及按需安装行为。 |
 | `.gitattributes` | 新许可固定 LF，确保 Windows checkout 后仍符合原始许可证摘要。 |
 | `.github/workflows/gpui-windows-beta.yml`、`gpui-unix-beta.yml` | beta.11 版本与新依赖的触发范围，Windows 增加非空的实际模式配置回归。 |

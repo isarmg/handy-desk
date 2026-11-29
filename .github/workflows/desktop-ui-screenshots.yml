@@ -1,37 +1,79 @@
 name: Actual desktop UI screenshots
 on:
-  push:
-    branches: [feat/management-prep]
-    paths:
-      - '.github/workflows/desktop-ui-screenshots.yml'
-      - '.github/scripts/capture-windows-ui.ps1'
-      - '.github/scripts/capture-linux-ui.sh'
-      - '.github/scripts/capture-macos-ui.py'
   workflow_dispatch:
+    inputs:
+      windows_run_id:
+        description: 'Successful Windows candidate workflow run for the selected revision'
+        required: true
+        type: string
+      unix_run_id:
+        description: 'Successful Linux and macOS candidate workflow run for the selected revision'
+        required: true
+        type: string
+      package_version:
+        description: 'Version used to build the candidates'
+        default: '4.0.0-beta.1'
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
 env:
-  SOURCE_SHA: 112f8b718405f740c1e747f61011f634450753c7
+  SOURCE_SHA: ${{ github.sha }}
+  PACKAGE_VERSION: ${{ inputs.package_version }}
 jobs:
+  candidates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.verify.outputs.windows }}
+      linux: ${{ steps.verify.outputs.linux }}
+      macos: ${{ steps.verify.outputs.macos }}
+    steps:
+      - name: Verify candidate provenance
+        id: verify
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        env:
+          WINDOWS_RUN: ${{ inputs.windows_run_id }}
+          UNIX_RUN: ${{ inputs.unix_run_id }}
+        with:
+          script: |
+            const version = process.env.PACKAGE_VERSION;
+            if (!/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version)) throw new Error('Invalid candidate version');
+            for (const [workflow, runId, platforms] of [
+              ['gpui-windows-beta.yml', process.env.WINDOWS_RUN, {windows: 'windows11-x86_64'}],
+              ['gpui-unix-beta.yml', process.env.UNIX_RUN, {linux: 'linux-x86_64', macos: 'macos-arm64'}],
+            ]) {
+              if (!/^[1-9]\d*$/.test(runId) || !Number.isSafeInteger(Number(runId))) throw new Error('Invalid workflow run ID');
+              const params = {...context.repo, run_id: Number(runId)};
+              const {data: run} = await github.rest.actions.getWorkflowRun(params);
+              if (run.path !== `.github/workflows/${workflow}` || run.head_sha !== process.env.SOURCE_SHA || run.conclusion !== 'success') {
+                throw new Error(`Unexpected candidate workflow, source, or outcome for ${workflow}`);
+              }
+              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, params);
+              for (const [key, platform] of Object.entries(platforms)) {
+                const name = `xscc-desktop-${version}-${platform}-managed-unsigned`;
+                const matches = artifacts.filter(artifact => artifact.name === name && !artifact.expired);
+                if (matches.length !== 1) throw new Error(`Missing unique desktop candidate ${name}`);
+                const {data: artifact} = await github.rest.actions.getArtifact({...context.repo, artifact_id: matches[0].id});
+                if (artifact.expired || artifact.workflow_run?.head_sha !== process.env.SOURCE_SHA || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest ?? '')) {
+                  throw new Error(`Could not verify desktop candidate ${name}`);
+                }
+                core.setOutput(key, String(artifact.id));
+              }
+            }
   windows:
+    needs: candidates
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify fixed package provenance
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
-        with:
-          script: |
-            const run = (await github.rest.actions.getWorkflowRun({...context.repo, run_id: 39096404676})).data;
-            const artifact = (await github.rest.actions.getArtifact({...context.repo, artifact_id: 12125432383})).data;
-            if (run.head_sha !== process.env.SOURCE_SHA || artifact.workflow_run.head_sha !== process.env.SOURCE_SHA || artifact.expired || artifact.digest !== 'sha256:aeb0a65dd8737e59b6c9bead2a96fc11e561c425afe80c9fabdbab0373676a81') throw new Error('Unexpected Windows artifact provenance');
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '12125432383'
-          run-id: '39096404676'
+          artifact-ids: ${{ needs.candidates.outputs.windows }}
+          run-id: ${{ inputs.windows_run_id }}
           github-token: ${{ github.token }}
           path: downloaded
       - name: Verify checksums and capture actual application window
@@ -47,23 +89,24 @@ jobs:
             $file = Join-Path $checksums[0].DirectoryName $name
             if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "Checksum mismatch: $name" }
           }
-          $package = @($files | Where-Object Name -like '*-portable.zip')
-          if ($package.Count -ne 1) { throw 'Missing unique portable controller package' }
-          Expand-Archive $package[0].FullName "$env:RUNNER_TEMP/controller" -Force
-          $metadata = @(Get-ChildItem "$env:RUNNER_TEMP/controller" -Filter build-info.json -Recurse)
+          $package = @($files | Where-Object Name -eq "xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned-files.zip")
+          if ($package.Count -ne 1) { throw 'Missing unique desktop candidate archive' }
+          Expand-Archive $package[0].FullName "$env:RUNNER_TEMP/desktop" -Force
+          $metadata = @(Get-ChildItem "$env:RUNNER_TEMP/desktop" -Filter build-info.json -Recurse)
           if ($metadata.Count -ne 1) { throw 'Missing application metadata' }
           if ((Get-Content $metadata[0].FullName -Raw | ConvertFrom-Json).source_sha -ne $env:SOURCE_SHA) { throw 'Package source SHA mismatch' }
-          $exe = @(Get-ChildItem "$env:RUNNER_TEMP/controller" -Filter xscc-controller.exe -Recurse)
-          if ($exe.Count -ne 1) { throw 'Missing unique controller executable' }
+          $exe = @(Get-ChildItem "$env:RUNNER_TEMP/desktop" -Filter xscc-desktop.exe -Recurse)
+          if ($exe.Count -ne 1) { throw 'Missing unique desktop executable' }
           ./.github/scripts/capture-windows-ui.ps1 -Executable $exe[0].FullName -OutputDirectory screenshots/windows
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: actual-ui-windows-112f8b7
+          name: actual-ui-windows-${{ github.sha }}
           path: screenshots/windows/
           if-no-files-found: warn
           retention-days: 14
   linux:
+    needs: candidates
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 20
@@ -76,17 +119,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify fixed package provenance
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
-        with:
-          script: |
-            const run = (await github.rest.actions.getWorkflowRun({...context.repo, run_id: 39096404694})).data;
-            const artifact = (await github.rest.actions.getArtifact({...context.repo, artifact_id: 12125720155})).data;
-            if (run.head_sha !== process.env.SOURCE_SHA || artifact.workflow_run.head_sha !== process.env.SOURCE_SHA || artifact.expired || artifact.digest !== 'sha256:39c5fb7c28af12649431d8122568b94559d7a3b0b3266177db044e3b91c233ad') throw new Error('Unexpected Linux artifact provenance');
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '12125720155'
-          run-id: '39096404694'
+          artifact-ids: ${{ needs.candidates.outputs.linux }}
+          run-id: ${{ inputs.unix_run_id }}
           github-token: ${{ github.token }}
           path: downloaded
       - name: Capture actual controller in Wayland with software Vulkan
@@ -97,39 +133,33 @@ jobs:
           grep -Fx "source=$SOURCE_SHA" "$manifest"
           package_dir=$(dirname "$manifest")
           (cd "$package_dir" && sha256sum -c ./*.sha256)
-          mkdir -p /tmp/controller "$GITHUB_WORKSPACE/screenshots/linux"
-          tar -xzf "$package_dir/xscc-controller-0.1.0-beta.1-linux-x86_64.tar.gz" -C /tmp/controller
-          exe=/tmp/controller/xscc-controller-0.1.0-beta.1-linux-x86_64/xscc-controller
+          mkdir -p /tmp/desktop "$GITHUB_WORKSPACE/screenshots/linux"
+          tar -xzf "$package_dir/xscc-desktop-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C /tmp/desktop
+          exe="/tmp/desktop/xscc-desktop-$PACKAGE_VERSION-linux-x86_64/xscc-desktop"
           ldd "$exe" | tee screenshots/linux/dependencies.txt
           ! grep -q 'not found' screenshots/linux/dependencies.txt
           useradd --create-home --shell /bin/bash screenshot
-          chown -R screenshot:screenshot /tmp/controller "$GITHUB_WORKSPACE/screenshots/linux"
+          chown -R screenshot:screenshot /tmp/desktop "$GITHUB_WORKSPACE/screenshots/linux"
           runuser -u screenshot -- env SOURCE_SHA="$SOURCE_SHA" bash .github/scripts/capture-linux-ui.sh "$exe" "$GITHUB_WORKSPACE/screenshots/linux"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: actual-ui-linux-wayland-software-gpu-112f8b7
+          name: actual-ui-linux-wayland-software-gpu-${{ github.sha }}
           path: screenshots/linux/
           if-no-files-found: warn
           retention-days: 14
   macos:
+    needs: candidates
     runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify fixed package provenance
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
-        with:
-          script: |
-            const run = (await github.rest.actions.getWorkflowRun({...context.repo, run_id: 39096404694})).data;
-            const artifact = (await github.rest.actions.getArtifact({...context.repo, artifact_id: 12124867269})).data;
-            if (run.head_sha !== process.env.SOURCE_SHA || artifact.workflow_run.head_sha !== process.env.SOURCE_SHA || artifact.expired || artifact.digest !== 'sha256:4c94de1905235fa6bb8184c66f884c8c2d1a9d7f21c9473ef5e3a5ca28b34edf') throw new Error('Unexpected macOS artifact provenance');
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          artifact-ids: '12124867269'
-          run-id: '39096404694'
+          artifact-ids: ${{ needs.candidates.outputs.macos }}
+          run-id: ${{ inputs.unix_run_id }}
           github-token: ${{ github.token }}
           path: downloaded
       - name: Verify archive and capture actual application window
@@ -141,12 +171,12 @@ jobs:
           package_dir=$(dirname "$manifest")
           (cd "$package_dir" && shasum -a 256 -c SHA256SUMS)
           mkdir -p "$RUNNER_TEMP/macos-app"
-          ditto -x -k "$package_dir/xscc-controller-0.1.0-beta.1-macos26-arm64-unsigned.zip" "$RUNNER_TEMP/macos-app"
-          APP_SOURCE_SHA="$SOURCE_SHA" python3 .github/scripts/capture-macos-ui.py "$RUNNER_TEMP/macos-app/XSCC-controller.app" screenshots/macos
+          ditto -x -k "$package_dir/xscc-desktop-$PACKAGE_VERSION-macos26-arm64-unsigned.zip" "$RUNNER_TEMP/macos-app"
+          APP_SOURCE_SHA="$SOURCE_SHA" python3 .github/scripts/capture-macos-ui.py "$RUNNER_TEMP/macos-app/XSCC.app" screenshots/macos
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: actual-ui-macos-112f8b7
+          name: actual-ui-macos-${{ github.sha }}
           path: screenshots/macos/
           if-no-files-found: warn
           retention-days: 14

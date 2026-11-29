@@ -1,15 +1,15 @@
 use async_trait::async_trait;
+use device_management::{
+    engine::{ExecutionRecord, Executor, Journal, JournalError},
+    host::{HostError, RustDeskHost},
+    protocol::*,
+};
 use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-};
-use xscc::{
-    engine::{ExecutionRecord, Executor, Journal, JournalError},
-    host::{HostError, RustDeskHost},
-    protocol::*,
 };
 
 #[derive(Clone, Default)]
@@ -137,7 +137,7 @@ async fn mismatched_binding_and_expired_delivery_do_not_observe_the_host() {
             .deliver_before(
                 &task,
                 DeliveryMode::Execute,
-                Some(xscc::engine::ExecutionDeadline::received(1, 0))
+                Some(device_management::engine::ExecutionDeadline::received(1, 0))
             )
             .await,
         Report::Rejected {
@@ -162,7 +162,7 @@ async fn inspection_without_host_execution_facts_stays_unknown() {
 }
 #[test]
 fn manager_endpoint_remains_a_protected_tls_channel() {
-    use xscc::transport::{ManagerConnection, validate_manager_endpoint};
+    use device_management::transport::{ManagerConnection, validate_manager_endpoint};
     for endpoint in [
         "ws://manager.example/xscc/v4/connect",
         "wss://user:password@manager.example/xscc/v4/connect",

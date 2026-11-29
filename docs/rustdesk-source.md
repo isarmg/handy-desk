@@ -28,9 +28,9 @@ xscc/
 在 xscc 根目录运行管理库检查，使用包选择避免不必要地构建全部原生依赖：
 
 ```sh
-cargo fmt -p xscc -- --check
-cargo clippy --locked -p xscc --all-targets -- -D warnings
-cargo test --locked -p xscc
+cargo fmt -p device-management -- --check
+cargo clippy --locked -p device-management --all-targets -- -D warnings
+cargo test --locked -p device-management
 ```
 
 原生源码、平台资源、脚本和 `.github/workflows` 都位于根目录，继续使用来源快照中的相对路径。原生工作区检查例如：

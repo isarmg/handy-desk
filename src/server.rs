@@ -482,7 +482,9 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         wait_initial_config_sync().await;
         #[cfg(target_os = "windows")]
-        crate::platform::try_kill_broker();
+        if !hbb_common::config::is_outgoing_only() {
+            crate::platform::try_kill_broker();
+        }
         #[cfg(all(
             feature = "hwcodec",
             not(any(feature = "gpui-session", feature = "gpui-host"))

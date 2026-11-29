@@ -19,6 +19,4 @@ case "${1:-}" in
         ;;
 esac
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-read -r role < "$here/role"
-case "$role" in controller|host) ;; *) echo 'Invalid package role' >&2; exit 1 ;; esac
-exec "$here/xscc-$role" "$@"
+exec "$here/xscc-desktop" "$@"

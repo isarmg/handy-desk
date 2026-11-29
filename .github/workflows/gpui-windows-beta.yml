@@ -69,27 +69,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   candidate:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - role: controller
-            features: live-session
-            core_features: use_dasp,gpui-session,hwcodec
-          - role: host
-            features: native-host-vram
-            core_features: use_dasp,gpui-host,hwcodec,vram
     runs-on: windows-2025
     timeout-minutes: 180
     defaults:
       run:
         shell: pwsh
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-${{ matrix.role }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       XSCC_PACKAGE_MODE: managed
       XSCC_RUST_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
-      PACKAGE_ROLE: ${{ matrix.role }}
       PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -158,7 +147,6 @@ jobs:
           & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static "--x-install-root=$env:VCPKG_ROOT/installed"
           if ($LASTEXITCODE -ne 0) { throw 'Native codec dependency build failed' }
       - name: Test AMF asynchronous input and retirement
-        if: matrix.role == 'host'
         env:
           XSCC_BUILD_ONLY: ${{ inputs.build_only }}
         run: |
@@ -180,7 +168,7 @@ jobs:
           }
       - name: Save successful native dependency binary archives
         # One writer per matrix; GitHub cache entries are immutable if another run saved first.
-        if: matrix.role == 'controller' && steps.native-dependencies.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
+        if: steps.native-dependencies.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
@@ -194,36 +182,36 @@ jobs:
         if: ${{ !inputs.build_only }}
         run: cargo fmt --manifest-path apps/desktop/Cargo.toml -- --check
       - name: Compile optional Windows VRAM reconfiguration path
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           cargo check --locked --manifest-path Cargo.toml --lib --no-default-features --features use_dasp,gpui-host,hwcodec,vram --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'VRAM reconfiguration compile check failed' }
       - name: Lint Windows preview
         if: ${{ !inputs.build_only }}
-        run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --features ${{ matrix.features }} --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+        run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc --all-targets -- -D warnings
       - name: Test Windows preview
         if: ${{ !inputs.build_only }}
         run: |
-          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features ${{ matrix.features }} --target x86_64-pc-windows-msvc
+          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Desktop application tests failed' }
           cargo test --locked -p xscc-native-ui --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI tests failed' }
       - name: Test pointer click positioning
         if: ${{ !inputs.build_only }}
         run: |
-          $pointerTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features ${{ matrix.features }} --target x86_64-pc-windows-msvc input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1
+          $pointerTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1
           $pointerExit = $LASTEXITCODE
           $pointerTests | Write-Output
           if ($pointerExit -ne 0 -or ($pointerTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Pointer click regression did not run' }
       - name: Test scroll positioning
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
-          $scrollTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features ${{ matrix.features }} --target x86_64-pc-windows-msvc input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta 2>&1
+          $scrollTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta 2>&1
           $scrollExit = $LASTEXITCODE
           $scrollTests | Write-Output
           if ($scrollExit -ne 0 -or ($scrollTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Scroll position regression did not run' }
       - name: Test FFmpeg RAM codec with native bindings
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           $decodeTests = & cargo test --locked -p hardware-video-codecs --lib --target x86_64-pc-windows-msvc ffmpeg_ram:: -- --nocapture 2>&1
           $decodeExit = $LASTEXITCODE
@@ -236,7 +224,7 @@ jobs:
           $muxTest | Write-Output
           if ($muxExit -ne 0 -or ($muxTest | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Native MP4 mux test did not run' }
       - name: Test same-codec VRAM initialization fallback parameters
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           $fallbackTests = & cargo test --locked -p scrap --lib --features hwcodec,vram --target x86_64-pc-windows-msvc vram::ram_fallback_tests:: 2>&1
           $fallbackExit = $LASTEXITCODE
@@ -246,27 +234,27 @@ jobs:
           }
       - name: Test native session and host regression coverage
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "gpui"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "gpui"
       - name: Test connection modifier ownership
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "server::input_service::modifier_keys::tests::"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::input_service::modifier_keys::tests::"
       - name: Test cursor-only high-refresh pacing
-        if: matrix.role == 'host' && !inputs.build_only
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "server::video_service::frame_pacing::tests::"
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::video_service::frame_pacing::tests::"
       - name: Test capture frame handling
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           foreach ($filter in @('portable_frame_outlives_shared_slot_reuse_and_teardown', 'screenshot_preserves_channels_and_removes_padded_rows')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter $filter
+            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
           }
       - name: Test UDP encoder adaptation
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           foreach ($filter in @('server::video_qos::')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter $filter
+            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
           }
       - name: Test virtual display protocol and pipelined DXGI readback
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           $protocolTests = & cargo test --locked -p base --lib --target x86_64-pc-windows-msvc session_protocol::virtual_display::tests:: 2>&1
           $protocolExit = $LASTEXITCODE
@@ -293,7 +281,7 @@ jobs:
             throw 'NV12 blocked conversion regression did not pass'
           }
       - name: Test configurable virtual display mode preservation
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           $controlTests = & cargo test --locked -p windows-display-control --lib --target x86_64-pc-windows-msvc 2>&1
           $controlExit = $LASTEXITCODE
@@ -301,22 +289,22 @@ jobs:
           if ($controlExit -ne 0 -or ($controlTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
             throw 'Windows display control wire format tests did not pass'
           }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::mtt_vdd::profile::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::mtt_vdd::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::mtt_vdd::configuration::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::mtt_vdd::topology::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::mtt_vdd::presentation::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "server::display_service::session_resolution_cleanup_tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "platform::win_device::install_parameters::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "virtual_display_manager::windows::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::profile::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::configuration::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::topology::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::presentation::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::display_service::session_resolution_cleanup_tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::win_device::install_parameters::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::windows::tests"
       - name: Test encrypted management handshake and connection-close errors
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "management::transport::tests"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::transport::tests"
       - name: Test framed transport wire compatibility and blocked-write isolation
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: cargo test --locked -p hbb_common --lib --target x86_64-pc-windows-msvc tcp::tests
       - name: Test TCP control and encrypted UDP streaming
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           foreach ($case in @(@('hbb_common', 'udp'), @('base', 'direct_transport::udp_media::tests'))) {
             $argsForCase = @('test', '--locked', '-p', $case[0], '--lib', '--target', 'x86_64-pc-windows-msvc')
@@ -331,10 +319,10 @@ jobs:
           cargo test --locked -p xscc-session-transport --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
           foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter $filter
+            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
           }
       - name: Test frame-rate-aware codec budget and timestamp duration
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           cargo test --locked -p scrap --lib --target x86_64-pc-windows-msvc codec::rate_control::tests::
           if ($LASTEXITCODE -ne 0) { throw 'Codec rate-control tests failed' }
@@ -351,34 +339,34 @@ jobs:
             throw 'Explicit bitrate tests failed or matched no tests'
           }
       - name: Test video pacing, capture release, queue bounds and reconfiguration
-        if: matrix.role == 'host' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "server::video_"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::video_"
           if ($LASTEXITCODE -ne 0) { throw 'Video regression tests failed' }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "platform::windows::display_modes::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "platform::windows::cursor_bitmap::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::display_modes::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::cursor_bitmap::tests"
       - name: Test high-refresh session FPS transport and adaptation
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "client::streaming::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "client::io_loop::ui_send_tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "client::video_queue::tests"
-          $clipboardTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-pc-windows-msvc clipboard::proto::tests 2>&1
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::streaming::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::io_loop::ui_send_tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::video_queue::tests"
+          $clipboardTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc clipboard::proto::tests 2>&1
           $clipboardExit = $LASTEXITCODE
           $clipboardTests | Write-Output
           if ($clipboardExit -ne 0 -or ($clipboardTests | Out-String) -notmatch '(?m)^test result: ok\. 3 passed; 0 failed;') { throw 'Clipboard protocol regressions did not pass all three tests' }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "gpui_session::tests"
-          $legacyTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-pc-windows-msvc gpui_session::controls::tests::legacy_virtual_display 2>&1
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "gpui_session::tests"
+          $legacyTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc gpui_session::controls::tests::legacy_virtual_display 2>&1
           $legacyExit = $LASTEXITCODE
           $legacyTests | Write-Output
           if ($legacyExit -ne 0 -or ($legacyTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
             throw 'Legacy virtual display regressions did not pass both tests'
           }
       - name: Test independent audio playback backlogs
-        if: matrix.role == 'controller' && !inputs.build_only
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "client::audio_state_tests::playback_sessions_shrink_backlogs_independently"
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::audio_state_tests::playback_sessions_shrink_backlogs_independently"
       - name: Test Enigo parse error formatting
-        if: matrix.role == 'controller' && !inputs.build_only
+        if: ${{ !inputs.build_only }}
         run: |
           $parseTests = & cargo test --locked -p enigo --lib --target x86_64-pc-windows-msvc dsl::tests::parse_error_display_describes_the_invalid_input 2>&1
           $parseExit = $LASTEXITCODE
@@ -388,40 +376,37 @@ jobs:
           }
       - name: Test managed IPC peer authorization
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "ipc::ipc_auth::tests"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "ipc::ipc_auth::tests"
       - name: Test host management authorization policy
-        if: matrix.role == 'host' && !inputs.build_only
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "management::host_tests"
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::host_tests"
       - name: Test native codec probe parser and failure handling
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "client::hwcodec::tests"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::hwcodec::tests"
       - name: Test idle host input unblock is a no-op
-        if: matrix.role == 'host' && !inputs.build_only
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }}" -Filter "server::connection::test::unblock_without_owned_input_block_is_a_noop"
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::connection::test::unblock_without_owned_input_block_is_a_noop"
       - name: Compile and test test-only IP role
         if: ${{ !inputs.build_only }}
         run: |
-          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features "${{ matrix.features }},test-lan-direct" --target x86_64-pc-windows-msvc
+          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features "native-host-vram,test-lan-direct" --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Test-only IP role tests failed' }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }},test-lan-direct" -Filter "test_lan::"
-          if ('${{ matrix.role }}' -eq 'controller') {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "${{ matrix.core_features }},test-lan-direct" -Filter "gpui_session::tests::test_ip_view_and_interactive_modes_reject_malformed_targets"
-          }
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram,test-lan-direct" -Filter "test_lan::"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram,test-lan-direct" -Filter "gpui_session::tests::test_ip_view_and_interactive_modes_reject_malformed_targets"
       - name: Prepare disposable virtual display driver check
-        if: matrix.role == 'host' && inputs.validate_virtual_display_driver
+        if: inputs.validate_virtual_display_driver
         timeout-minutes: 10
         run: |
-          cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "${{ matrix.core_features }}" --target x86_64-pc-windows-msvc --no-run --message-format=json > (Join-Path $env:RUNNER_TEMP 'xscc-vdd-test-build.jsonl')
+          cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc --no-run --message-format=json > (Join-Path $env:RUNNER_TEMP 'xscc-vdd-test-build.jsonl')
           if ($LASTEXITCODE -ne 0) { throw 'Native VDD test executable build failed' }
       - name: Build standalone executable
         run: |
-          $features = '${{ matrix.features }}'
+          $features = 'native-host-vram'
           cargo build --locked --profile $env:XSCC_RUST_PROFILE --manifest-path apps/desktop/Cargo.toml --features $features --bin xscc-desktop --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw "Build failed for profile $env:XSCC_RUST_PROFILE" }
       - name: Prepare and verify final application manifest
         run: ./.github/scripts/prepare-gpui-manifest.ps1
       - name: Verify existing elevated runner token for host CLI
-        if: matrix.role == 'host'
         run: |
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
           $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -448,17 +433,14 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           RUN_ID: ${{ github.run_id }}
         run: ./.github/scripts/package-gpui-windows.ps1
-      - name: Smoke test per-user installer and uninstaller
-        if: matrix.role == 'controller' && !inputs.build_only
-        run: ./.github/scripts/test-gpui-installer.ps1
       - name: Smoke test host service install and uninstall on disposable runner
-        if: matrix.role == 'host' && (!inputs.build_only || inputs.validate_virtual_display_driver)
+        if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}
         timeout-minutes: 10
         env:
           XSCC_VALIDATE_VIRTUAL_DISPLAY_DRIVER: ${{ inputs.validate_virtual_display_driver }}
         run: ./.github/scripts/test-gpui-host-installer.ps1 -ApprovedDisposableRunner
       - name: Save disposable-driver diagnostics
-        if: always() && matrix.role == 'host' && inputs.validate_virtual_display_driver
+        if: always() && inputs.validate_virtual_display_driver
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: xscc-host-vdd-diagnostics-${{ github.run_id }}
@@ -467,7 +449,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-${{ matrix.role }}-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned${{ inputs.stream_debug && '-debug' || '' }}
-          path: dist/${{ matrix.role }}/*
+          name: xscc-desktop-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned${{ inputs.stream_debug && '-debug' || '' }}
+          path: dist/desktop/*
           if-no-files-found: error
           retention-days: 30

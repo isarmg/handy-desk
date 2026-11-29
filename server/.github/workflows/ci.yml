@@ -1,0 +1,327 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'codex/client-cli-*', 'feat/management-prep']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTUP_TOOLCHAIN: 1.99.0
+
+jobs:
+  # Keep PR workflows and existing check names present; filter jobs, not triggers.
+  scope:
+    name: Change scope
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_full: ${{ steps.changes.outputs.run_full }}
+    steps:
+      - name: Check out the comparison history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select documentation or full validation
+        id: changes
+        shell: bash
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          run_full=true
+          base=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base="$PR_BASE"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" != tag ]]; then
+            base="$PUSH_BASE"
+          fi
+          # Dispatches, release tags, new branches and unavailable history stay full.
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed-paths"
+            run_full=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                # Release/package inputs and safety audits retain full validation.
+                docs/releases/* | docs/unsafe*.md | docs/operations.md) run_full=true; break ;;
+                README.md | docs/*.md) ;;
+                *) run_full=true; break ;;
+              esac
+            done < "$RUNNER_TEMP/changed-paths"
+          fi
+          echo "run_full=$run_full" >> "$GITHUB_OUTPUT"
+          echo "Full validation: $run_full"
+
+  source:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run_full != 'false' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Enforce workflow supply-chain policy
+        run: python3 scripts/check-workflow-supply-chain.py
+      - name: Validate release tooling
+        run: |
+          python3 -m py_compile scripts/package-release.py scripts/installed-lifecycle-adapter.py
+          bash -n scripts/package-installed-candidate.sh
+          python3 -I -B scripts/test-package-boundary.py
+          python3 -I -B -m unittest discover -s tools/installer/tests -p test_product_sources.py -v
+          cargo test --locked --manifest-path tools/installer/Cargo.toml --target x86_64-unknown-linux-gnu -p xscs-install-support --lib -- --test-threads=2
+          python3 -I -B scripts/test-installed-lifecycle-adapter.py
+          python3 -I -B scripts/test-installed-candidate-workflow.py
+      - name: Install exact Rust toolchain
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
+      - name: Identify exact source validation compilation environment
+        id: source_environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ImageOS:-}" && test -n "${ImageVersion:-}"
+          fingerprint="$({
+            printf '%s\n' "$ImageOS" "$ImageVersion"
+            rustc --version --verbose
+            cargo --version --verbose
+            env | LC_ALL=C sort | grep -E '^(CARGO_|RUST|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=|AR=|HOST_|TARGET_|SOURCE_DATE_EPOCH=)' || true
+          } | sha256sum | cut -d ' ' -f 1)"
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore exact source validation Cargo dependencies
+        id: source_cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: xscs-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+      - name: Recompile first-party checks from the current checkout
+        run: |
+          cargo clean --package xscs --package xscs-protocol
+          cargo clean --package xscs --package xscs-protocol --target x86_64-unknown-linux-gnu
+      - name: Enforce the Linux AMD64 Server target boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
+          gate_binary="${RUNNER_TEMP}/xscs-build-gate"
+          gate_stderr="${RUNNER_TEMP}/xscs-build-gate.stderr"
+          rustc scripts/server-target-gate.rs -o "$gate_binary"
+          if TARGET=aarch64-unknown-linux-gnu "$gate_binary" 2>"$gate_stderr"; then
+            echo 'Server build gate accepted an unsupported target.' >&2
+            exit 1
+          fi
+          grep -F \
+            'xscs server supports only x86_64-unknown-linux-gnu' \
+            "$gate_stderr"
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.7.0
+          check-latest: false
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+      - name: Prepare embedded browser assets
+        run: npm --prefix web run build
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check the Server target
+        run: cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets
+      - name: Lint the Server target
+        run: cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings
+      - name: Test Rust and manifest contract
+        run: cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2
+      - name: Test and lint the product protocol
+        run: |
+          cargo test --locked -p xscs-protocol
+          cargo clippy --locked -p xscs-protocol --all-targets -- -D warnings
+      - name: Validate the embedded Web receipt builder
+        run: |
+          cargo +1.99.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
+          cargo +1.99.0 clippy --manifest-path tools/web-build/Cargo.toml --locked --all-targets -- -D warnings
+          cargo +1.99.0 test --locked --manifest-path tools/web-build/Cargo.toml
+      - name: Install browser acceptance engines
+        working-directory: web
+        run: npx playwright install --with-deps chromium firefox
+      - name: Verify instance and remote management UI
+        working-directory: web
+        run: npm run test:browser
+      - name: Save successful source validation Cargo dependencies
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.source_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.source_cache.outputs.cache-primary-key }}
+
+  installed_candidate:
+    name: Installed release lifecycle
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.run_full != 'false' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      SERVER_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - name: Check out exact candidate source without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enforce candidate workflow and packaging boundaries
+        run: |
+          python3 -I -B scripts/check-workflow-supply-chain.py
+          python3 -I -B scripts/test-installed-candidate-workflow.py
+          python3 -I -B scripts/test-installed-lifecycle-adapter.py
+      - name: Install exact Rust toolchain
+        run: rustup toolchain install 1.99.0 --profile minimal
+      - name: Install exact Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26.7.0
+          check-latest: false
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Identify exact release compilation environment
+        id: release_environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.7.0
+          rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
+          test -n "${ImageOS:-}" && test -n "${ImageVersion:-}"
+          fingerprint="$({
+            printf '%s\n' "$ImageOS" "$ImageVersion"
+            rustc --version --verbose
+            cargo --version --verbose
+            env | LC_ALL=C sort | grep -E '^(CARGO_|RUST|CC=|CXX=|CFLAGS=|CXXFLAGS=|LDFLAGS=|AR=|HOST_|TARGET_|SOURCE_DATE_EPOCH=)' || true
+          } | sha256sum | cut -d ' ' -f 1)"
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore exact release Cargo dependencies
+        id: release_cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          # No fallback keys. Only a successful main push saves this cache.
+          key: xscs-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+      - name: Discard cached first-party candidate products
+        run: |
+          cargo clean --package xscs --release --target "$SERVER_TARGET"
+          cargo clean --package xscs-protocol --release --target "$SERVER_TARGET"
+      - name: Restore exact source-built inventory tools
+        id: inventory_cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/install-inventory-tools
+          key: xscs-inventory-tools-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-audit-0.22.2-cyclonedx-0.5.9-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('.github/workflows/ci.yml') }}
+      - name: Prepare product-local installer and pinned inventory tools
+        id: install_tools
+        shell: bash
+        env:
+          INVENTORY_CACHE_HIT: ${{ steps.inventory_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/install-inventory-tools"
+          if [[ "$INVENTORY_CACHE_HIT" != true ]]; then
+            [[ ! -e "$tools" && ! -L "$tools" ]]
+            cargo install --locked --registry crates-io --root "$tools" cargo-audit --version 0.22.2
+            cargo install --locked --registry crates-io --root "$tools" cargo-cyclonedx --version 0.5.9
+            (cd "$tools" && sha256sum bin/cargo-audit bin/cargo-cyclonedx > SHA256SUMS)
+          fi
+          (cd "$tools" && sha256sum --check SHA256SUMS)
+          export PATH="$tools/bin:$PATH"
+          cargo audit --version | grep -Fx 'cargo-audit-audit 0.22.2'
+          cargo cyclonedx --version | grep -Fx 'cargo-cyclonedx-cyclonedx 0.5.9'
+          printf '%s\n' "$tools/bin" >> "$GITHUB_PATH"
+          installer="$GITHUB_WORKSPACE/tools/installer"
+          python3 -I -B "$installer/scripts/verify-foundation.py"
+          test -f "$installer/scripts/package-installed-candidate.py"
+          test -f "$installer/tests/installed_lifecycle.py"
+          mkdir -m 0700 "$RUNNER_TEMP/install-metadata"
+      - name: Save verified inventory tools
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inventory_cache.outputs.cache-hit != 'true' && steps.install_tools.outcome == 'success' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/install-inventory-tools
+          key: ${{ steps.inventory_cache.outputs.cache-primary-key }}
+      - name: Build the source-bound release Server once
+        id: release_binary
+        env:
+          XSSI_BUILD_TOOLS_DIR: ${{ github.workspace }}/tools/installer
+          XSSI_BUILD_METADATA_DIR: ${{ runner.temp }}/install-metadata
+          XSSI_FRONTEND_METADATA_FILE: ${{ runner.temp }}/install-metadata/frontend.json
+          XSCS_SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          cargo +1.99.0 run --quiet --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --config xcss-web-build.json --mode release --source-revision "$GITHUB_SHA"
+          "$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs" --version | grep -F 'xscs '
+      - name: Save successfully compiled release dependencies
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release_cache.outputs.cache-hit != 'true' && steps.release_binary.outcome == 'success' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.release_cache.outputs.cache-primary-key }}
+      - name: Audit locked browser runtime dependencies
+        run: npm --prefix web audit --omit=dev
+      - name: Package the exact release binary with real helper and audits
+        id: package_candidate
+        run: |
+          bash scripts/package-installed-candidate.sh \
+            "$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs" \
+            "$RUNNER_TEMP/install-metadata" "$GITHUB_WORKSPACE/tools/installer" "$RUNNER_TEMP/install-candidate"
+      - name: Exercise production TLS authentication and installed systemd lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          installer="$GITHUB_WORKSPACE/tools/installer"
+          candidates=("$RUNNER_TEMP/install-candidate"/xscs-*-linux-x86_64.tar.gz)
+          [[ ${#candidates[@]} == 1 && -f "${candidates[0]}" ]]
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            LIFECYCLE_DIAGNOSTICS="$RUNNER_TEMP/install-diagnostics" \
+            python3 -I -B "$installer/tests/installed_lifecycle.py" \
+            --adapter "$GITHUB_WORKSPACE/scripts/installed-lifecycle-adapter.py" "${candidates[0]}" "$GITHUB_SHA"
+      - name: Retain verified installed candidate for deployment
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installed-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/install-candidate/*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+      - name: Retain redacted installation lifecycle diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installed-lifecycle-${{ github.sha }}
+          path: ${{ runner.temp }}/install-diagnostics
+          if-no-files-found: ignore
+          retention-days: 3

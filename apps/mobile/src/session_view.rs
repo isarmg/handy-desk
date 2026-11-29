@@ -79,7 +79,7 @@ pub struct SessionView {
     _focus_subscriptions: Vec<Subscription>,
     runtime: tokio::runtime::Handle,
     manager: Option<Arc<NativeManager>>,
-    selected: Option<String>,
+    selected: Option<SessionTarget>,
     session: Option<SessionHandle>,
     connecting: Option<tokio::task::JoinHandle<()>>,
     updates: Option<tokio::task::JoinHandle<()>>,
@@ -94,6 +94,12 @@ pub struct SessionView {
     notice: String,
     _refresh: gpui::Task<()>,
     _lifecycle: Subscription,
+}
+
+#[derive(Clone)]
+struct SessionTarget {
+    device_id: String,
+    endpoint: Option<String>,
 }
 
 impl EventEmitter<SessionUiEvent> for SessionView {}
@@ -332,10 +338,19 @@ impl SessionView {
         cx.notify();
     }
 
-    pub fn connect(&mut self, device_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn connect(
+        &mut self,
+        device_id: String,
+        endpoint: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.stop();
-        self.selected = Some(device_id.clone());
-        if let Some(reason) = self.authorization_blocker(true) {
+        self.selected = Some(SessionTarget {
+            device_id: device_id.clone(),
+            endpoint: endpoint.clone(),
+        });
+        if let Some(reason) = self.authorization_blocker(endpoint.is_none()) {
             self.selected = None;
             self.notice = reason.into();
             cx.notify();
@@ -350,7 +365,9 @@ impl SessionView {
         self.interactive_session = interactive;
         self.sync_presentation(window);
         self.connecting = Some(self.runtime.spawn(async move {
-            let result = if interactive {
+            let result = if let Some(endpoint) = endpoint {
+                gpui_session::connect_direct_mobile(&device_id, &endpoint, interactive).await
+            } else if interactive {
                 gpui_session::connect_interactive(&device_id).await
             } else {
                 gpui_session::connect(&device_id).await
@@ -368,19 +385,22 @@ impl SessionView {
     }
 
     fn authorization_blocker(&self, require_address: bool) -> Option<&'static str> {
-        let Some(id) = self.selected.as_ref() else {
+        let Some(target) = self.selected.as_ref() else {
             return Some("未选择被控端。");
         };
         let Some(manager) = self.manager.as_ref() else {
             return Some("管理连接暂时不可用，请在恢复后重连。");
         };
-        let availability = id.parse().map_or(TargetAvailability::Denied, |id| {
-            if require_address {
-                manager.target_availability(id)
-            } else {
-                manager.session_availability(id)
-            }
-        });
+        let availability = target
+            .device_id
+            .parse()
+            .map_or(TargetAvailability::Denied, |id| {
+                if require_address {
+                    manager.target_availability(id)
+                } else {
+                    manager.session_availability(id)
+                }
+            });
         match availability {
             TargetAvailability::Available => None,
             TargetAvailability::ManagementUnavailable => {
@@ -1495,8 +1515,8 @@ impl SessionView {
                     self.panel = Panel::None;
                 }
                 if !self.view_only && !self.interactive_session {
-                    if let Some(id) = self.selected.clone() {
-                        self.connect(id, window, cx);
+                    if let Some(target) = self.selected.clone() {
+                        self.connect(target.device_id, target.endpoint, window, cx);
                     }
                 } else if !self.view_only {
                     self.initialize_pointer();

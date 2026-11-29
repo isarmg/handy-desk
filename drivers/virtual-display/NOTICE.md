@@ -28,4 +28,4 @@ The release driver manifest must correspond to a newly signed package before
 this implementation can be distributed through the installer.
 
 Run the profile and timing tests with
-`cargo test --locked --offline --manifest-path drivers/virtual-display/Cargo.toml`.
+`cargo --config .cargo/native-offline.toml test --locked --offline --manifest-path drivers/virtual-display/Cargo.toml`.

@@ -1,12 +1,12 @@
 # RustDesk 宿主接入合同
 
-xscc 是 RustDesk 的库依赖，不是独立 agent。`xscs_protocol` 通过 `xscc::protocol` 重导出，宿主不应消费另一份协议版本。
+`crates/management` 是原生应用中的设备管理代码。`device_management::protocol` 重导出 `server/crates/protocol` 中的共享设备合同。
 
 ## 宿主负责
 
-1. 使用 RustDesk 已有 Tokio runtime；在控制端和被控端分别启用管理任务，各自绑定服务端创建的同角色实例；不能将普通观看端自动注册为被控主机。
-2. 显式取得用户/管理员同意后，通过 `/xscc/v2/pairing`、`/xscc/v2/enroll` 完成绑定。设备授权码、管理通道随机凭据和 RustDesk 的对等连接密码是不同秘密。
-3. 在请求 enrollment 前持久保存安装身份和随机 256-bit 管理凭据；响应丢失后保留原身份，先查询 `/xscc/v2/identity`，避免另建身份。
+1. 使用现有 Tokio runtime，按应用角色运行管理任务。统一桌面程序的控制和被控角色各持有设备凭据，移动端只登记控制角色。
+2. 在用户登录时调用 `/xscc/v4/account/enroll`，由服务端登记该账号下的安装身份和角色。账号密码只用于登录请求，后续管理通道使用随机设备凭据。
+3. 在账号登录前持久保存安装身份。重复登录使用同一安装 UUID，已有绑定时也复用设备凭据。
 4. 将凭据保存在正确用户/服务上下文的受保护存储中，不放入 URL、日志、命令参数或执行事实。
 5. 实现 `RustDeskHost::diagnostics`，直接读取进程内真实状态。未实际接入时报告 `DiagnosticSnapshot::awaiting_integration()`，不能用测试夹具宣称 ready。
 6. 实现异步 `Journal`。create 必须原子排他，replace 必须持久提交；保留 operation ID 与不可变指纹、绑定和已确认摘要。已确认记录可以压缩为去重事实，不能直接删除。存储需要独占宿主安装命名空间，并限制未收存结果数量（最多 4096）。
@@ -24,7 +24,7 @@ xscc 是 RustDesk 的库依赖，不是独立 agent。`xscs_protocol` 通过 `xs
 
 ## 控制权限观察
 
-在调用 run() 前订阅 `let policy = connection.access_policy();`。服务端在 Hello 后及每 5 秒更新自己的角色与直接授权对端；控制端看到获准控制的被控端及最新地址，被控端看到获准接入的控制端。HTTP `/xscc/v2/access` 也可使用已绑定的 Bearer 凭据获取同样的快照；不要使用管理员会话。
+在调用 run() 前订阅 `let policy = connection.access_policy();`。服务端在 Hello 后及每 5 秒更新角色和获授权设备。控制端收到被控设备按顺序设置的连接地址，被控端收到获准接入的控制端。HTTP `/xscc/v4/access` 接受已登记的设备凭据并返回同样的快照。
 
 宿主通过 `policy.borrow().as_ref().and_then(|observation| observation.policy())` 获取当前仍在租约内的列表，或用 `AccessObservation::permits(&peer_binding)` 检查已认证的完整安装绑定。每次使用都必须检查；不能缓存一次 true 作为永久许可。30 秒租约使用单调时钟，断线、撤销和退出清空观察，过期副本也返回无效。策略含后台专用的配对证明密钥，不能直接传给 GUI；默认无授权，未绑定和已撤销实例不下发。授权在实例两侧是同一份关系，实例更换凭据后安装绑定更新。
 

@@ -1,10 +1,10 @@
 # GPUI Windows beta packaging / Windows beta 打包
 
-## 界面更新（2026-10-24）
+## 统一桌面应用
 
-控制端和被控端采用统一的设备工作台：管理连接、授权设备和在线状态分别展示，未绑定时直接提供实例绑定表单；访问地址、解绑及会话控制仍使用原有管理操作。界面跟随系统深浅主题，并优先使用系统中文无衬线字体。
-
-桌面和移动界面已移除临时 IP 直连入口及其界面会话路径。Windows、Linux、macOS 候选包固定为 `managed`，iOS/Android 候选工作流不再发布 IP 测试变体。底层测试模块仅保留用于已有内部回归，不属于默认应用入口。此前下载或安装的二进制不会随源码编辑自动更新，需重新构建并安装后验证界面。
+安装 XSCC 后，从开始菜单进入控制端。要让当前电脑被访问，打开「被控设置」并批准
+Windows 管理员提示。两个模式各自保存设备凭据，可使用同一账号登录。被控设置支持
+逗号分隔的多个域名或 IP。控制端依次尝试这些地址，也可输入 IP 或域名直连授权设备。
 
 ## 会话与连接更新（0.1.0-beta.5）
 
@@ -18,19 +18,11 @@
 
 ## Scope / 范围
 
-The independent `GPUI Windows beta candidates` workflow builds two variants of
-`apps/desktop` for `x86_64-pc-windows-msvc`:
-
-- Controller: `--features live-session`, packaged as `xscc-controller.exe`.
-- Host: `--features native-host`, packaged as `xscc-host.exe`.
-
-Each variant uses an isolated Cargo target directory. Both use the original
-`xscc-desktop` binary target before packaging. The workflow builds the GPUI application and native Rust core directly. Driver
-installers, signing services and update-feed publishers are outside this candidate
-build. Native libraries use the root vcpkg manifest and pinned revision, matching the
-existing Windows native dependency set. Actual codec capability depends on the
-machine and selected build features; no zero-copy claim is made and no driver is
-installed.
+The `GPUI Windows beta candidates` workflow builds `apps/desktop` for
+`x86_64-pc-windows-msvc` with `native-host-vram` and packages a single
+`xscc-desktop.exe`. The application includes a controller and host settings.
+Native libraries use the root vcpkg manifest and pinned revision. Actual codec
+capability depends on the device.
 
 The presentation path transfers ownership of decoded packed BGRA8 pixels to
 GPUI, compacts padded rows only when needed, and reuses same-size DirectX atlas
@@ -54,9 +46,9 @@ Hardware codec negotiation does not imply direct GPU-texture presentation.
 - `gpui_management.rs` exposes typed status and binding commands. It decodes the
   existing owner's responses, so a successful command supplies the updated status
   without an immediate second RPC. Authorization remains in the management owner
-  and transport; the interface does not accept a caller-supplied transport address or permit.
+  and transport. Direct addresses are verified against the authorization of the chosen device.
 - `gpui_session.rs` adapts native media and input; `gpui_host.rs` owns process and
-  service startup. Both applications continue using the existing native runtime.
+  service startup. Both modes share the existing native runtime.
 
 Video notifications invalidate the video view and thin window layout. The cached
 management panel is rebuilt for its own state, input or viewport changes, rather
@@ -65,8 +57,8 @@ decoder, transport or CPU-to-GPU upload path.
 
 ## Controls / 操作
 
-在绑定表单中使用 Tab / Shift+Tab 切换输入框，Enter 提交。绑定后从服务端
-授权列表选择主机；连接失败时查看连接提示，管理服务离线时可重新连接服务端。
+在登录表单中使用 Tab / Shift+Tab 切换输入框，Enter 提交。登录后从服务端
+授权列表选择设备；连接失败时查看连接提示，管理服务离线时可重新连接服务端。
 
 点击远程画面后发送键鼠，Ctrl+Alt+Enter 切换窗口全屏。切换窗口或断开连接
 会释放已按下的键鼠。此版本仍使用文本/快捷键输入，不等同于游戏所需的原始扫描码捕获。
@@ -78,7 +70,7 @@ decoder, transport or CPU-to-GPU upload path.
 现有探测；这些数值不代表实际显示帧率或端到端操作延迟。音频沿用原生播放
 路径，仍需在 Windows 控制端和被控端上验证实际播放。
 
-控制端和被控端分别打包；候选构建成功不代表真实串流、Windows 11 图形或服务验收通过。
+候选包包含控制端和被控功能。真实串流、Windows 11 图形和服务生命周期由真机验收。
 禁止把测试图案、仅能打开的窗口或通过 --help 的程序宣传为完整远程桌面。
 
 ## Produce candidates / 构建候选包
@@ -90,18 +82,11 @@ decoder, transport or CPU-to-GPU upload path.
    label `0.1.0-beta.5`. Labels name packages only; they do not change crate
    versions, create tags or publish. GitHub may require a manual workflow to be
    present on the default branch; the bounded push trigger covers initial setup.
-3. Require both matrix jobs to pass: formatting, Clippy, unit tests, release
-   build, executable `--help`, AMD64 PE/signature checks, NSIS build and upload.
-   The controller also gets silent install/uninstall smoke checks on the CI
-   server, including uninstall registration and unknown-file preservation.
-4. Each artifact contains its unsigned installer and a ZIP: controller uses
-   `*-portable.zip`, host uses `*-files.zip` (file archive, installation required).
-   External metadata, README, dependency inventory and checksum filenames all
-   have the same role/version/platform prefix as the installer, so both artifacts
-   can be attached to one Release without filename collisions. Inside each package,
-   `build-info.json`, `README.txt` and `dependencies.txt` retain their short names.
-   JSON records role, source SHA, lockfile hash and
-   exact build run. Verify hashes before installation; hashes are not signatures.
+3. Require the candidate job to pass formatting, Clippy, unit tests, the release
+   build, CLI checks, service install/uninstall smoke tests, and packaging.
+4. The artifact includes an unsigned installer and file archive with metadata,
+   license notices, dependency inventory and checksums. The metadata records the
+   source SHA, lockfile hash and exact build run.
 
 The workflow has `contents: read`, needs no signing credentials, and cannot
 publish a Release. NSIS 3.11 comes from the Chocolatey registry. Rust 1.99.0 and
@@ -124,7 +109,7 @@ Windows surface implementation does not change the production CPU-backed decoder
 frame path. The notice identifies
 the adapted text-input example and XSCC's changes. These notices do not assert
 that all dependencies use one license; broader dependency review remains a gate.
-The host matrix explicitly tests `management::host_tests` in addition to native
+The desktop build explicitly tests `management::host_tests` in addition to native
 GPUI and IPC authorization tests. With hardware codec support enabled, CI also
 runs `client::hwcodec::tests` and checks the release executable through redirected
 stdout/stderr: `--help`, rejection of the probe without `--stdout`, and one valid
@@ -136,20 +121,15 @@ timeout; an empty capability list is valid and is not evidence of real GPU suppo
 The pinned GPUI platform embeds the single application manifest, including DPI,
 heap, compatibility and common-controls settings. The application build script
 must not embed a second MANIFEST#1 resource. After linking, the Windows release
-workflow adds the required top-level `XSCC.Application.controller` /
-`XSCC.Application.host` identity (`win32`, `amd64`), using the beta version's four
-numeric components (each 0–65535). GPUI omits this application identity. The SDK
-manifest tool also changes the host's execution level to `requireAdministrator`;
-controller remains `asInvoker`. It re-extracts and checks
-all manifest content before CLI smoke, hashing or packaging. A validation failure
-blocks the candidate. An unprepared development host executable must be launched
-from an already elevated session; the actual host installer ships the verified
-administrator manifest.
+workflow adds the top-level `XSCC.Application.Desktop` identity and retains
+`asInvoker` for the controller launch. Opening host settings from the app uses
+the Windows administrator approval dialog. The SDK manifest tool verifies the
+result before CLI checks and packaging.
 
 ## Runtime dependency evidence / 运行库依赖
 
-The Windows target explicitly sets `-C target-feature=+crt-static` for both
-variants, in addition to static vcpkg libraries. Packaging records MSVC
+The Windows target explicitly sets `-C target-feature=+crt-static` in addition
+to static vcpkg libraries. Packaging records MSVC
 `dumpbin /DEPENDENTS` output in `dependencies.txt` and fails if the executable
 imports a VC++ redistributable runtime such as VCRUNTIME or MSVCP. No redistributable,
 driver or arbitrary DLL is downloaded on the user's device. The optional virtual
@@ -159,41 +139,24 @@ library is available; actual clean Windows 11 startup remains a release gate.
 
 ## Installer behavior / 安装行为
 
-Both packages check x86_64 architecture and OS build >= 22000. Supported runtime
-is Windows 11; the installer smoke runner is not a supported end-user target.
-Both application installers are unsigned and preserve identity/configuration on removal.
-The controller makes no firewall changes. The host adds executable-scoped inbound TCP
-and UDP rules, removed on uninstall; it makes no security-policy or update-feed modifications. The host bundles the
-signed virtual display driver files described below; driver registration is deferred until
-an authorized session explicitly requests a virtual display or needs headless provisioning.
+The installer checks x86_64 architecture and Windows build 22000 or newer. It
+requires administrator approval, installs to `%ProgramFiles%\XSCC`, and registers
+the dedicated `XSCC Host` LocalSystem service. The Start menu shortcut opens the
+controller with standard user permissions. Host settings use the installed
+service after Windows grants administrator approval.
 
-Controller:
-- Normal-user installation under `%LOCALAPPDATA%\Programs\XSCC-Controller`.
-- Current-user Start menu shortcut and HKCU Apps uninstall registration.
-- No service registration or administrator request.
-
-Host:
-- Administrator installer under `%ProgramFiles%\XSCC-Host`.
-- Dedicated `XSCC Host` LocalSystem service via `--install-service-only`; its
-  service process uses `--service`/`--server`. Host UI requires administrator
-  approval via its embedded executable manifest.
-- All-users Start menu shortcut and HKLM Apps uninstall registration.
-- Uninstall calls only `--uninstall-service-only` before removing known files.
-  On failure files remain for diagnosis. Service-owned identity is preserved.
-- This first beta requires uninstall before reinstall/upgrade to avoid overwriting
-  a running service binary. A pre-existing host executable blocks installation.
-- The host `*-files.zip` is only a file archive. Use its setup installer; the
-  executable requires the protected installation path and dedicated SCM service.
-
-Do not disable security controls to bypass unsigned-publisher warnings. No
-publisher identity or signed-build claim is made.
+The installer adds executable-scoped inbound TCP and UDP rules and bundles signed
+virtual display driver files. Driver registration is deferred until an authorized
+session needs it. Uninstall stops and removes the service, removes those rules,
+and retains the device identities and settings. Use the setup installer to
+prepare host mode. Close the application before uninstalling.
 
 ## Promotion gate / 发布门槛
 
 Before publishing a remote-streaming beta, retain evidence for the exact SHA and
 artifacts covering:
 
-- Clean Windows 11 x86_64 controller install/uninstall as a standard user.
+- Clean Windows 11 x86_64 install/uninstall and standard-user controller launch.
 - Host administrator install, dedicated service identity/path, correct service
   start/stop/removal and retained identity after reinstall.
 - GUI rendering and clean exit on actual Windows graphics hardware; default
@@ -211,22 +174,16 @@ hardware codecs and unattended access, rather than implying they work.
 
 After the release owner approves the verified scope, create a new immutable tag
 at the tested SHA (suggested `gpui-v0.1.0-beta.1`) and a GitHub **prerelease**, not
-latest/stable. Attach both role artifacts from the same successful candidate run,
+latest/stable. Attach the desktop artifact from the successful candidate run,
 including hashes/build metadata and source link. State `Windows 11 x86_64 /
 unsigned / beta` and actual validation limits. Never overwrite tags or mix source
 revisions. This workflow does not automate publication or create placeholders.
 
 ## Existing paths / 现有路径
 
-The GPUI Cargo package remains `xscc-desktop` at `0.1.0`, while the
-management crates use `2.0.0-dev`. The candidate `PACKAGE_VERSION` and actual
-source SHA are recorded separately by packaging. A Cargo package version does
-not identify a published release or establish a signed-build claim. The desktop
-product entries are the separately built Controller and Host described above.
-
-NSIS references: [normal-user execution level](https://nsis.sourceforge.io/Reference/RequestExecutionLevel)
-and [scripting reference](https://nsis.sourceforge.io/Docs/Chapter4.html).
-
+The Cargo binary target and installed executable both use the name
+`xscc-desktop`. Packaging records the candidate version and source SHA in
+`build-info.json`.
 
 ## Virtual display driver / 虚拟显示器驱动
 
@@ -238,7 +195,7 @@ of both the DLL and catalog, and the pinned SignPath Foundation publisher. The o
 MIT license is included as `mtt_vdd/VDD-LICENSE-MIT.txt`, with source provenance in
 `mtt_vdd/driver-source.json`. Existing Amyuni files and their original license/instructions
 remain in `usbmmidd_v2` for compatibility; that license includes advertisement-page consent.
-Controller packages contain neither driver. No driver or certificate is installed on CI.
+The desktop package includes both driver archives. The optional CI driver validation runs on a disposable runner.
 
 Installing Host copies the files into Program Files. A permitted explicit add request
 with keyboard control, or the existing authorized headless-login path, uses normal

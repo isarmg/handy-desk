@@ -36,19 +36,19 @@ build_arch() {
             echo "=== China mirror acceleration: enabled ==="
             echo "=== Building: $rust_target (via cross with custom Dockerfile) ==="
             CROSS_BUILD_OPTS="$cross_build_opts" RUSTUP_DIST_SERVER="$rust_dist" RUSTUP_UPDATE_ROOT="$rust_root" \
-                cross build --manifest-path one-kvm/Cargo.toml --locked --offline --release --target "$rust_target"
+                cross build --config .cargo/native-offline.toml --manifest-path one-kvm/Cargo.toml --locked --offline --release --target "$rust_target"
             return
             ;;
     esac
 
     echo "=== Building: $rust_target (via cross with custom Dockerfile) ==="
-    cross build --manifest-path one-kvm/Cargo.toml --locked --offline --release --target "$rust_target"
+    cross build --config .cargo/native-offline.toml --manifest-path one-kvm/Cargo.toml --locked --offline --release --target "$rust_target"
 }
 
 # Main
 case "${1:-all}" in
     test)
-        cross test --manifest-path one-kvm/Cargo.toml --locked --offline --lib -p one-kvm -p pixel-conversion -p video-codec-backends --target x86_64-unknown-linux-gnu
+        cross test --config .cargo/native-offline.toml --manifest-path one-kvm/Cargo.toml --locked --offline --lib -p one-kvm -p pixel-conversion -p video-codec-backends --target x86_64-unknown-linux-gnu
         exit
         ;;
     all)

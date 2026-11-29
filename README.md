@@ -1,6 +1,6 @@
 # XSCC
 
-XSCC 的原生控制端和被控端使用 **GPUI 界面**，复用本仓库的 Rust 原生管理、加密传输、编解码、屏幕捕获与输入核心。桌面控制端和被控端是分别构建、分别绑定身份的应用；Android、iOS / iPadOS 只提供控制端。
+本仓库包含远控服务端、React 管理网页和 GPUI 原生应用。Windows、Linux 和 macOS 在同一个桌面应用里提供控制和被控功能。Android、iOS 和 iPadOS 提供控制功能。
 
 ## One-KVM Web 被控服务
 
@@ -10,35 +10,36 @@ XSCC 的原生控制端和被控端使用 **GPUI 界面**，复用本仓库的 R
 
 | 产品 | 源码入口 | 构建特性 |
 | --- | --- | --- |
-| Windows / Linux / macOS 控制端 | `apps/desktop` | `live-session` |
-| Windows / Linux / macOS 被控端 | `apps/desktop` | `native-host` |
+| Windows / Linux / macOS 桌面应用 | `apps/desktop` | 默认启用 `native-host`，包含控制和被控功能 |
 | Android / iOS / iPadOS 控制端 | `apps/mobile` | `mobile-management,mobile-session` |
+| Linux x86_64 服务端 | `server/crates/server` | `xscs --root ROOT` |
+| 管理网页 | `server/web` | `npm ci` 和 `npm run build` |
 
 `experiments/` 是沿用的目录名称，上述路径是当前 GPUI 产品源码入口。桌面不带 `live-session` 的构建是本地渲染诊断；移动不带 `mobile-session` 的构建只验证实例管理。`gpui-android-smoke` 是独立的平台测试应用。
 
 准备各平台原生依赖后，从仓库根目录运行桌面应用：
 
 ```sh
-# 控制端
-cargo run --locked --manifest-path apps/desktop/Cargo.toml --features live-session
-# 被控端：独立角色构建
-cargo run --locked --manifest-path apps/desktop/Cargo.toml --features native-host
+cargo run --locked -p xscc-desktop
 ```
 
-两种角色构建的原始二进制同名，打包时分别生成控制端和被控端。平台依赖、独立输出目录及安装方式见 [Windows](docs/gpui-windows-beta.md)、[Linux Wayland](docs/gpui-linux.md)、[macOS](docs/gpui-macos.md)；移动构建与包验证见 [移动端](docs/gpui-mobile.md)。根 Cargo 包提供复用的原生核心和后台命令，图形应用从上表的 manifest 启动。
+从桌面应用首页打开「被控设置」，也可使用同一可执行文件加 `--host` 直接打开。平台依赖与安装方式见 [Windows](docs/gpui-windows-beta.md)、[Linux Wayland](docs/gpui-linux.md)、[macOS](docs/gpui-macos.md) 和 [移动端](docs/gpui-mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
 
-## 绑定与连接
+## 账号与连接
 
-在 XSCS 创建控制端、被控端实例及允许控制关系，然后在各自 GPUI 首页绑定对应实例。从授权设备列表发起会话，连接过程验证实例身份、当前授权和原生登录；撤权、解绑或管理连接失效后关闭会话。正式部署使用 HTTPS / WSS；本机或私网测试可填写 `http://127.0.0.1:18104`、`http://localhost:18104` 或显式私网 IP（例如 `http://192.168.31.245:18104`）。HTTP 仅接受本机、RFC1918 IPv4 私网字面地址和 IPv6 ULA；公网 IP 或域名使用 HTTPS。
+1. 全新安装服务端，在管理网页注册账号。桌面和移动应用用同一个服务地址和账号密码登录。桌面被控功能有独立的设备凭据，首次打开被控设置时用该账号登录。
+2. 同一账号的控制端可连接该账号下的在线被控设备。在网页的账号设置里添加其他账号，勾选允许其访问的被控设备。移除勾选会撤销相应设备的访问权。
+3. 在桌面被控设置填写可达地址，保存最多四个 IP 或域名，端口可逐项指定。控制端按保存顺序尝试连接，默认端口为 `21118`。也可输入已授权设备的地址直连，或先选择授权设备，再输入用于连接的地址。
 
-GPUI 产品入口使用实例绑定和授权列表，不显示临时 IP 直连入口。画质、编码和目标帧率由控制端会话选择，服务端不下发这些设置。候选构建、包校验与物理设备上的串流质量 / 延迟验收分别记录。
+设备连接始终校验接收方身份和当前账号授权。服务端的公网地址使用 HTTPS，在本机或私网测试时可填写 `http://127.0.0.1:18104` 或私网 IP 加端口。
 
 ## 仓库与维护
 
 - `src/`、`libs/`：共享 Rust 原生会话、传输、捕获、编解码与输入核心。
-- `crates/management/`、`crates/native-management/`：内嵌管理库、私有存储、后台生命周期和会话证明。
+- `crates/management/`、`crates/native-management/`：应用内管理逻辑、私有存储、后台生命周期和会话证明。
+- `server/`：同仓库的服务端、前端和双方共用的设备协议。运行服务端和构建原生应用分别使用锁定的依赖图。
 - `vendor/gpui/`：本仓库维护的 GPUI 平台后端与渲染实现。
-- 根工作区、GPUI 和 One-KVM 各自的锁文件固定依赖版本，统一通过 [本地 Cargo 仓库](vendor/cargo-registry/README.md) 解析。原 Git 依赖按职责放在 [vendor/platform](vendor/platform/README.md)，来源提交仅用于溯源。
+- 外部依赖按 Cargo 和 npm 锁文件解析。原生离线构建可使用 [本地 Cargo 仓库](vendor/cargo-registry/README.md)。有平台行为差异的补丁及其来源记录见 [vendor/platform](vendor/platform/README.md)。
 - 原生库的源码和构建配方位于 `res/vcpkg` 和 One-KVM 的 [native-sources](one-kvm/build/native-sources/)。Rust 1.99、Cargo、平台 SDK 和构建工具由开发机或 CI 提供。
 - Windows 虚拟显示控制位于 `libs/windows-display-control`，Rust 间接显示驱动位于 [drivers/virtual-display](drivers/virtual-display/NOTICE.md)。
 - `flutter/` 和旧 Rust 前端适配仍有历史源码与回归夹具，保留源码不代表产品入口继续支持它们。GPUI 应用直接使用 Rust 核心，不需要 Flutter SDK、Dart 或 Flutter bridge 生成。旧 `build.py --flutter` 不是 GPUI 产品构建命令。
@@ -49,4 +50,4 @@ GPUI 产品入口使用实例绑定和授权列表，不显示临时 IP 直连�
 
 RustDesk 来源许可证见 [LICENCE](LICENCE)，管理库许可证见 [LICENSE-APACHE](crates/management/LICENSE-APACHE)。来源快照记录在 [rustdesk-source.json](rustdesk-source.json)，旧版说明作为 [历史资料](docs/upstream-rustdesk-README.md) 保存。
 
-The coordinated XSCC/XSCS v4 ownership and upgrade contract is documented in [system architecture](docs/system-architecture-v4.md).
+账号授权、设备协议和原生应用的源码边界见 [系统架构](docs/system-architecture-v4.md)。

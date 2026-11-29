@@ -1,9 +1,9 @@
 use async_trait::async_trait;
-use std::{path::Path, sync::Arc};
-use xscc::{
+use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{DiagnosticSnapshot, HostAddress},
 };
+use std::{path::Path, sync::Arc};
 use xscc_native_management::{
     manager::{NativeHost, NativeManager},
     private_fs::PrivateDirectory,
@@ -20,8 +20,8 @@ impl RustDeskHost for ProbeHost {
 impl NativeHost for ProbeHost {
     fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
         xscc_native_management::identity::ApplicationIdentity {
-            backend: xscc::protocol::Backend::Rustdesk,
-            role: xscc::protocol::InstanceRole::Controller,
+            backend: device_management::protocol::Backend::Rustdesk,
+            role: device_management::protocol::InstanceRole::Controller,
         }
     }
     async fn addresses(&self, _: &[HostAddress]) -> Vec<HostAddress> {

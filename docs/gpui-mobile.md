@@ -94,11 +94,11 @@ volume, mute/disconnect without old audio replay, headset/Bluetooth route change
 focus/phone interruption, background/foreground and reconnect. Compilation and
 packaging do not establish those results.
 
-### Internal direct-connection compatibility
+### Direct connections
 
-Product mobile workflows publish the managed GPUI application and the separate
-no-network Android smoke test. They do not publish temporary IP-direct packages,
-and the normal UI has no temporary IP entry. Retained `test-lan-direct` module
-and packaging checks serve internal regression work only. An internally built
-test artifact is not a managed product or a release candidate; its authentication
-and host setup limits are documented in [the internal test notes](test-lan-direct.md).
+Sign in using the service address, account name and password. In the direct
+connection form, enter an IP address or domain and an optional port. The app
+connects directly when the address identifies one online device on the account's
+authorized list. For another address, choose the intended device from the list
+below the form. Both paths verify the selected device's identity and current
+authorization before opening the session.

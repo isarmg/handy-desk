@@ -467,7 +467,10 @@ fn permission_observations_expire_and_replacements_invalidate_copies() {
             std::thread::sleep(Duration::from_millis(1));
         };
         drop(view);
-        assert!(still_authorized, "renewing a valid lease must not interrupt its reader");
+        assert!(
+            still_authorized,
+            "renewing a valid lease must not interrupt its reader"
+        );
     });
     assert!(!observation.permits(&peer));
     let current = receiver.borrow().as_ref().unwrap().clone();

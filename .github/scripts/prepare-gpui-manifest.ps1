@@ -1,6 +1,5 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:PACKAGE_ROLE -notin @('controller', 'host')) { throw 'Invalid package role' }
 $profile = if ($env:XSCC_RUST_PROFILE) { $env:XSCC_RUST_PROFILE } else { 'release' }
 $exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
 if ((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') {
@@ -9,8 +8,8 @@ if ((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') {
 $mt = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/mt.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (-not $mt) { throw 'Windows SDK manifest tool was not found' }
-$manifest = Join-Path $env:RUNNER_TEMP "xscc-$env:PACKAGE_ROLE.manifest.xml"
-$verified = Join-Path $env:RUNNER_TEMP "xscc-$env:PACKAGE_ROLE.verified.manifest.xml"
+$manifest = Join-Path $env:RUNNER_TEMP 'xscc-desktop.manifest.xml'
+$verified = Join-Path $env:RUNNER_TEMP 'xscc-desktop.verified.manifest.xml'
 & $mt.FullName -nologo "-inputresource:$exe;#1" "-out:$manifest"
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the GPUI application manifest' }
 
@@ -54,18 +53,13 @@ $identities = $root.SelectNodes("./*[local-name()='assemblyIdentity' and namespa
 if ($identities.Count -ne 0) { throw 'Upstream application identity changed; review before replacing it' }
 $identity = $document.CreateElement('assemblyIdentity', 'urn:schemas-microsoft-com:asm.v1')
 $identity.SetAttribute('type', 'win32')
-$identity.SetAttribute('name', "XSCC.Application.$($env:PACKAGE_ROLE)")
+$identity.SetAttribute('name', 'XSCC.Application.Desktop')
 $identity.SetAttribute('processorArchitecture', 'amd64')
 $identity.SetAttribute('version', ($versionParts -join '.'))
 # assemblyIdentity must be first, or immediately follow optional noInherit.
 $noInherit = $root.SelectSingleNode("./*[local-name()='noInherit' and namespace-uri()='urn:schemas-microsoft-com:asm.v1']")
 if ($noInherit) { $null = $root.InsertAfter($identity, $noInherit) }
 else { $null = $root.PrependChild($identity) }
-$expectedLevel = 'asInvoker'
-if ($env:PACKAGE_ROLE -eq 'host') {
-    $expectedLevel = 'requireAdministrator'
-    $levels[0].SetAttribute('level', $expectedLevel)
-}
 $document.Save($manifest)
 & $mt.FullName -nologo -manifest $manifest -validate_manifest
 if ($LASTEXITCODE -ne 0) { throw 'Prepared application manifest validation failed' }
@@ -76,8 +70,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not re-extract the final executable mani
 $actual = Read-Manifest $verified
 $expectedShape = Get-ElementShape $document.DocumentElement | ConvertTo-Json -Depth 100 -Compress
 $actualShape = Get-ElementShape $actual.DocumentElement | ConvertTo-Json -Depth 100 -Compress
-if ($actualShape -cne $expectedShape) { throw 'Final manifest differs beyond the intended application identity and host execution level' }
+if ($actualShape -cne $expectedShape) { throw 'Final manifest differs beyond the intended application identity' }
 & $mt.FullName -nologo -manifest $verified -validate_manifest
 if ($LASTEXITCODE -ne 0) { throw 'Final application manifest validation failed' }
-"Verified $env:PACKAGE_ROLE manifest: $expectedLevel, identity $($identity.GetAttribute('name')) $($identity.GetAttribute('version')); GPUI DPI, heap, compatibility and common-controls declarations preserved." |
+"Verified XSCC desktop manifest: asInvoker, identity $($identity.GetAttribute('name')) $($identity.GetAttribute('version')); GPUI DPI, heap, compatibility and common-controls declarations preserved." |
     Add-Content $env:GITHUB_STEP_SUMMARY

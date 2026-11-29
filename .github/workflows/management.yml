@@ -23,15 +23,15 @@ jobs:
       - name: Validate workspace layout
         shell: bash
         run: |
-          cargo metadata --no-deps --locked --offline --format-version 1 > "$RUNNER_TEMP/xscc-metadata.json"
+          cargo --config .cargo/native-offline.toml metadata --no-deps --locked --offline --format-version 1 > "$RUNNER_TEMP/xscc-metadata.json"
           python3 - <<'PY_LAYOUT'
           import json, os, re, subprocess
           from pathlib import Path
           metadata = json.loads((Path(os.environ['RUNNER_TEMP']) / 'xscc-metadata.json').read_text())
           root = Path(metadata['workspace_root']).resolve()
           application = next(p for p in metadata['packages'] if p['name'] == 'rustdesk')
-          management = next(p for p in metadata['packages'] if p['name'] == 'xscc')
-          dependency = next(d for d in application['dependencies'] if d['name'] == 'xscc')
+          management = next(p for p in metadata['packages'] if p['name'] == 'device-management')
+          dependency = next(d for d in application['dependencies'] if d['name'] == 'device-management')
           assert Path(application['manifest_path']).resolve() == root / 'Cargo.toml'
           assert Path(management['manifest_path']).resolve() == root / 'crates/management/Cargo.toml'
           assert Path(dependency['path']).resolve() == root / 'crates/management'
@@ -59,9 +59,9 @@ jobs:
         with:
           toolchain: 1.99.0
           components: rustfmt,clippy
-      - run: cargo fmt -p xscc -p xscc-native-management -p xscc-session-model -p xscc-session-transport -- --check
-      - run: cargo clippy --locked --no-deps -p xscc -p xscc-native-management -p xscc-session-model -p xscc-session-transport --all-targets -- -D warnings
-      - run: cargo test --locked -p xscc -p xscc-native-management -p xscc-session-model -p xscc-session-transport
+      - run: cargo fmt -p device-management -p xscc-native-management -p xscc-session-model -p xscc-session-transport -- --check
+      - run: cargo clippy --locked --no-deps -p device-management -p xscc-native-management -p xscc-session-model -p xscc-session-transport --all-targets -- -D warnings
+      - run: cargo test --locked -p device-management -p xscc-native-management -p xscc-session-model -p xscc-session-transport
   mobile:
     strategy:
       fail-fast: false
@@ -94,4 +94,4 @@ jobs:
         run: |
           echo "CC_aarch64_linux_android=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
-      - run: cargo clippy --locked --no-deps -p xscc -p xscc-native-management --target ${{ matrix.target }} --all-targets -- -D warnings
+      - run: cargo clippy --locked --no-deps -p device-management -p xscc-native-management --target ${{ matrix.target }} --all-targets -- -D warnings

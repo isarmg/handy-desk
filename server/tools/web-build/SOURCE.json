@@ -1,0 +1,19 @@
+{
+  "base_revision": "0c8b63cb3a43cbef7ab9929f587c587661e4678c",
+  "files": {
+    ".gitignore": "306fd52e74fca6746e12acc750f232de15e71da917756a1270d74c91f5eb7368",
+    "Cargo.lock": "c215a726324e094eb08b364d200a80181b294f1e29c86c94eaeb753f11ae39cf",
+    "Cargo.toml": "641edaf782296d95cb363a51b716a76ad91a88746616774857b167e81437be28",
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "README.md": "e318c0acb4a353e71af21b648ad2ed9798d98337d6fcef13532b876ed1d13988",
+    "src/inventory.rs": "3931d07d43e42565f3aa29b6568b928c7d19d6bbd98a1cd265056d689932256a",
+    "src/lib.rs": "d71bc41ff07ceb0c88b304f3663ae28f80adc6b1e48463d69a0cc441903731fd",
+    "src/main.rs": "68e6b90542377c2d0f1d238c1a38014e428be99b2599a08323ccd032dfc5689b",
+    "src/server_build.rs": "7c9999dc262458971a723741bb3fec1a9556ac60f2e265d644d7ac6a7bd29da9"
+  },
+  "format": 1,
+  "origin": "https://github.com/isarmg/xcss",
+  "package": "xcss-web-build",
+  "source_directory": "tools/web-build",
+  "version": "1.0.0"
+}

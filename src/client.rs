@@ -3233,7 +3233,7 @@ async fn wait_direct_identity_decision(receiver: &mut UnboundedReceiver<Data>, c
 }
 
 pub async fn confirm_direct_identity(
-    interface: &impl Interface,
+    interface: &(impl Interface + Sync),
     receiver: &mut UnboundedReceiver<Data>,
     identity: &[u8],
 ) -> bool {

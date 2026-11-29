@@ -1,28 +1,20 @@
-use xscc::protocol::{HostAddress, validate_addresses};
+use device_management::protocol::{HostAddress, validate_addresses};
 
-pub fn parse(host: &str, port: &str) -> Result<Vec<HostAddress>, String> {
-    let host = host.trim();
-    let port = port.trim();
-    if host.is_empty() {
-        return if port.is_empty() {
-            Ok(Vec::new())
-        } else {
-            Err("填写端口时也需填写域名或 IP；两项留空表示自动上报。".into())
-        };
-    }
-    let port = if port.is_empty() {
-        21118
-    } else {
-        port.parse::<u16>()
-            .map_err(|_| "端口必须是 1–65535 的整数。")?
-    };
-    let host = host
-        .parse::<std::net::IpAddr>()
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|_| host.to_ascii_lowercase());
-    let addresses = vec![HostAddress { host, port }];
-    validate_addresses(&addresses)
-        .map_err(|_| "地址无效：请填写域名或 IP（不含协议、路径或端口），端口范围为 1–65535。")?;
+pub fn parse(input: &str) -> Result<Vec<HostAddress>, String> {
+    let addresses = input
+        .split(|character: char| character == ',' || character == '，' || character.is_whitespace())
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            HostAddress::parse(value, 21118)
+                .map_err(|_| format!("地址无效：{value}。请填写域名或 IP，可包含端口。"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_addresses(&addresses).map_err(|_| {
+        format!(
+            "地址不能重复，最多可设置 {} 个地址。",
+            device_management::protocol::MAX_HOST_ADDRESSES
+        )
+    })?;
     Ok(addresses)
 }
 
@@ -31,26 +23,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_address_and_automatic_mode_use_existing_contract() {
-        assert!(parse("", "").unwrap().is_empty());
-        let addresses = parse("Host.Example.com", "32118").unwrap();
+    fn retains_address_order_and_individual_ports() {
+        assert!(parse("  ").unwrap().is_empty());
+        let addresses = parse("Host.Example.com:32118，192.168.1.10 [2001:DB8::1]:443").unwrap();
+        assert_eq!(addresses.len(), 3);
         assert_eq!(addresses[0].host, "host.example.com");
         assert_eq!(addresses[0].port, 32118);
-        assert_eq!(parse("2001:DB8::1", "").unwrap()[0].host, "2001:db8::1");
-        assert_eq!(parse("192.168.1.10", "").unwrap()[0].port, 21118);
+        assert_eq!(addresses[1].host, "192.168.1.10");
+        assert_eq!(addresses[1].port, 21118);
+        assert_eq!(addresses[2].host, "2001:db8::1");
+        assert_eq!(addresses[2].port, 443);
     }
 
     #[test]
-    fn invalid_endpoint_or_port_is_rejected() {
-        for (host, port) in [
-            ("https://example.com", "21118"),
-            ("999.0.0.1", "21118"),
-            ("host", "0"),
-            ("host", "65536"),
-            ("host", "abc"),
-            ("", "21118"),
+    fn rejects_invalid_and_duplicate_entries() {
+        for input in [
+            "https://example.com",
+            "999.0.0.1",
+            "host:0",
+            "host:65536",
+            "host:abc",
+            "host.example.com HOST.EXAMPLE.COM:21118",
         ] {
-            assert!(parse(host, port).is_err());
+            assert!(parse(input).is_err(), "accepted {input}");
         }
     }
 }

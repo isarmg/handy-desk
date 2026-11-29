@@ -191,8 +191,14 @@ impl RemoteVideo {
         cx.emit(self.state());
     }
 
-    pub fn connect(&mut self, device_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_connect(device_id);
+    pub fn connect(
+        &mut self,
+        device_id: String,
+        endpoint: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_connect(device_id, endpoint);
         self.focus.focus(window, cx);
         self.publish(cx);
         cx.notify();
@@ -233,7 +239,7 @@ impl RemoteVideo {
         cx.notify();
     }
 
-    fn start_connect(&mut self, device_id: String) {
+    fn start_connect(&mut self, device_id: String, endpoint: Option<String>) {
         if self.connecting || self.session.is_some() {
             return;
         }
@@ -245,9 +251,11 @@ impl RemoteVideo {
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.runtime.spawn(async move {
-            let result = gpui_session::connect(&device_id)
-                .await
-                .map_err(|error| error.to_string());
+            let result = match endpoint {
+                Some(endpoint) => gpui_session::connect_direct(&device_id, &endpoint).await,
+                None => gpui_session::connect(&device_id).await,
+            }
+            .map_err(|error| error.to_string());
             if let Err(error) = sender.send(Reply::Connect(generation, result))
                 && let Reply::Connect(_, Ok(session)) = error.0
             {

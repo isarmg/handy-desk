@@ -57,17 +57,17 @@ class PackageModeTests(unittest.TestCase):
 
     def test_managed_release_versions_preserve_bundle_identity(self):
         with patch.dict(os.environ, XSCC_PACKAGE_MODE='managed', GITHUB_RUN_NUMBER='10000'):
-            stable = MACOS.bundle_info('host', '1.0.0')
-            beta = MACOS.bundle_info('host', '0.1.0-beta.22')
+            stable = MACOS.bundle_info('1.0.0')
+            beta = MACOS.bundle_info('0.1.0-beta.22')
         self.assertEqual(stable['CFBundleShortVersionString'], '1.0.0')
         self.assertEqual(stable['CFBundleVersion'], '10000')
         self.assertEqual(stable['CFBundleIdentifier'], beta['CFBundleIdentifier'])
 
     def test_test_mode_does_not_allow_stable_versions(self):
         with patch.dict(os.environ, XSCC_PACKAGE_MODE='test-lan-direct'), self.assertRaises(ValueError):
-            MACOS.bundle_info('host', '1.0.0')
+            MACOS.bundle_info('1.0.0')
         result = subprocess.run(['bash', str(SCRIPTS / 'package-gpui-linux.sh'),
-                                 'host', '1.0.0', '/unused', '/unused'],
+                                 '1.0.0', '/unused', '/unused'],
                                 env={'XSCC_PACKAGE_MODE': 'test-lan-direct'},
                                 capture_output=True, text=True, check=False)
         self.assertNotEqual(result.returncode, 0)

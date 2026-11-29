@@ -230,14 +230,14 @@ jobs:
           prefix-key: gpui-android-${{ matrix.flavor }}-r30
           cache-on-failure: true
 
-      - name: Test mobile enrollment input against the shared protocol
+      - name: Test account login validation and the device enrollment contract
         if: ${{ !inputs.build_only }}
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/${{ matrix.workspace }}/target
           CARGO_BUILD_JOBS: '4'
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test --locked -p xscc-native-management --test mobile_enrollment_input
+        run: cargo test --locked -p xscc-native-management --lib account_
 
       - name: Test MediaCodec Surface scheduling
         if: ${{ matrix.flavor == 'management' && !inputs.build_only }}

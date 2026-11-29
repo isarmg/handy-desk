@@ -2148,6 +2148,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "url",
+ "uuid",
+ "xscs-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8025,6 +8043,7 @@ dependencies = [
  "dbus",
  "dbus-crossroads",
  "default-net",
+ "device-management",
  "dispatch",
  "docopt",
  "enigo",
@@ -8098,7 +8117,6 @@ dependencies = [
  "winres",
  "wol-rs",
  "xkbcommon-dl",
- "xscc",
  "xscc-native-management",
  "xscc-session-model",
  "xscc-session-transport",
@@ -9280,7 +9298,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand 2.5.0",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -9835,6 +9853,8 @@ dependencies = [
 [[package]]
 name = "tray-icon"
 version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5e85aa143ceb072062fc4d6356c1b520a51d636e7bc8e77ec94be3608e5e80c"
 dependencies = [
  "crossbeam-channel",
  "dirs 6.0.0",
@@ -9846,7 +9866,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "once_cell",
- "png 0.18.1",
+ "png 0.17.16",
  "thiserror 2.0.21",
  "windows-sys 0.60.2",
 ]
@@ -11821,29 +11841,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
-name = "xscc"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite 0.30.0",
- "url",
- "uuid",
- "xscc-management-protocol",
- "zeroize",
-]
-
-[[package]]
 name = "xscc-desktop"
 version = "4.0.0"
 dependencies = [
  "async-trait",
  "base",
+ "device-management",
  "gpui_platform",
  "image 0.25.10",
  "libc",
@@ -11855,21 +11858,8 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "winres",
- "xscc",
  "xscc-native-management",
  "xscc-native-ui",
-]
-
-[[package]]
-name = "xscc-management-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
 ]
 
 [[package]]
@@ -11879,6 +11869,7 @@ dependencies = [
  "android_logger",
  "async-trait",
  "base",
+ "device-management",
  "gpui",
  "gpui_platform",
  "image 0.25.10",
@@ -11890,7 +11881,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-segmentation",
- "xscc",
  "xscc-native-management",
  "xscc-native-ui",
 ]
@@ -11900,6 +11890,7 @@ name = "xscc-native-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management",
  "hex",
  "hmac 0.13.0",
  "libc",
@@ -11914,7 +11905,6 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.61.3",
- "xscc",
  "zeroize",
 ]
 
@@ -11940,6 +11930,18 @@ dependencies = [
  "serde",
  "serde_json",
  "winapi 0.3.9",
+]
+
+[[package]]
+name = "xscs-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

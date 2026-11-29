@@ -48,7 +48,7 @@ screencapturekit = ["cpal/screencapturekit"]
 xscc-session-transport = { path = "crates/session-transport" }
 xscc-session-model = { path = "crates/session-model" }
 async-trait = "0.1"
-xscc = { path = "crates/management", version = "=4.0.0" }
+device-management = { path = "crates/management" }
 xscc-native-management = { path = "crates/native-management", optional = true }
 scrap = { path = "libs/scrap" }
 hbb_common = { path = "libs/hbb_common" }
@@ -182,7 +182,7 @@ foreign-types = "0.3"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 # Only custom tray actions are used; X11 edit-menu emulation is unnecessary.
-tray-icon = { path = "vendor/platform/system-tray", version = "0.21.3", default-features = false }
+tray-icon = { version = "=0.21.3", default-features = false }
 tao = { path = "vendor/platform/desktop-event-loop" }
 image = "0.24"
 
@@ -222,7 +222,7 @@ block = "0.1"
 [workspace]
 resolver = "3"
 members = ["crates/native-ui", "crates/session-model", "crates/session-transport", "libs/hardware-video-codecs", "apps/desktop", "apps/mobile", "crates/native-management", "crates/management", "libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/windows-display-control", "libs/portable"]
-exclude = ["vendor/gpui", "vendor/platform", "one-kvm"]
+exclude = ["vendor/gpui", "vendor/platform", "one-kvm", "server"]
 
 [patch.crates-io]
 # Upstream reserves a frame's whole declared length as soon as its header is in, so a header alone

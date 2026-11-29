@@ -22,12 +22,11 @@ def api(endpoint, **parameters):
 def expected_artifacts(version, sha):
     return {
         'gpui-windows-beta.yml': {
-            f'xscc-{role}-{version}-windows11-x86_64-managed-unsigned': 'windows'
-            for role in ('controller', 'host')
+            f'xscc-desktop-{version}-windows11-x86_64-managed-unsigned': 'windows'
         },
         'gpui-unix-beta.yml': {
-            f'xscc-{role}-{version}-{platform}-managed-unsigned': 'unix'
-            for role in ('controller', 'host') for platform in ('linux-x86_64', 'macos-arm64')
+            f'xscc-desktop-{version}-{platform}-managed-unsigned': 'unix'
+            for platform in ('linux-x86_64', 'macos-arm64')
         },
         'gpui-android-smoke.yml': {f'xscc-gpui-android-management-{sha}': 'android'},
         'gpui-ios-management.yml': {
@@ -52,16 +51,13 @@ def required_native_jobs(workflow):
             'Assemble unsigned packages and integrity manifest',
         )
         return {
-            'candidate (controller, live-session, use_dasp,gpui-session,hwcodec)': common + (
-                'Test FFmpeg decoded-plane reuse with native bindings',
+            'candidate': common + (
+                'Test FFmpeg RAM codec with native bindings',
                 'Test framed transport wire compatibility and blocked-write isolation',
                 'Test TCP control and encrypted UDP streaming',
                 'Test frame-rate-aware codec budget and timestamp duration',
                 'Test high-refresh session FPS transport and adaptation',
                 'Test Enigo parse error formatting',
-                'Smoke test per-user installer and uninstaller',
-            ),
-            'candidate (host, native-host-vram, use_dasp,gpui-host,hwcodec,vram)': common + (
                 'Compile optional Windows VRAM reconfiguration path',
                 'Test same-codec VRAM initialization fallback parameters',
                 'Test virtual display protocol and pipelined DXGI readback',
@@ -75,30 +71,27 @@ def required_native_jobs(workflow):
         }
     if workflow == 'gpui-unix-beta.yml':
         common = ('Test package capability and beta-only gates', 'Validate candidate label',
-                  'Lint, test and build real native role',
+                  'Lint, test and build native desktop',
                   'Record candidate provenance and validation limits')
         jobs = {}
         for platform in ('linux', 'macos'):
-            for role, feature, core in (('controller', 'live-session', 'gpui-session'),
-                                        ('host', 'native-host', 'gpui-host')):
-                steps = common + (f'Package and smoke-test unpacked {"Linux executable" if platform == "linux" else "macOS application"}',)
-                if platform == 'macos':
-                    steps += ('Verify native Apple Silicon and macOS 26 SDK', 'Test macOS packaging validation')
-                elif role == 'controller':
-                    steps += ('Verify Linux native prerequisites',
-                              'Test encrypted UDP media and TCP session binding',
-                              'Test mobile management header touch actions',
-                              'Test mobile audio queue and mute lifecycle',
-                              'Test TCP control and UDP streaming integration')
-                else:
-                    steps += ('Verify Linux native prerequisites',
-                              'Compile optional Linux DRM capture and wake paths')
-                jobs[f'{platform} ({role}, {feature}, use_dasp,{core},hwcodec)'] = steps
+            steps = common + (f'Package and smoke-test unpacked {"Linux executable" if platform == "linux" else "macOS application"}',)
+            if platform == 'macos':
+                steps += ('Verify native Apple Silicon and macOS 26 SDK', 'Test macOS packaging validation')
+            else:
+                steps += ('Verify Linux native prerequisites',
+                          'Test encrypted UDP media and TCP session binding',
+                          'Test mobile management header touch actions',
+                          'Test mobile audio queue and mute lifecycle',
+                          'Test TCP control and UDP streaming integration',
+                          'Compile optional Linux DRM capture and wake paths',
+                          'Test Wayland capture frame handling')
+            jobs[platform] = steps
         return jobs
     if workflow == 'gpui-android-smoke.yml':
         common = ('Check source and package validation tests',
                   'Test GPUI Android geometry on the host',
-                  'Test mobile enrollment input against the shared protocol',
+                  'Test account login validation and the device enrollment contract',
                   'Cross-compile the selected GPUI library',
                   'Test Java IME generation and single-line editor actions on the host',
                   'Assemble optimized release APK', 'Verify actual APK and package evidence')

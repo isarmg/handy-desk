@@ -13,12 +13,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid package version' }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$installer = Join-Path $root "dist/host/xscc-host-$env:PACKAGE_VERSION-windows11-x86_64-unsigned-setup.exe"
-$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'XSCC-Host'
-$exe = Join-Path $installed 'xscc-host.exe'
-$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\XSCC-Host'
+$profileSuffix = if ($env:XSCC_RUST_PROFILE -eq 'stream-debug') { '-debug' } else { '' }
+$installer = Join-Path $root "dist/desktop/xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.exe"
+$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'XSCC'
+$exe = Join-Path $installed 'xscc-desktop.exe'
+$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\XSCC'
 $systemProfile = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\S-1-5-18').ProfileImagePath)
-$state = Join-Path $systemProfile 'AppData/Local/xscc-managed'
+$state = Join-Path $systemProfile 'AppData/Local/xscc-managed-host'
 $identity = Join-Path $state 'installation.uuid'
 $sentinel = Join-Path $installed 'preserve-smoke-test.txt'
 $servicesBefore = @(Get-CimInstance Win32_Service | Select-Object -ExpandProperty Name)
@@ -93,7 +94,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
     if ($console -ne [uint32]::MaxValue -and $console -ne 0) {
         $deadline = (Get-Date).AddSeconds(20)
         do {
-            $desktopServer = Get-CimInstance Win32_Process -Filter "Name='xscc-host.exe' AND SessionId=$console" |
+            $desktopServer = Get-CimInstance Win32_Process -Filter "Name='xscc-desktop.exe' AND SessionId=$console" |
                 Where-Object { $_.ParentProcessId -eq $service.ProcessId -and
                     ([string]$_.ExecutablePath).Replace('\\?\', '') -ieq $exe -and
                     $_.CommandLine -match '\s--server$' }
@@ -148,10 +149,10 @@ public static extern uint WTSGetActiveConsoleSessionId();
         Stop-Service -Name 'XSCC Host' -ErrorAction Stop
         (Get-Service -Name 'XSCC Host').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         $stopDeadline = (Get-Date).AddSeconds(30)
-        while (@(Get-Process -Name 'xscc-host' -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $stopDeadline) {
+        while (@(Get-Process -Name 'xscc-desktop' -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $stopDeadline) {
             Start-Sleep -Milliseconds 250
         }
-        if (@(Get-Process -Name 'xscc-host' -ErrorAction SilentlyContinue).Count -gt 0) {
+        if (@(Get-Process -Name 'xscc-desktop' -ErrorAction SilentlyContinue).Count -gt 0) {
             throw 'Installed host did not exit normally before the disposable VDD test'
         }
         $releaseBackup = Join-Path $env:RUNNER_TEMP "xscc-host-before-vdd-$env:GITHUB_RUN_ID.exe"
@@ -222,7 +223,7 @@ if ((Get-HostService) -or (Test-Path $key)) { throw 'Service/uninstall registrat
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'
 }
-foreach ($name in @('xscc-host.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt')) {
+foreach ($name in @('xscc-desktop.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt')) {
     if (Test-Path (Join-Path $installed $name)) { throw "Known package file was not removed: $name" }
 }
 if (-not (Test-Path $sentinel)) { throw 'Uninstaller deleted the unknown sentinel file' }

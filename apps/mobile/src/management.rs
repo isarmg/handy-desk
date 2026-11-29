@@ -1,17 +1,22 @@
 use async_trait::async_trait;
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::sync::{Notify, mpsc, watch};
-use xscc::{
+use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{DiagnosticSnapshot, HostAddress},
 };
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::{Notify, mpsc, watch};
 use xscc_native_management::{
+    enrollment::EnrollmentError,
     manager::{Error as ManagementError, NativeHost, NativeManager, Status},
     private_fs::PrivateDirectory,
 };
 
 pub enum Command {
-    Enroll { server: String, code: String },
+    SignIn {
+        server: String,
+        username: String,
+        password: String,
+    },
     Resume,
     Refresh,
     Unbind,
@@ -27,7 +32,7 @@ pub enum Event {
     SessionReady(Arc<NativeManager>),
     Status(Status),
     Action(Result<(), String>),
-    Enrolled(Result<(), String>),
+    SignedIn(Result<(), String>),
     Lifecycle(Result<(), String>),
     Failed(String),
 }
@@ -43,8 +48,8 @@ impl RustDeskHost for Controller {
 impl NativeHost for Controller {
     fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
         xscc_native_management::identity::ApplicationIdentity {
-            backend: xscc::protocol::Backend::Rustdesk,
-            role: xscc::protocol::InstanceRole::Controller,
+            backend: device_management::protocol::Backend::Rustdesk,
+            role: device_management::protocol::InstanceRole::Controller,
         }
     }
     async fn addresses(&self, _: &[HostAddress]) -> Vec<HostAddress> {
@@ -154,11 +159,12 @@ pub async fn run(
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                let enrolling = matches!(command, Command::Enroll { .. });
+                let signing_in = matches!(command, Command::SignIn { .. });
                 let refreshing = matches!(command, Command::Refresh);
                 let result = match command {
-                    Command::Enroll { server, code } if active => {
-                        manager.enroll(&server, &code, Vec::new()).await
+                    Command::SignIn { server, username, password } if active => {
+                        let name = if cfg!(target_os = "android") { "Android" } else { "iPhone / iPad" };
+                        manager.sign_in(&server, &username, password, name, Vec::new()).await
                     }
                     Command::Resume if active => manager.resume().await,
                     Command::Refresh if active => Ok(()),
@@ -170,14 +176,16 @@ pub async fn run(
                     }
                 };
                 publish_status(refreshing);
-                let result = result.map_err(|error| {
-                    if enrolling && matches!(&error, ManagementError::Denied) {
-                        "本机仍绑定其他服务器地址，请先解除绑定；旧地址无法连接时，可选择“仅清除此机绑定”。".into()
-                    } else {
-                        error.to_string()
+                let result = result.map_err(|error| match error {
+                    ManagementError::Denied if signing_in => {
+                        "请先退出此设备上的当前账号。".into()
                     }
+                    ManagementError::Enrollment(EnrollmentError::Unauthorized) if signing_in => {
+                        "账号或密码不正确。".into()
+                    }
+                    error => error.to_string(),
                 });
-                if !publish(if enrolling { Event::Enrolled(result) } else { Event::Action(result) }) {
+                if !publish(if signing_in { Event::SignedIn(result) } else { Event::Action(result) }) {
                     break;
                 }
             }
@@ -262,12 +270,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_enrollment_does_not_persist_configuration() {
+    async fn invalid_login_does_not_persist_configuration() {
         let temporary = tempfile::tempdir().unwrap();
         let manager = open(temporary.path().to_owned()).unwrap();
         assert!(
             manager
-                .enroll("http://example.invalid", "invalid", vec![])
+                .sign_in(
+                    "http://example.invalid",
+                    "account",
+                    "password".into(),
+                    "Android",
+                    vec![]
+                )
                 .await
                 .is_err()
         );

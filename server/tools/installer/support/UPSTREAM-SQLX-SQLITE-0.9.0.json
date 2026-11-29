@@ -1,0 +1,18 @@
+{
+  "origin": "https://static.crates.io/crates/sqlx-sqlite/sqlx-sqlite-0.9.0.crate",
+  "crate": "sqlx-sqlite",
+  "version": "0.9.0",
+  "archive_sha256": "488e99c397a62007e4229aec669a179816339afc6d2620ca6fa420dbee2e982c",
+  "maintenance": "Historical record of the former product-local SQLite adapter. The server and installer now use published SQLx 0.9.1 and retain the bundled libsqlite3-sys 0.39.1 pin.",
+  "local_changes": [
+    {
+      "file": "Cargo.toml",
+      "change": "version = \">=0.30.1, <0.38.0\" -> version = \"=0.39.1\"",
+      "reason": "Use bundled SQLite 3.54.1 with the RUSTSEC-2026-0459 fix while preserving the SQLx 0.9 API."
+    }
+  ],
+  "references": [
+    "https://github.com/rustsec/advisory-db/blob/main/crates/libsqlite3-sys/RUSTSEC-2026-0459.md",
+    "https://github.com/transact-rs/sqlx/issues/4516"
+  ]
+}

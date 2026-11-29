@@ -15,13 +15,12 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_all_five_platforms_and_both_desktop_roles_are_required(self):
+    def test_all_five_platforms_use_one_artifact_per_platform(self):
         groups = release.expected_artifacts('0.1.0-beta.2', 'a' * 40)
         names = [name for group in groups.values() for name in group]
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 5)
         for platform in ('windows11-x86_64', 'linux-x86_64', 'macos-arm64'):
-            for role in ('controller', 'host'):
-                self.assertIn(f'xscc-{role}-0.1.0-beta.2-{platform}-managed-unsigned', names)
+            self.assertIn(f'xscc-desktop-0.1.0-beta.2-{platform}-managed-unsigned', names)
         self.assertFalse(any('test-lan-direct' in name for name in names))
 
     @staticmethod

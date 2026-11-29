@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use xscc::{
+use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{Backend, DiagnosticSnapshot, ExecutionMode, HostAddress, IntegrationState},
 };
@@ -33,7 +33,7 @@ impl RustDeskHost for Host {
 #[async_trait]
 impl NativeHost for Host {
     fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
-        xscc_native_management::identity::ApplicationIdentity { backend: xscc::protocol::Backend::Rustdesk, role: xscc::protocol::InstanceRole::Controller }
+        xscc_native_management::identity::ApplicationIdentity { backend: device_management::protocol::Backend::Rustdesk, role: device_management::protocol::InstanceRole::Controller }
     }
     async fn addresses(&self, _: &[HostAddress]) -> Vec<HostAddress> {
         Vec::new()

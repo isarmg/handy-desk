@@ -5,20 +5,16 @@ if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$' -or
     throw 'Invalid candidate version'
 }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-if ($env:PACKAGE_ROLE -notin @('controller', 'host')) { throw 'Invalid package role' }
 $profile = if ($env:XSCC_RUST_PROFILE) { $env:XSCC_RUST_PROFILE } else { 'release' }
 if ($profile -notin @('release', 'stream-debug')) { throw 'Invalid package build profile' }
 $profileSuffix = if ($profile -eq 'stream-debug') { '-debug' } else { '' }
-$role = $env:PACKAGE_ROLE
-$name = if ($role -eq 'host') { 'xscc-host.exe' } else { 'xscc-controller.exe' }
-$installerScript = if ($role -eq 'host') { 'host-installer.nsi' } else { 'installer.nsi' }
-$readme = if ($role -eq 'host') { 'README-host.txt' } else { 'README.txt' }
-$stem = "xscc-$role-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix"
-$out = Join-Path $root "dist/$role"
+$name = 'xscc-desktop.exe'
+$stem = "xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix"
+$out = Join-Path $root 'dist/desktop'
 $payload = Join-Path $env:RUNNER_TEMP $stem
 New-Item -ItemType Directory -Force $out, $payload | Out-Null
 $exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
-& python "$PSScriptRoot/check-stream-diagnostics.py" $exe --profile $profile --role $role
+& python "$PSScriptRoot/check-stream-diagnostics.py" $exe --profile $profile --role desktop
 if ($LASTEXITCODE -ne 0) { throw 'Stream diagnostics package gate failed' }
 & python "$PSScriptRoot/check-gpui-package-mode.py" $exe --output (Join-Path $payload 'build-capabilities.json')
 if ($LASTEXITCODE -ne 0) { throw 'Package capability gate failed' }
@@ -48,11 +44,9 @@ Copy-Item "$root/LICENCE" $payload
 Copy-Item "$root/packaging/gpui-windows/THIRD_PARTY_NOTICES.txt" $payload
 Copy-Item "$root/packaging/gpui-windows/GPUI-LICENSE-APACHE.txt" $payload
 Copy-Item "$root/crates/native-ui/assets/fonts/OFL.txt" (Join-Path $payload 'MAPLE-FONT-OFL.txt')
-Copy-Item "$root/packaging/gpui-windows/$readme" (Join-Path $payload 'README.txt')
-if ($role -eq 'host') {
-    & "$PSScriptRoot/prepare-gpui-virtual-display.ps1" -PayloadDirectory $payload
-    & "$PSScriptRoot/prepare-gpui-vdd.ps1" -PayloadDirectory $payload
-}
+Copy-Item "$root/packaging/gpui-windows/README.txt" (Join-Path $payload 'README.txt')
+& "$PSScriptRoot/prepare-gpui-virtual-display.ps1" -PayloadDirectory $payload
+& "$PSScriptRoot/prepare-gpui-vdd.ps1" -PayloadDirectory $payload
 if ($env:XSCC_PACKAGE_MODE -eq 'test-lan-direct') {
     Get-Content (Join-Path $payload 'TEST-ONLY.txt') | Add-Content (Join-Path $payload 'README.txt')
 }
@@ -67,7 +61,7 @@ $metadata = [ordered]@{
     runtime_target = 'Windows 11 x86_64'
     signature = 'unsigned'
     crt = 'static requested via target rustflags; direct imports recorded in dependencies.txt'
-    role = $role
+    role = 'desktop'
     scope = 'Experimental native GPUI remote desktop beta candidate; runtime validation pending'
     cargo_lock_sha256 = (Get-FileHash "$root/Cargo.lock" -Algorithm SHA256).Hash.ToLowerInvariant()
 }
@@ -75,13 +69,12 @@ $metadata | ConvertTo-Json | Set-Content (Join-Path $payload 'build-info.json') 
 $installer = Join-Path $out "$stem-setup.exe"
 $nsis = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
 if (-not (Test-Path $nsis)) { throw 'NSIS compiler not found' }
-& $nsis /V3 "/DPACKAGE_VERSION=$env:PACKAGE_VERSION" "/DPAYLOAD_DIR=$payload" "/DOUTPUT_FILE=$installer" "$root/packaging/gpui-windows/$installerScript"
+& $nsis /V3 "/DPACKAGE_VERSION=$env:PACKAGE_VERSION" "/DPAYLOAD_DIR=$payload" "/DOUTPUT_FILE=$installer" "$root/packaging/gpui-windows/installer.nsi"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $installer)) { throw 'Installer build failed' }
 if ((Get-AuthenticodeSignature $installer).Status -ne 'NotSigned') {
     throw 'Unsigned build path received an unexpected installer signature'
 }
-$archiveKind = if ($role -eq 'host') { 'files' } else { 'portable' }
-Compress-Archive -Path $payload -DestinationPath (Join-Path $out "$stem-$archiveKind.zip") -Force
+Compress-Archive -Path $payload -DestinationPath (Join-Path $out "$stem-files.zip") -Force
 foreach ($file in @('build-info.json', 'build-capabilities.json', 'README.txt', 'dependencies.txt')) {
     Copy-Item (Join-Path $payload $file) (Join-Path $out "$stem-$file")
 }
@@ -94,11 +87,11 @@ Get-ChildItem $out -File | Where-Object Name -ne $checksums | Sort-Object Name |
     "$hash  $($_.Name)"
 } | Set-Content (Join-Path $out $checksums) -Encoding ascii
 @"
-### GPUI $role beta candidate built
+### GPUI desktop beta candidate built
 
 - Package: $stem
 - Commit: $env:SOURCE_SHA
-- Windows 11 x86_64; unsigned; role: $role
+- Windows 11 x86_64; unsigned; controller and host
 - This workflow does not create tags, Releases or update-feed metadata.
 - Command-line and installer tests are not Windows 11 GUI or live-session acceptance.
 - Review docs/gpui-windows-beta.md before promoting these artifacts.

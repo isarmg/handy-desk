@@ -1,17 +1,16 @@
-# XSCC / XSCS v4 system architecture
+# Remote access architecture
 
-This is a coordinated protocol upgrade. Management v4 and native session
-revision 4 reject older or future peers. There is one implementation per
-boundary; no QUIC product path and no TCP-only media fallback.
+The server, shared device protocol and applications are maintained in this
+repository. Management and native session messages use protocol revision 4.
 
 ## Ownership
 
 | Boundary | Source owner | Runtime responsibility |
 | --- | --- | --- |
-| Enrollment and management contract | XSCS `crates/protocol` | Typed requests, immutable role/backend, policy and task messages |
-| Authority and persistent state | XSCS server domain and storage | Accounts, bilateral ACLs, credentials, leases, durable receipts |
-| Device HTTP / WebSocket boundary | XSCS `crates/server/src/http/clients.rs` | Bounded input parsing and management connection lifetime |
-| Device executor | XSCC `crates/management` | Management stream, task execution and acknowledged journal |
+| Device management contract | `server/crates/protocol` | Typed requests, immutable role/backend, policy and task messages |
+| Authority and persistent state | `server/crates/server` | Accounts, per-device grants, credentials, leases and durable receipts |
+| Device HTTP / WebSocket boundary | `server/crates/server/src/http/` | Account login, input parsing and management connection lifetime |
+| Device executor | `crates/management` | Management stream, task execution and acknowledged journal |
 | Native identity | XSCC `crates/native-management` | Protected binding files, enrollment, live permits and channel-bound proofs |
 | Reliable control and native media | XSCC `crates/session-transport` | Encrypted TCP control and authenticated bounded UDP video/audio |
 | Host capture and codecs | XSCC core / `libs/scrap` | Hardware selection, encoder state and GPU retirement |
@@ -22,19 +21,19 @@ boundary; no QUIC product path and no TCP-only media fallback.
 | Bare-metal KVM | XSCC `one-kvm` | Existing capture/HID/WebRTC/ATX/virtual media with the same native identity and session transport |
 
 The root core package keeps its existing library and service output names.
-Applications use a single root Cargo lock. One-KVM remains separately built but
-points to the same management, transport and base source directories.
+Native applications use the root Cargo lock. The server has its own lock file.
+One-KVM builds from its own manifest and shares management and transport sources.
 
 ## Native data flow
 
-1. A locally declared application role/backend is checked against the central
-   enrollment response before credentials are written.
+1. A user signs in with an account and password. The application creates a local
+   device credential for its role and stores the returned binding securely.
 2. The host listener owns its UDP receiver and issues weak registration leases
    to accepted TCP connections. Closing one listener cannot affect another or
    allow an old connection to register on a replacement listener.
-3. Authenticated TCP establishes keys and binds bilateral instance permission
-   proofs to the actual host identity. Current authorization is rechecked while
-   the session lives; an earlier policy copy never grants continued access.
+3. Controllers try the host's addresses in order. Encrypted TCP binds both
+   device proofs to the host identity. Devices recheck current account ownership
+   and grants for the lifetime of the session.
 4. The connection owns the transport. Capture producers share its bounded media
    sender and epoch/frame sequence ledger. TCP control never shares a video
    socket-write queue. Low and high refresh rates use this same path.
@@ -49,20 +48,12 @@ points to the same management, transport and base source directories.
    retirement/quarantine checks. Adding a virtual screen never promotes it to
    the primary screen automatically.
 
-## Upgrade and retained data
+## Account data
 
-Prepare all v4 applications and the v4 server as one upgrade cohort. Do not
-replace only the public server while installed applications still use v2/v3.
-Stop XSCS, make an independent backup, then run the explicit offline
-`scripts/migrate-management-v4.py` tool in the XSCS repository following its
-usage and release documentation. It checks the schema and exclusive state lock,
-creates a private backup and clears only obsolete live observations.
-
-Account IDs, device IDs, installation bindings, credential material, ACLs and
-durable task payloads/fingerprints/receipts are retained. The task record format
-`xscs-task/2` and encrypted handshake format `KX1` remain single canonical
-formats, separate from the management and application session revisions.
-Historical source archives and licenses do not participate in builds.
+Install with a fresh schema revision 5 database. A controller sees online hosts
+owned by the same account and hosts whose owners granted access to that account.
+The React management web application changes grants on the server. A refreshed
+lease removes revoked connections from both ends.
 
 ## Validation and changed runtime paths
 

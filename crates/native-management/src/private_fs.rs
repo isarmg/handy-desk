@@ -261,6 +261,15 @@ pub fn default_directory() -> io::Result<PrivateDirectory> {
     let home = home_directory()?;
     PrivateDirectory::create(&home, "xscc-managed")
 }
+
+pub fn desktop_directory(host: bool) -> io::Result<PrivateDirectory> {
+    let name = if host {
+        "xscc-managed-host"
+    } else {
+        "xscc-managed-controller"
+    };
+    PrivateDirectory::create(&home_directory()?, name)
+}
 #[cfg(unix)]
 fn home_directory() -> io::Result<PathBuf> {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt};

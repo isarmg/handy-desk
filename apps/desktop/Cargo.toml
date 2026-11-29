@@ -7,6 +7,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
+default = ["native-host"]
 mobile-management = []
 live-session = ["dep:librustdesk", "librustdesk/hwcodec"]
 native-host = ["live-session", "librustdesk/gpui-host"]
@@ -18,7 +19,7 @@ test-lan-direct = ["live-session", "librustdesk/test-lan-direct"]
 xscc-native-ui = { path = "../../crates/native-ui" }
 gpui = { package = "gpui_platform", path = "../../vendor/gpui/crates/gpui_platform", default-features = false, features = ["font-kit", "wayland"] }
 base = { path = "../../libs/base" }
-xscc = { path = "../../crates/management" }
+device-management = { path = "../../crates/management" }
 xscc-native-management = { path = "../../crates/native-management" }
 async-trait = "0.1"
 tokio = { version = "~1.53.2", features = ["rt-multi-thread", "sync", "time"] }

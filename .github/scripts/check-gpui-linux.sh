@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mode=${1:-check}
-role=${2:-all}
-case "$mode" in preflight|check|test) ;; *) echo 'Usage: check-gpui-linux.sh [preflight|check|test] [controller|host|all]' >&2; exit 2 ;; esac
-case "$role" in controller|host|all) ;; *) echo 'Role must be controller, host, or all' >&2; exit 2 ;; esac
+case "$mode" in preflight|check|test) ;; *) echo 'Usage: check-gpui-linux.sh [preflight|check|test]' >&2; exit 2 ;; esac
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Native Linux x86_64 is required' >&2; exit 1; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 missing=0
@@ -23,11 +21,4 @@ for header in libavcodec/avcodec.h opus/opus.h vpx/vpx_decoder.h aom/aom_decoder
 done
 (( missing == 0 )) || exit 1
 [[ $mode != preflight ]] || { echo 'Linux native build prerequisites found'; exit 0; }
-roles=("$role")
-[[ $role != all ]] || roles=(controller host)
-for selected in "${roles[@]}"; do
-    feature=live-session
-    [[ $selected != host ]] || feature=native-host
-    echo "Validating Linux $selected ($mode)"
-    cargo "$mode" --locked --manifest-path "$root/apps/desktop/Cargo.toml" --features "$feature"
-done
+cargo "$mode" --locked --manifest-path "$root/apps/desktop/Cargo.toml"

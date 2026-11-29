@@ -14,6 +14,8 @@ pub use virtual_display::{VirtualDisplayConfiguration, VirtualDisplayMode, Virtu
 pub use controls::{BitrateMode, MediaControls, ResolutionMode, VirtualDisplayRequest};
 mod cursor;
 pub use cursor::{log_cursor_render_failure, CursorShape, CursorSnapshot};
+mod direct_address;
+pub use direct_address::{direct_device, parse_direct_address};
 mod metrics;
 mod frames;
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -30,6 +32,7 @@ use std::sync::{
     Arc, Mutex, RwLock,
 };
 use std::time::{Duration, Instant};
+use device_management::protocol::HostAddress;
 use xscc_native_management::manager::Request;
 
 pub struct Frame {
@@ -758,29 +761,63 @@ impl Drop for SessionHandle {
 }
 
 pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, false, false).await
+    connect_mode(device_id, None, false, false).await
+}
+
+pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<SessionHandle> {
+    connect_mode(
+        device_id,
+        Some(parse_direct_address(endpoint)?),
+        false,
+        false,
+    )
+    .await
 }
 
 #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
 pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, true, false).await
+    connect_mode(device_id, None, true, false).await
 }
 
 #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
 pub async fn connect_interactive(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, true, true).await
+    connect_mode(device_id, None, true, true).await
 }
 
-async fn connect_mode(device_id: &str, _touch_enabled: bool, _keyboard_enabled: bool) -> ResultType<SessionHandle> {
+#[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
+pub async fn connect_direct_mobile(
+    device_id: &str,
+    endpoint: &str,
+    interactive: bool,
+) -> ResultType<SessionHandle> {
+    connect_mode(
+        device_id,
+        Some(parse_direct_address(endpoint)?),
+        interactive,
+        interactive,
+    )
+    .await
+}
+
+async fn connect_mode(
+    device_id: &str,
+    direct_address: Option<HostAddress>,
+    _touch_enabled: bool,
+    _keyboard_enabled: bool,
+) -> ResultType<SessionHandle> {
     let device_id = uuid::Uuid::parse_str(device_id)?;
-    // Resolve through the existing authenticated owner. Never accept an address or identity
-    // asserted by the UI; the transport resolves again immediately before the handshake.
-    crate::management::rpc(Request::Target { device_id }).await?;
+    // The transport checks current authorization again before dialing.
+    crate::management::rpc(Request::Target {
+        device_id,
+        direct: direct_address.is_some(),
+    })
+    .await?;
     let handler = Handler::default();
     handler.0.virtual_requests.lock().unwrap().runtime = Some(tokio::runtime::Handle::current());
     handler.event(SessionEvent::Connecting);
     let session = Session {
         ui_handler: handler.clone(),
+        direct_address,
         server_keyboard_enabled: Arc::new(RwLock::new(true)),
         server_clipboard_enabled: Arc::new(RwLock::new(false)),
         ..Default::default()

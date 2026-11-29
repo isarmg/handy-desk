@@ -1,0 +1,5 @@
+[source.crates-io]
+replace-with = "xscc-local"
+
+[source.xscc-local]
+local-registry = "../vendor/cargo-registry"

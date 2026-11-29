@@ -27,6 +27,7 @@ CLIENT = (
 ANDROID = (b"android_frame_pipeline", b"android_gpu_pipeline")
 ANDROID_SESSION = (b"android_fps_control",)
 REQUIRED = {
+    "desktop": HOST + CLIENT,
     "host": HOST,
     "controller": CLIENT,
     "management": CLIENT + ANDROID + ANDROID_SESSION,

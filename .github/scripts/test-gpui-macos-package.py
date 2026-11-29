@@ -23,18 +23,18 @@ DEPS = "xscc:\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (
 
 
 class MacOSPackageTests(unittest.TestCase):
-    def test_separate_native_roles_and_host_privacy_descriptions(self):
-        controller = PACKAGE.bundle_info("controller", "0.1.0-beta.1")
-        host = PACKAGE.bundle_info("host", "0.1.0-beta.1")
-        self.assertNotEqual(controller["CFBundleIdentifier"], host["CFBundleIdentifier"])
-        self.assertEqual(host["LSMinimumSystemVersion"], "26.0")
-        self.assertEqual(host["LSArchitecturePriority"], ["arm64"])
-        self.assertNotIn("NSMicrophoneUsageDescription", controller)
-        self.assertIn("NSAudioCaptureUsageDescription", host)
-        self.assertEqual(plistlib.loads(plistlib.dumps(host)), host)
-        for role, version in (("other", "0.1.0-beta.1"), ("host", "../bad")):
-            with self.assertRaises(ValueError):
-                PACKAGE.bundle_info(role, version)
+    def test_bundle_contains_controller_and_host_permissions(self):
+        desktop = PACKAGE.bundle_info("0.1.0-beta.1")
+        self.assertEqual(desktop["CFBundleIdentifier"], "com.xscc.gpui.desktop")
+        self.assertEqual(desktop["CFBundleExecutable"], "xscc-desktop")
+        self.assertEqual(desktop["LSMinimumSystemVersion"], "26.0")
+        self.assertEqual(desktop["LSArchitecturePriority"], ["arm64"])
+        self.assertIn("NSLocalNetworkUsageDescription", desktop)
+        self.assertIn("NSMicrophoneUsageDescription", desktop)
+        self.assertIn("NSAudioCaptureUsageDescription", desktop)
+        self.assertEqual(plistlib.loads(plistlib.dumps(desktop)), desktop)
+        with self.assertRaises(ValueError):
+            PACKAGE.bundle_info("../bad")
 
     def test_only_native_arm64_macos26_executables_are_packaged(self):
         PACKAGE.validate_native_output("arm64\n", "ARM64 EXECUTE", LOAD, DEPS)

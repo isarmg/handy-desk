@@ -100,16 +100,17 @@ foreach ($header in @(
 }
 
 $manifest = Join-Path $sourceRoot 'Cargo.toml'
+$cargoConfig = Join-Path $repositoryRoot '.cargo/native-offline.toml'
 $targetDirectory = Join-Path $buildRoot 'rust'
 $target = 'x86_64-pc-windows-msvc'
 $env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=-crt-static'
 Invoke-LoggedTool 'cargo' @(
-    'test', '--offline', '--locked', '--manifest-path', $manifest, '--target-dir', $targetDirectory
+    '--config', $cargoConfig, 'test', '--offline', '--locked', '--manifest-path', $manifest, '--target-dir', $targetDirectory
 ) (Join-Path $logs 'rust-cpu-tests.log')
 
 $rustLog = Join-Path $logs 'rust.log'
 Invoke-LoggedTool 'cargo' @(
-    'rustc', '--offline', '--locked', '--release', '--color', 'never', '--manifest-path', $manifest,
+    '--config', $cargoConfig, 'rustc', '--offline', '--locked', '--release', '--color', 'never', '--manifest-path', $manifest,
     '--target', $target, '--target-dir', $targetDirectory, '--', '--print', 'native-static-libs'
 ) $rustLog
 $nativeLibraries = @(Get-Content -LiteralPath $rustLog | Select-String 'native-static-libs: (.+)$')

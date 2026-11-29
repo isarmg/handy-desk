@@ -11,6 +11,7 @@ use crate::{
     text_field::{self, TextField},
     theme,
 };
+use device_management::protocol::InstanceRole;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EntityInputHandler, Focusable, IntoElement,
     KeyDownEvent, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions, Window,
@@ -19,12 +20,13 @@ use gpui::{
 use librustdesk::{
     gpui_host,
     gpui_management::{self, Command, Status},
+    gpui_session,
 };
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
-use xscc::protocol::InstanceRole;
+use xscc_native_management::enrollment::{account_username, valid_account_password};
 
 enum Reply {
     Status(u64, Result<Status, String>),
@@ -38,9 +40,11 @@ struct ManagementPanel {
     receiver: mpsc::Receiver<Reply>,
     wake: Arc<tokio::sync::Notify>,
     server: Entity<TextField>,
+    username: Entity<TextField>,
     password: Entity<TextField>,
-    address_host: Entity<TextField>,
-    address_port: Entity<TextField>,
+    device_name: Entity<TextField>,
+    addresses: Entity<TextField>,
+    direct_address: Entity<TextField>,
     host: bool,
     initialized: bool,
     status: Option<Status>,
@@ -98,12 +102,12 @@ impl ManagementPanel {
         }
         self.action_pending = true;
         self.action_revision = self.action_revision.wrapping_add(1);
-        let enrollment = matches!(&request, Command::Enroll { .. });
+        let enrollment = matches!(&request, Command::SignIn { .. });
         self.confirm_unbind = false;
         self.notice = match &request {
-            Command::Enroll { .. } => "正在绑定实例…",
+            Command::SignIn { .. } => "正在登录…",
             Command::Resume => "正在重新连接服务端…",
-            Command::Unbind => "正在解绑实例…",
+            Command::Unbind => "正在退出登录…",
             Command::SetAddresses { .. } => "正在保存访问地址…",
         }
         .into();
@@ -118,22 +122,28 @@ impl ManagementPanel {
         });
     }
 
-    fn enroll(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_act() || self.status.is_none() {
             return;
         }
         let server = self.server.read(cx).value().trim().to_owned();
-        let authorization_code = self.password.read(cx).value().to_owned();
-        if server.is_empty() || authorization_code.is_empty() {
-            self.notice = "请填写服务端地址和实例密码。".into();
+        let username = self.username.read(cx).value().trim().to_owned();
+        let password = self.password.read(cx).value().to_owned();
+        let name = self.device_name.read(cx).value().trim().to_owned();
+        if server.is_empty() || username.is_empty() || password.is_empty() || name.is_empty() {
+            self.notice = "请填写服务端地址、账号、密码和设备名称。".into();
+            cx.notify();
+            return;
+        }
+        if account_username(&username).is_err() || !valid_account_password(&password) {
+            self.notice =
+                "账号需为 3–64 个字母、数字或 . _ -，首尾为字母或数字。密码需为 12–1024 字节。"
+                    .into();
             cx.notify();
             return;
         }
         let addresses = if self.host {
-            match crate::host_address::parse(
-                self.address_host.read(cx).value(),
-                self.address_port.read(cx).value(),
-            ) {
+            match crate::host_address::parse(self.addresses.read(cx).value()) {
                 Ok(addresses) => addresses,
                 Err(error) => {
                     self.notice = error;
@@ -144,9 +154,13 @@ impl ManagementPanel {
         } else {
             Vec::new()
         };
-        self.action(Command::Enroll {
+        self.password
+            .update(cx, |field, cx| field.clear(window, cx));
+        self.action(Command::SignIn {
             server,
-            authorization_code,
+            username,
+            password,
+            name,
             addresses,
         });
         cx.notify();
@@ -156,48 +170,83 @@ impl ManagementPanel {
         if !self.host || !self.can_act() {
             return;
         }
-        match crate::host_address::parse(
-            self.address_host.read(cx).value(),
-            self.address_port.read(cx).value(),
-        ) {
+        match crate::host_address::parse(self.addresses.read(cx).value()) {
             Ok(addresses) => self.action(Command::SetAddresses { addresses }),
             Err(error) => self.notice = error,
         }
         cx.notify();
     }
 
-    fn connect(&mut self, device_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn connect(
+        &mut self,
+        device_id: String,
+        endpoint: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.host || self.action_pending || self.status_error.is_some() {
             return;
         }
         self.sidebar_visible = false;
         self.toolbar_menu = None;
-        self.video
-            .update(cx, |video, cx| video.connect(device_id, window, cx));
+        self.video.update(cx, |video, cx| {
+            video.connect(device_id, endpoint, window, cx);
+        });
+    }
+
+    fn connect_direct(
+        &mut self,
+        device_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.host
+            || self.action_pending
+            || self.status_error.is_some()
+            || self.video_state.connecting
+            || self.video_state.has_session
+        {
+            return;
+        }
+        let address = self.direct_address.read(cx).value().trim().to_owned();
+        let device = match device_id {
+            Some(id) => gpui_session::parse_direct_address(&address).map(|_| id),
+            None => {
+                let Some(status) = &self.status else {
+                    return;
+                };
+                gpui_session::direct_device(status, &address).map(|id| id.to_string())
+            }
+        };
+        match device {
+            Ok(id) => {
+                self.notice.clear();
+                self.direct_address
+                    .update(cx, |field, cx| field.clear(window, cx));
+                self.connect(id, Some(address), window, cx);
+            }
+            Err(error) => self.notice = format!("地址直连未开始：{error}"),
+        }
+        cx.notify();
     }
 
     fn form_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = if self.host {
-            vec![
-                self.address_host.clone(),
-                self.address_port.clone(),
-                self.server.clone(),
-                self.password.clone(),
-            ]
-        } else {
-            vec![self.server.clone(), self.password.clone()]
-        };
         let configured = (!self.enrollment_failed || !self.show_login)
             && self.status.as_ref().is_some_and(|status| status.configured);
-        let fields = if configured || !self.show_login {
-            if self.host {
-                &fields[..2]
-            } else {
-                &fields[..0]
-            }
-        } else {
-            fields.as_slice()
-        };
+        let mut fields = Vec::new();
+        if self.host {
+            fields.push(&self.addresses);
+        } else if configured {
+            fields.push(&self.direct_address);
+        }
+        if !configured && self.show_login {
+            fields.extend([
+                &self.server,
+                &self.username,
+                &self.password,
+                &self.device_name,
+            ]);
+        }
         let Some(index) = fields
             .iter()
             .position(|field| field.read(cx).focus_handle(cx).is_focused(window))
@@ -213,10 +262,12 @@ impl ManagementPanel {
         }
         match key.key.as_str() {
             "enter" if !key.modifiers.shift => {
-                if configured {
+                if configured && self.host {
                     self.save_address(cx);
+                } else if configured {
+                    self.connect_direct(None, window, cx);
                 } else if self.show_login {
-                    self.enroll(window, cx);
+                    self.sign_in(window, cx);
                 }
                 cx.stop_propagation();
             }
@@ -233,22 +284,15 @@ impl ManagementPanel {
         if !self.host {
             return;
         }
-        let address = status.addresses.first();
-        self.address_host.update(cx, |field, cx| {
+        let value = status
+            .addresses
+            .iter()
+            .map(|address| format_peer_address(&address.host, address.port))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.addresses.update(cx, |field, cx| {
             let range = 0..field.value().encode_utf16().count();
-            field.replace_text_in_range(
-                Some(range),
-                address.map(|address| address.host.as_str()).unwrap_or(""),
-                window,
-                cx,
-            );
-        });
-        let port = address
-            .map(|address| address.port.to_string())
-            .unwrap_or_default();
-        self.address_port.update(cx, |field, cx| {
-            let range = 0..field.value().encode_utf16().count();
-            field.replace_text_in_range(Some(range), &port, window, cx);
+            field.replace_text_in_range(Some(range), &value, window, cx);
         });
     }
 
@@ -284,18 +328,8 @@ impl ManagementPanel {
                                 self.enrollment_failed = false;
                             }
                             if self.status.is_none()
-                                && self.address_host.read(cx).value().is_empty()
-                                && self.address_port.read(cx).value().is_empty()
-                                && !self
-                                    .address_host
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .is_focused(window)
-                                && !self
-                                    .address_port
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .is_focused(window)
+                                && self.addresses.read(cx).value().is_empty()
+                                && !self.addresses.read(cx).focus_handle(cx).is_focused(window)
                             {
                                 self.populate_address_fields(&status, window, cx);
                             }
@@ -327,13 +361,11 @@ impl ManagementPanel {
                             self.populate_address_fields(&status, window, cx);
                             if enrollment {
                                 self.show_login = false;
-                                self.password
-                                    .update(cx, |field, cx| field.clear(window, cx));
                             }
                             self.notice = if status.configured {
                                 "设置已更新。"
                             } else {
-                                "已解绑。"
+                                "已退出登录。"
                             }
                             .into();
                             self.show_login = binding_panel_open(
@@ -450,6 +482,33 @@ impl ManagementPanel {
                     .whitespace_nowrap()
                     .occlude()
                     .gap_2()
+                    .when(cfg!(feature = "native-host") && !self.host, |actions| {
+                        actions.child(
+                            header_button("host-settings", "被控设置", false, true).on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    #[cfg(feature = "native-host")]
+                                    if let Err(error) = gpui_host::open_host_settings() {
+                                        view.notice = format!("无法打开被控设置：{error}");
+                                        cx.notify();
+                                    }
+                                    #[cfg(not(feature = "native-host"))]
+                                    let _ = (view, cx);
+                                }),
+                            ),
+                        )
+                    })
+                    .when_some(
+                        self.status
+                            .as_ref()
+                            .filter(|_| !self.host)
+                            .and_then(|status| status.server.clone()),
+                        |actions, server| {
+                            actions.child(
+                                header_button("access-settings", "访问设置", false, true)
+                                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&server))),
+                            )
+                        },
+                    )
                     .when(configured, |actions| {
                         let peers = self
                             .status
@@ -519,14 +578,14 @@ impl ManagementPanel {
                             "login-menu",
                             if configured && !self.enrollment_failed {
                                 if self.show_login {
-                                    "收起实例信息"
+                                    "收起账号信息"
                                 } else {
-                                    "实例信息"
+                                    "账号信息"
                                 }
                             } else if self.show_login {
-                                "收起绑定"
+                                "收起登录"
                             } else {
-                                "绑定实例"
+                                "登录"
                             },
                             true,
                             self.initialized,
@@ -573,9 +632,9 @@ impl ManagementPanel {
                             header_button(
                                 "unbind",
                                 if self.confirm_unbind {
-                                    "确认解绑并断开"
+                                    "确认退出并断开"
                                 } else {
-                                    "解绑实例"
+                                    "退出登录"
                                 },
                                 false,
                                 idle,
@@ -614,7 +673,19 @@ impl ManagementPanel {
 
     fn render_binding(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
         ui::card(palette)
-            .child(ui::heading("绑定管理实例", "", palette))
+            .child(ui::heading(
+                if self.host {
+                    "登录被控端"
+                } else {
+                    "登录控制端"
+                },
+                if self.host {
+                    "使用访问此设备的账号登录，或在共享设置中授权其他账号。"
+                } else {
+                    "登录后可访问同账号及已共享的被控设备。"
+                },
+                palette,
+            ))
             .child(
                 div()
                     .flex()
@@ -628,69 +699,109 @@ impl ManagementPanel {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child(if self.host {
-                        "被控端实例密码"
-                    } else {
-                        "控制端实例密码"
-                    }))
+                    .child(div().text_color(rgb(palette.muted)).child("账号"))
+                    .child(self.username.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_color(rgb(palette.muted)).child("密码"))
                     .child(self.password.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_color(rgb(palette.muted)).child("设备名称"))
+                    .child(self.device_name.clone()),
             )
             .child(
                 div().flex().items_center().flex_wrap().gap_3().child(
                     ui::button(
-                        "enroll",
+                        "sign-in",
                         if self.action_pending {
-                            "正在绑定…"
+                            "正在登录…"
                         } else {
-                            "绑定并连接"
+                            "登录"
                         },
                         true,
                         self.can_act(),
                         palette,
                     )
-                    .on_click(cx.listener(|view, _, window, cx| view.enroll(window, cx))),
+                    .on_click(cx.listener(|view, _, window, cx| view.sign_in(window, cx))),
                 ),
             )
     }
 
     fn render_addresses(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
         let configured = self.status.as_ref().is_some_and(|status| status.configured);
-        ui::card(palette).p_3().w_full().max_w(px(548.)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(260.))
-                        .min_w(px(64.))
-                        .child(self.address_host.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(168.))
-                        .min_w(px(80.))
-                        .child(self.address_port.clone()),
-                )
-                .when(configured, |row| {
-                    row.child(
-                        ui::button(
-                            "save-address",
-                            if self.action_pending {
-                                "正在保存…"
-                            } else {
-                                "保存地址"
-                            },
-                            false,
-                            self.can_act(),
-                            palette,
+        ui::card(palette)
+            .p_3()
+            .w_full()
+            .child(ui::heading(
+                "被控地址",
+                "使用逗号分隔地址，控制端按顺序尝试。留空自动上报。",
+                palette,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.addresses.clone()))
+                    .when(configured, |row| {
+                        row.child(
+                            ui::button(
+                                "save-address",
+                                if self.action_pending {
+                                    "正在保存…"
+                                } else {
+                                    "保存地址"
+                                },
+                                false,
+                                self.can_act(),
+                                palette,
+                            )
+                            .flex_shrink_0()
+                            .px_3()
+                            .on_click(cx.listener(|view, _, _, cx| view.save_address(cx))),
                         )
-                        .flex_shrink_0()
-                        .px_3()
-                        .on_click(cx.listener(|view, _, _, cx| view.save_address(cx))),
-                    )
-                }),
-        )
+                    }),
+            )
+    }
+
+    fn render_direct_address(
+        &self,
+        enabled: bool,
+        palette: theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        ui::card(palette)
+            .p_3()
+            .child(ui::heading(
+                "IP / 域名直连",
+                "输入已授权设备的地址。使用其他地址时，输入后点击对应设备的「用此地址连接」。",
+                palette,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(self.direct_address.clone()))
+                    .child(
+                        ui::button("connect-direct", "直连", true, enabled, palette)
+                            .flex_shrink_0()
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if enabled {
+                                    view.connect_direct(None, window, cx);
+                                }
+                            })),
+                    ),
+            )
     }
 }
 
@@ -727,81 +838,316 @@ impl Render for ManagementPanel {
             && !self.video_state.connecting
             && !self.video_state.has_session
             && !self.action_pending;
-        let panel = div().id("management-panel").size_full().overflow_y_scroll()
-            .flex().flex_col().gap_5().p_4()
-            .bg(rgb(palette.page)).text_color(rgb(palette.text))
-            .text_size(px(theme::BODY_SIZE)).line_height(px(theme::LINE_HEIGHT))
+        let panel = div()
+            .id("management-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .p_4()
+            .bg(rgb(palette.page))
+            .text_color(rgb(palette.text))
+            .text_size(px(theme::BODY_SIZE))
+            .line_height(px(theme::LINE_HEIGHT))
             .on_key_down(cx.listener(Self::form_key_down))
-            .when(!self.notice.is_empty(), |root| root.child(
-                div().p_3().rounded_lg().bg(rgb(palette.accent_soft)).child(self.notice.clone())))
-            .when_some(self.status_error.clone(), |root, error| root.child(
-                ui::card(palette).gap_2().text_color(rgb(palette.danger))
-                    .child("设备状态暂不可用")
-                    .child(div().text_size(px(13.)).child(format!("列表可能已过期，请刷新或检查本机服务。{error}")))))
-            .when(configured && self.status.as_ref().is_some_and(|status| status.role.is_some()) && !correct_role, |root| root.child(
-                ui::card(palette).text_color(rgb(palette.danger))
-                    .child("此实例角色与当前应用不匹配。请在管理端创建对应角色的实例，再解绑并重新绑定。")))
-            .when(configured && !self.video_state.has_session && self.show_login, |root| {
-                let status = self.status.as_ref();
-                root.child(ui::card(palette).p_4().gap_2()
-                    .child(div().flex().items_center().flex_wrap().gap_3()
-                        .text_size(px(12.)).text_color(rgb(palette.muted))
-                        .child("当前管理实例")
-                        .when_some(status.and_then(|status| status.server.as_ref()), |row, server| {
-                            row.child(div().child(server.clone()))
-                        })
-                        .when_some(status.and_then(|status| status.binding.as_ref()), |row, binding| {
-                            row.child(div().child(format!("实例编号：{}", binding.device_id)))
-                        })))
+            .when(!self.notice.is_empty(), |root| {
+                root.child(
+                    div()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(rgb(palette.accent_soft))
+                        .child(self.notice.clone()),
+                )
             })
-            .when((!configured || self.enrollment_failed) && self.show_login && self.initialized && self.status.is_some(), |root| root.child(self.render_binding(palette, cx)))
-            .when(self.host && self.initialized, |root| root.child(self.render_addresses(palette, cx)))
-            .child(div().flex().items_center().justify_between().gap_2()
-                .child(div().text_size(px(18.)).font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(if self.host { "允许访问的控制端" } else { "我的设备" }))
-                .child(div().text_size(px(12.)).text_color(rgb(palette.muted)).child(format!("{} 台设备", peers.len()))))
+            .when_some(self.status_error.clone(), |root, error| {
+                root.child(
+                    ui::card(palette)
+                        .gap_2()
+                        .text_color(rgb(palette.danger))
+                        .child("设备状态暂不可用")
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .child(format!("列表可能已过期，请刷新或检查本机服务。{error}")),
+                        ),
+                )
+            })
+            .when(
+                configured
+                    && self
+                        .status
+                        .as_ref()
+                        .is_some_and(|status| status.role.is_some())
+                    && !correct_role,
+                |root| {
+                    root.child(
+                        ui::card(palette)
+                            .text_color(rgb(palette.danger))
+                            .child("当前设备的角色与登录方式不匹配。请退出后重新登录。"),
+                    )
+                },
+            )
+            .when(
+                configured && !self.video_state.has_session && self.show_login,
+                |root| {
+                    let status = self.status.as_ref();
+                    root.child(
+                        ui::card(palette).p_4().gap_2().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_3()
+                                .text_size(px(12.))
+                                .text_color(rgb(palette.muted))
+                                .child("当前账号")
+                                .when_some(
+                                    status.and_then(|status| status.account.as_ref()),
+                                    |row, account| row.child(div().child(account.clone())),
+                                )
+                                .when_some(
+                                    status.and_then(|status| status.server.as_ref()),
+                                    |row, server| row.child(div().child(server.clone())),
+                                )
+                                .when_some(
+                                    status.and_then(|status| status.binding.as_ref()),
+                                    |row, binding| {
+                                        row.child(
+                                            div().child(format!("实例编号：{}", binding.device_id)),
+                                        )
+                                    },
+                                ),
+                        ),
+                    )
+                },
+            )
+            .when(
+                (!configured || self.enrollment_failed)
+                    && self.show_login
+                    && self.initialized
+                    && self.status.is_some(),
+                |root| root.child(self.render_binding(palette, cx)),
+            )
+            .when(self.host && self.initialized, |root| {
+                root.child(self.render_addresses(palette, cx))
+            })
+            .when(configured && !self.host, |root| {
+                root.child(self.render_direct_address(can_connect, palette, cx))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(if self.host {
+                                "允许访问的控制端"
+                            } else {
+                                "我的设备"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(palette.muted))
+                            .child(format!("{} 台设备", peers.len())),
+                    ),
+            )
             .when(peers.is_empty(), |root| {
                 let (title, description) = if !configured {
-                    ("从第一台设备开始", "绑定管理实例后，获准连接的设备会显示在这里。")
+                    ("登录后查看设备", "获准连接的设备会显示在这里。")
                 } else if !correct_role {
-                    ("需要检查实例角色", "请确认此实例属于当前控制端或被控端。")
+                    ("需要检查设备角色", "请确认当前设备以正确的角色登录。")
                 } else if !current_peers {
                     ("等待设备状态同步", "连接管理端后即可获取最新授权列表。")
                 } else {
-                    ("暂无授权设备", "请在管理端为此实例添加访问授权。")
+                    (
+                        "暂无授权设备",
+                        "同账号在线设备及其他账号共享的设备会显示在这里。",
+                    )
                 };
-                root.child(ui::card(palette).items_center().justify_center().py_8().gap_3()
-                    .child(ui::monitor(palette))
-                    .child(div().text_size(px(17.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_color(rgb(palette.muted)).child(description))
-                    .when(!configured && !self.show_login, |empty| empty.child(
-                        ui::button("empty-bind", "绑定管理实例", true, self.initialized, palette)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if view.initialized { view.show_login = true; cx.notify(); }
-                            })))))
+                root.child(
+                    ui::card(palette)
+                        .items_center()
+                        .justify_center()
+                        .py_8()
+                        .gap_3()
+                        .child(ui::monitor(palette))
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(div().text_color(rgb(palette.muted)).child(description))
+                        .when(!configured && !self.show_login, |empty| {
+                            empty.child(
+                                ui::button("empty-bind", "登录", true, self.initialized, palette)
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        if view.initialized {
+                                            view.show_login = true;
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        }),
+                )
             })
-            .child(div().id("peers").flex_shrink_0().grid().grid_cols(crate::window_layout::card_columns(content_width)).gap_4()
-                .children(peers.iter().map(|peer| {
-                    let id = peer.binding.device_id.to_string();
-                    let available = can_connect && peer.online && matches!(peer.role, InstanceRole::Controlled);
-                    let address = if peer.addresses.is_empty() { "等待设备上报地址".into() } else {
-                        peer.addresses.iter().map(|address| format_peer_address(&address.host, address.port)).collect::<Vec<_>>().join("，")
-                    };
-                    ui::card(palette).id(gpui::SharedString::from(id.clone())).aspect_ratio(3. / 2.).min_h(px(0.)).p_3().gap_2()
-                        .child(div().h(px(20.)).flex_shrink_0().flex().items_center().justify_between().gap_2().line_height(px(20.))
-                            .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(16.)).child(peer.name.clone()))
-                            .child(ui::badge(crate::window_layout::peer_status(current_peers.then_some(peer.online)), if current_peers && peer.online { palette.success } else { palette.muted }, palette.page).h(px(20.)).py_0().text_size(px(11.)).line_height(px(16.))))
-                        .child(div().flex_1().min_h(px(0.)).overflow_hidden().rounded_lg().bg(rgb(palette.page)).flex().items_center().justify_center().child(ui::monitor(palette)))
-                        .child(div().h(px(16.)).flex_shrink_0().text_size(px(12.)).line_height(px(16.)).text_color(rgb(palette.muted)).truncate().child(address))
-                        .when(!self.host, |card| card.child(
-                            div().relative().h(px(28.)).min_h(px(28.)).flex_shrink_0().flex().items_center().justify_between().px_3().py_0().text_size(px(12.)).line_height(px(18.))
-                                .child(theme::surface(rgb(if available { palette.accent_soft } else { palette.page }), None, theme::CONTROL_EXTENT))
-                                .text_color(rgb(if available { palette.accent } else { palette.muted }))
-                                .child(if available { "连接设备" } else if self.video_state.connecting { "正在连接…" } else if self.video_state.has_session { "会话进行中" } else if !current_peers { "等待状态同步" } else { "暂不可连接" })
-                                .child(if available { "→" } else { "" })))
-                        .when(available, |card| card.cursor_pointer().focusable().tab_index(0).hover(|style| style.opacity(0.9)).focus(|style| style.opacity(0.75))
-                            .on_click(cx.listener(move |view, _, window, cx| { view.connect(id.clone(), window, cx); cx.notify(); })))
-                })));
+            .child(
+                div()
+                    .id("peers")
+                    .flex_shrink_0()
+                    .grid()
+                    .grid_cols(crate::window_layout::card_columns(content_width))
+                    .gap_4()
+                    .children(peers.iter().map(|peer| {
+                        let id = peer.binding.device_id.to_string();
+                        let manual_address =
+                            !self.direct_address.read(cx).value().trim().is_empty();
+                        let available = can_connect
+                            && peer.online
+                            && matches!(peer.role, InstanceRole::Controlled)
+                            && (manual_address || !peer.addresses.is_empty());
+                        let address = if peer.addresses.is_empty() {
+                            "等待设备上报地址".into()
+                        } else {
+                            peer.addresses
+                                .iter()
+                                .map(|address| format_peer_address(&address.host, address.port))
+                                .collect::<Vec<_>>()
+                                .join("，")
+                        };
+                        ui::card(palette)
+                            .id(gpui::SharedString::from(id.clone()))
+                            .aspect_ratio(3. / 2.)
+                            .min_h(px(0.))
+                            .p_3()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h(px(20.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .line_height(px(20.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_size(px(16.))
+                                            .child(peer.name.clone()),
+                                    )
+                                    .child(
+                                        ui::badge(
+                                            crate::window_layout::peer_status(
+                                                current_peers.then_some(peer.online),
+                                            ),
+                                            if current_peers && peer.online {
+                                                palette.success
+                                            } else {
+                                                palette.muted
+                                            },
+                                            palette.page,
+                                        )
+                                        .h(px(20.))
+                                        .py_0()
+                                        .text_size(px(11.))
+                                        .line_height(px(16.)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h(px(0.))
+                                    .overflow_hidden()
+                                    .rounded_lg()
+                                    .bg(rgb(palette.page))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(ui::monitor(palette)),
+                            )
+                            .child(
+                                div()
+                                    .h(px(16.))
+                                    .flex_shrink_0()
+                                    .text_size(px(12.))
+                                    .line_height(px(16.))
+                                    .text_color(rgb(palette.muted))
+                                    .truncate()
+                                    .child(address),
+                            )
+                            .when(!self.host, |card| {
+                                card.child(
+                                    div()
+                                        .relative()
+                                        .h(px(28.))
+                                        .min_h(px(28.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px_3()
+                                        .py_0()
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .child(theme::surface(
+                                            rgb(if available {
+                                                palette.accent_soft
+                                            } else {
+                                                palette.page
+                                            }),
+                                            None,
+                                            theme::CONTROL_EXTENT,
+                                        ))
+                                        .text_color(rgb(if available {
+                                            palette.accent
+                                        } else {
+                                            palette.muted
+                                        }))
+                                        .child(if available && manual_address {
+                                            "用此地址连接"
+                                        } else if available {
+                                            "连接设备"
+                                        } else if self.video_state.connecting {
+                                            "正在连接…"
+                                        } else if self.video_state.has_session {
+                                            "会话进行中"
+                                        } else if !current_peers {
+                                            "等待状态同步"
+                                        } else {
+                                            "暂不可连接"
+                                        })
+                                        .child(if available { "→" } else { "" }),
+                                )
+                            })
+                            .when(available, |card| {
+                                card.cursor_pointer()
+                                    .focusable()
+                                    .tab_index(0)
+                                    .hover(|style| style.opacity(0.9))
+                                    .focus(|style| style.opacity(0.75))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        if manual_address {
+                                            view.connect_direct(Some(id.clone()), window, cx);
+                                        } else {
+                                            view.notice.clear();
+                                            view.connect(id.clone(), None, window, cx);
+                                            cx.notify();
+                                        }
+                                    }))
+                            })
+                    })),
+            );
         panel.when(
             !self.host
                 && !self.video_state.connecting
@@ -1254,14 +1600,16 @@ impl Render for Client {
     }
 }
 
-pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::Error>> {
-    let initialization = gpui_host::initialize();
+pub fn run(
+    runtime: &tokio::runtime::Runtime,
+    host: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let initialization = gpui_host::initialize(host);
     let initialized = initialization.is_ok();
     let initial_notice = initialization.err().unwrap_or_default();
     let startup_error = Arc::new(Mutex::new(None::<String>));
     let app_error = startup_error.clone();
     let handle = runtime.handle().clone();
-    let host = cfg!(feature = "native-host");
     gpui::application().run(move |cx: &mut App| {
         #[cfg(not(target_os = "android"))]
         if let Err(error) = cx.text_system().add_fonts(theme::embedded_fonts()) {
@@ -1307,14 +1655,7 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::
                     appears_transparent: true,
                     traffic_light_position: cfg!(target_os = "macos")
                         .then_some(point(px(16.), px(9.))),
-                    title: Some(
-                        if host {
-                            "XSCC 被控端 beta"
-                        } else {
-                            "XSCC 控制端 beta"
-                        }
-                        .into(),
-                    ),
+                    title: Some(if host { "XSCC · 被控设置" } else { "XSCC" }.into()),
                 }),
                 ..Default::default()
             },
@@ -1326,7 +1667,9 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::
                 let video_state = video.read(cx).state();
                 let management = cx.new(|cx| {
                     let (sender, receiver) = mpsc::channel();
-                    let subscriptions = vec![cx.subscribe_in(
+                    let direct_address =
+                        cx.new(|cx| TextField::new("IP 或域名，可带端口", false, cx));
+                    let video_observer = cx.subscribe_in(
                         &video,
                         window,
                         |view: &mut ManagementPanel, _, state: &VideoState, window, cx| {
@@ -1340,7 +1683,8 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::
                             view.video_state = state.clone();
                             cx.notify();
                         },
-                    )];
+                    );
+                    let address_observer = cx.observe(&direct_address, |_, _, cx| cx.notify());
                     let wake = Arc::new(tokio::sync::Notify::new());
                     let ui_wake = wake.clone();
                     let update_task = cx.spawn_in(window, async move |view, cx| {
@@ -1378,9 +1722,13 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::
                         wake,
                         server: cx
                             .new(|cx| TextField::new("服务端地址（本机可用 HTTP）", false, cx)),
-                        password: cx.new(|cx| TextField::new("实例密码", true, cx)),
-                        address_host: cx.new(|cx| TextField::new("域名或 IP", false, cx)),
-                        address_port: cx.new(|cx| TextField::new("端口", false, cx)),
+                        username: cx.new(|cx| TextField::new("账号", false, cx)),
+                        password: cx.new(|cx| TextField::new("密码", true, cx)),
+                        device_name: cx.new(|cx| TextField::new("这个设备显示的名称", false, cx)),
+                        addresses: cx.new(|cx| {
+                            TextField::new("192.168.1.10, host.example.com:21118", false, cx)
+                        }),
+                        direct_address,
                         host,
                         initialized,
                         status: None,
@@ -1402,7 +1750,7 @@ pub fn run(runtime: &tokio::runtime::Runtime) -> Result<(), Box<dyn std::error::
                         resolution: resolution_controls::ResolutionEditor::new(cx),
                         local_virtual_display: None,
                         local_virtual_pending: false,
-                        _subscriptions: subscriptions,
+                        _subscriptions: vec![video_observer, address_observer],
                         _tasks: vec![update_task, management_task],
                     }
                 });
@@ -1458,12 +1806,12 @@ fn management_actions_enabled(initialized: bool, action_pending: bool) -> bool {
 
 fn management_status(configured: bool, phase: &str) -> &'static str {
     if !configured {
-        return "尚未绑定实例";
+        return "尚未登录";
     }
     match phase {
         "online" => "已连接服务端",
         "connecting" => "正在连接服务端…",
-        "revoked" => "实例授权已撤销，请联系管理员或重新绑定。",
+        "revoked" => "设备授权已撤销，请联系管理员或重新登录。",
         "error" => "服务端连接失败，请检查网络并重新连接。",
         _ => "服务端未连接，可尝试重新连接。",
     }
@@ -1552,7 +1900,7 @@ mod tests {
 
     #[test]
     fn binding_status_offers_recovery_instead_of_internal_phase_names() {
-        assert_eq!(management_status(false, "offline"), "尚未绑定实例");
+        assert_eq!(management_status(false, "offline"), "尚未登录");
         assert!(management_status(true, "revoked").contains("授权已撤销"));
         assert!(management_status(true, "error").contains("重新连接"));
         assert!(management_status(true, "unexpected").contains("重新连接"));

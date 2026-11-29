@@ -1,0 +1,23 @@
+[package]
+name = "xscs-protocol"
+version = "4.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["schema"]
+schema = ["dep:schemars"]
+
+[dependencies]
+schemars = { version = "1.2.3", features = ["uuid1"], optional = true }
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

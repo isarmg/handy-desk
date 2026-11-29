@@ -28,7 +28,7 @@ use hbb_common::log;
 use hbb_common::{bail, tokio, ResultType};
 use std::sync::{Arc, OnceLock};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use xscc::{
+use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{
         Backend, DiagnosticSnapshot, ExecutionMode, HostAddress, InstanceRole, IntegrationState,
@@ -39,7 +39,7 @@ use xscc_native_management::manager::NativeManager;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use xscc_native_management::{
     manager::{NativeHost, NativeManager},
-    private_fs::default_directory,
+    private_fs,
 };
 
 static MANAGER: OnceLock<Result<Arc<NativeManager>, String>> = OnceLock::new();
@@ -98,11 +98,11 @@ impl RustDeskHost for Host {
 impl NativeHost for Host {
     fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
         xscc_native_management::identity::ApplicationIdentity {
-            backend: xscc::protocol::Backend::Rustdesk,
+            backend: device_management::protocol::Backend::Rustdesk,
             role: if crate::gpui_host::is_host() {
-                xscc::protocol::InstanceRole::Controlled
+                device_management::protocol::InstanceRole::Controlled
             } else {
-                xscc::protocol::InstanceRole::Controller
+                device_management::protocol::InstanceRole::Controller
             },
         }
     }
@@ -134,7 +134,7 @@ impl NativeHost for Host {
                         && !ip.is_multicast()
                         && !matches!(ip, std::net::IpAddr::V6(ip) if ip.is_unicast_link_local())
                 })
-                .take(xscc::protocol::MAX_HOST_ADDRESSES)
+                .take(device_management::protocol::MAX_HOST_ADDRESSES)
                 .map(|ip| HostAddress {
                     host: ip.to_string(),
                     port,
@@ -149,8 +149,11 @@ impl NativeHost for Host {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn start() {
     let opened = tokio::task::spawn_blocking(|| -> Result<Arc<NativeManager>, String> {
-        let directory =
-            default_directory().map_err(|error| format!("protected storage directory: {error}"))?;
+        #[cfg(feature = "gpui-session")]
+        let directory = private_fs::desktop_directory(crate::gpui_host::is_host());
+        #[cfg(not(feature = "gpui-session"))]
+        let directory = private_fs::default_directory();
+        let directory = directory.map_err(|error| format!("protected storage directory: {error}"))?;
         NativeManager::open(directory, Arc::new(Host))
             .map_err(|error| format!("open management storage: {error}"))
     })
@@ -246,7 +249,10 @@ pub(crate) async fn rpc_owner(request: OwnerRequest) -> ResultType<serde_json::V
         &request,
         OwnerRequest::Display(_)
             | OwnerRequest::Management(
-                Request::Enroll { .. } | Request::Unbind { .. } | Request::Resume {}
+                Request::SignIn { .. }
+                    | Request::Enroll { .. }
+                    | Request::Unbind { .. }
+                    | Request::Resume {}
             )
     ) {
         50_000

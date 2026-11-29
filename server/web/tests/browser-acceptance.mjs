@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { chromium, expect, firefox } from '@playwright/test';
+import { preview } from 'vite';
+
+const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin', role: 'admin', csrf_token: 'C'.repeat(43) };
+const account = { username: 'alice', token: 'a'.repeat(64) };
+const diagnostics = { backend: 'rustdesk', execution_mode: 'embedded', integration_state: 'ready', rustdesk_version: '1.5.1' };
+const capabilities = { protocol: 'xscs-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true };
+const host = { id: 'host', name: '办公室电脑', role: 'controlled', backend: 'rustdesk', addresses: [{ host: '192.168.1.10', port: 21118 }, { host: 'office.example', port: 21118 }], addresses_at_micros: 1750000000000000, registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics, capabilities, last_seen_at_micros: 1750000000000000 };
+const controller = { ...host, id: 'controller', name: '我的手机', role: 'controller', addresses: [], diagnostics: null, capabilities: { ...capabilities, role: 'controller' } };
+const secondHost = { ...host, id: 'other-host', name: '备用电脑' };
+const jsonError = (status, code) => ({ status, json: { code, message: code } });
+
+async function accountScenario(page, url) {
+  let grants = [], session = false, registrationCount = 0;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/auth/session') return route.fulfill(jsonError(401, 'auth.session_required'));
+    if (path === '/api/v1/account/register') {
+      assert.deepEqual(request.postDataJSON(), { username: 'alice', password: 'testing only long password' });
+      registrationCount++;
+      return route.fulfill({ status: 201, json: { username: 'alice' } });
+    }
+    if (path === '/api/v1/account/login') {
+      assert.deepEqual(request.postDataJSON(), { username: 'alice', password: 'testing only long password' });
+      session = true;
+      return route.fulfill({ json: account });
+    }
+    assert.ok(session);
+    assert.equal(request.headers().authorization, `Bearer ${account.token}`);
+    assert.equal(request.headers()['x-csrf-token'], undefined);
+    if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller] });
+    if (path.endsWith('/grants')) return route.fulfill({ json: grants });
+    if (path.endsWith('/grants/bob')) {
+      assert.equal(request.method(), 'PUT');
+      const { device_ids } = request.postDataJSON();
+      assert.deepEqual(device_ids, grants.length ? [] : [host.id]);
+      grants = device_ids.length ? [{ username: 'bob', device_ids }] : [];
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith('/logout')) {
+      session = false;
+      return route.fulfill({ status: 204 });
+    }
+    throw new Error(`Unexpected account API request ${path}`);
+  });
+
+  await page.goto(url);
+  await page.getByRole('button', { name: '注册账号', exact: true }).click();
+  const form = page.locator('form');
+  await form.getByLabel('账号').fill('Alice');
+  await form.getByLabel('密码').fill('testing only long password');
+  await form.getByRole('button', { name: '注册账号' }).click();
+  await expect(page.getByRole('status', { name: '' })).toContainText('账号已创建');
+  assert.equal(registrationCount, 1);
+  await form.getByLabel('密码').fill('testing only long password');
+  await form.getByRole('button', { name: '账号登录' }).click();
+  await expect(page.getByRole('table', { name: '我的设备' })).toContainText('192.168.1.10:21118');
+  await expect(page.getByRole('table', { name: '我的设备' })).toContainText('office.example:21118');
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  await page.getByRole('button', { name: '访问设置' }).click();
+  await page.getByLabel('对方账号').fill('Bob');
+  await expect(page.getByRole('checkbox', { name: /我的手机/ })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: /办公室电脑/ }).check();
+  await page.getByRole('button', { name: '保存授权' }).click();
+  const grant = page.getByRole('button', { name: '编辑 bob 的授权' });
+  await expect(grant).toBeVisible();
+  await grant.click();
+  await expect(page.getByRole('checkbox', { name: /备用电脑/ })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: /办公室电脑/ }).uncheck();
+  await page.getByRole('button', { name: '保存授权' }).click();
+  await expect(grant).toHaveCount(0);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await expect(form.getByRole('button', { name: '账号登录' })).toBeVisible();
+  assert.equal(session, false);
+}
+
+async function adminScenario(page, url) {
+  let devices = [host, controller], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
+  const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
+  const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/v1/auth/session') return route.fulfill({ json: admin });
+    if (request.method() !== 'GET') assert.equal(request.headers()['x-csrf-token'], admin.csrf_token);
+    if (path === '/api/v1/rustdesk/devices') {
+      if (request.method() === 'POST') {
+        assert.deepEqual(request.postDataJSON(), { name: created.name, role: 'controlled', backend: 'rustdesk' });
+        devices = [...devices, created];
+        return route.fulfill({ status: 201, json: { device: created, manager_id: 'manager', token: 'b'.repeat(36) } });
+      }
+      return route.fulfill({ json: devices });
+    }
+    if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
+    if (path.endsWith('/access')) {
+      if (request.method() === 'PUT') {
+        assert.deepEqual(request.postDataJSON(), { peer_ids: [controller.id], expected_revision: access().revision });
+        allowed = [controller.id];
+        accessRevision++;
+      }
+      return route.fulfill({ json: access() });
+    }
+    if (path.endsWith('/tasks')) {
+      if (request.method() === 'GET') return route.fulfill({ json: operations });
+      const key = request.headers()['idempotency-key'];
+      assert.ok(key);
+      assert.deepEqual(request.postDataJSON(), { kind: 'read_diagnostics' });
+      if (!diagnosisKey) {
+        diagnosisKey = key;
+        return route.fulfill(jsonError(503, 'unavailable'));
+      }
+      assert.equal(key, diagnosisKey);
+      const operation = { operation_id: 'op_test', device_id: host.id, action: 'rustdesk.diagnostics.read', state: 'succeeded', created_at_server: '2026-11-29T12:00:00Z', result: { kind: 'diagnostics_read', snapshot: diagnostics }, reconciliation: null };
+      operations = [operation];
+      return route.fulfill({ status: 202, json: operation });
+    }
+    throw new Error(`Unexpected admin API request ${path}`);
+  });
+
+  await page.goto(url);
+  await page.getByRole('button', { name: '新建实例', exact: true }).click();
+  await page.getByLabel('实例名称').fill(created.name);
+  await page.getByRole('button', { name: '创建实例并生成密码' }).click();
+  await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
+  await page.getByRole('button', { name: '显示实例密码' }).click();
+  await expect(page.getByText('b'.repeat(36))).toBeVisible();
+  await page.getByRole('button', { name: '隐藏实例密码' }).click();
+  await expect(page.getByText('b'.repeat(36))).toHaveCount(0);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await page.getByRole('link', { name: host.name }).click();
+  await page.getByRole('checkbox', { name: controller.name }).check();
+  await page.getByRole('button', { name: '保存控制权限' }).click();
+  await expect(page.getByText('控制权限已保存。')).toBeVisible();
+  const diagnose = page.getByRole('button', { name: '读取主机诊断' });
+  await diagnose.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await diagnose.click();
+  await expect(page.getByRole('table', { name: '最近 50 条任务记录' })).toContainText('成功');
+}
+
+const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
+try {
+  const url = server.resolvedUrls.local[0];
+  const externalBrowser = process.env.XSCS_TEST_CHROMIUM;
+  for (const engine of externalBrowser ? [chromium] : [chromium, firefox]) {
+    const browser = await engine.launch(externalBrowser ? { executablePath: externalBrowser } : {});
+    try {
+      for (const scenario of [accountScenario, adminScenario]) {
+        const page = await browser.newPage({ locale: 'zh-CN' });
+        const pageErrors = [];
+        page.on('pageerror', error => pageErrors.push(error.message));
+        try {
+          await scenario(page, url);
+          assert.deepEqual(pageErrors, []);
+        } finally {
+          await page.close();
+        }
+      }
+      console.log(`${engine.name()}: account sharing and administrator workflows passed`);
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()));
+}

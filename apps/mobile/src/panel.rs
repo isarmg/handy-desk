@@ -1,5 +1,3 @@
-#[path = "enrollment_input.rs"]
-mod enrollment_input;
 use xscc_native_ui::dashboard as ui;
 
 use crate::{
@@ -7,6 +5,7 @@ use crate::{
     text_field::TextField,
     theme,
 };
+use device_management::protocol::InstanceRole;
 use gpui::{
     AppContext, AppLifecyclePhase, Context, Entity, IntoElement, Render, Subscription, Window, div,
     prelude::*, px, rgb,
@@ -15,8 +14,10 @@ use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
 };
-use xscc::protocol::InstanceRole;
-use xscc_native_management::{enrollment::ServerOrigin, manager::Status};
+use xscc_native_management::{
+    enrollment::{ServerOrigin, account_username, valid_account_password},
+    manager::Status,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnbindConfirmation {
@@ -29,12 +30,23 @@ pub struct Panel {
     events: mpsc::Receiver<Event>,
     lifecycle: tokio::sync::watch::Sender<bool>,
     server: Entity<TextField>,
-    code: Entity<TextField>,
+    username: Entity<TextField>,
+    password: Entity<TextField>,
+    #[cfg(all(
+        any(target_os = "ios", target_os = "android"),
+        feature = "mobile-session"
+    ))]
+    direct_address: Entity<TextField>,
+    #[cfg(all(
+        any(target_os = "ios", target_os = "android"),
+        feature = "mobile-session"
+    ))]
+    _direct_updates: Subscription,
     status: Option<Status>,
     initialized: bool,
     active: bool,
     busy: bool,
-    enrollment_failed: bool,
+    sign_in_failed: bool,
     confirm_unbind: Option<UnbindConfirmation>,
     binding_expanded: bool,
     session_visible: bool,
@@ -129,21 +141,42 @@ impl Panel {
             }
             cx.notify();
         });
+        #[cfg(all(
+            any(target_os = "ios", target_os = "android"),
+            feature = "mobile-session"
+        ))]
+        let direct_address = cx.new(|cx| TextField::new("IP 或域名（端口可选）", false, cx));
+        #[cfg(all(
+            any(target_os = "ios", target_os = "android"),
+            feature = "mobile-session"
+        ))]
+        let direct_updates = cx.observe(&direct_address, |_, _, cx| cx.notify());
         Self {
             commands,
             events: incoming,
             lifecycle: lifecycle_sender,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            code: cx.new(|cx| TextField::new("控制端实例密码", true, cx)),
+            username: cx.new(|cx| TextField::new("账号", false, cx)),
+            password: cx.new(|cx| TextField::new("密码", true, cx)),
+            #[cfg(all(
+                any(target_os = "ios", target_os = "android"),
+                feature = "mobile-session"
+            ))]
+            direct_address,
+            #[cfg(all(
+                any(target_os = "ios", target_os = "android"),
+                feature = "mobile-session"
+            ))]
+            _direct_updates: direct_updates,
             status: None,
             initialized: false,
             active,
             busy: false,
-            enrollment_failed: false,
+            sign_in_failed: false,
             confirm_unbind: None,
             binding_expanded: true,
             session_visible: false,
-            notice: "正在读取本机绑定…".into(),
+            notice: "正在读取登录状态…".into(),
             #[cfg(all(
                 any(target_os = "ios", target_os = "android"),
                 feature = "mobile-session"
@@ -171,14 +204,14 @@ impl Panel {
                 }
                 Event::Opened(status) => {
                     self.initialized = true;
-                    self.enrollment_failed = false;
+                    self.sign_in_failed = false;
                     self.binding_expanded = !status.configured;
                     self.status = Some(status);
                     self.notice.clear();
                 }
                 Event::Status(mut status) => {
                     if !status.configured || status.binding.is_some() {
-                        self.enrollment_failed = false;
+                        self.sign_in_failed = false;
                     }
                     if !status.configured
                         && self
@@ -188,6 +221,12 @@ impl Panel {
                     {
                         self.binding_expanded = true;
                         self.confirm_unbind = None;
+                        #[cfg(all(
+                            any(target_os = "ios", target_os = "android"),
+                            feature = "mobile-session"
+                        ))]
+                        self.direct_address
+                            .update(_cx, |field, cx| field.clear(window, cx));
                     }
                     if !self.active {
                         status.peers.clear();
@@ -200,12 +239,13 @@ impl Panel {
                     self.session
                         .update(_cx, |view, cx| view.check_authorization(cx));
                 }
-                Event::Enrolled(result) => {
+                Event::SignedIn(result) => {
                     self.busy = false;
-                    self.enrollment_failed = result.is_err();
-                    self.binding_expanded = self.enrollment_failed;
+                    self.sign_in_failed = result.is_err();
+                    self.binding_expanded = self.sign_in_failed;
                     if result.is_ok() {
-                        self.code.update(_cx, |field, cx| field.clear(window, cx));
+                        self.password
+                            .update(_cx, |field, cx| field.clear(window, cx));
                         window.dismiss_virtual_keyboard();
                     }
                     self.notice = result.err().unwrap_or_default();
@@ -248,11 +288,11 @@ impl Panel {
             });
         }
         let pending = match &command {
-            Command::Enroll { .. } => "正在绑定实例…",
+            Command::SignIn { .. } => "正在登录…",
             Command::Resume => "正在重新连接…",
             Command::Refresh => "正在刷新设备状态…",
-            Command::Unbind => "正在解绑实例…",
-            Command::ForgetLocal => "正在清除此机绑定…",
+            Command::Unbind => "正在退出登录…",
+            Command::ForgetLocal => "正在清除此机登录信息…",
         };
         match self.commands.try_send(command) {
             Ok(()) => {
@@ -264,9 +304,10 @@ impl Panel {
         }
     }
 
-    fn enroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.enabled()
-            || self.code.read(cx).is_composing()
+            || self.username.read(cx).is_composing()
+            || self.password.read(cx).is_composing()
             || self.server.read(cx).is_composing()
         {
             return;
@@ -277,17 +318,76 @@ impl Panel {
         } else if ServerOrigin::parse(&server).is_err() {
             self.notice = "服务端地址无效：HTTP 仅支持本机或私网地址；公网请使用 HTTPS，地址不能包含路径或账号。".into();
         } else {
-            let code = match enrollment_input::instance_password(self.code.read(cx).value()) {
-                Ok(code) => code.to_owned(),
-                Err(message) => {
-                    self.notice = message;
+            let username = match account_username(self.username.read(cx).value()) {
+                Ok(username) => username,
+                Err(_) => {
+                    self.notice =
+                        "账号须为 3–64 位英文字母、数字、点、下划线或连字符，首尾使用字母或数字。"
+                            .into();
                     cx.notify();
                     return;
                 }
             };
+            let password = self.password.read(cx).value();
+            if !valid_account_password(password) {
+                self.notice = "密码长度须为 12–1024 字节，且不能包含控制字符。".into();
+                cx.notify();
+                return;
+            }
+            let password = password.to_owned();
             window.dismiss_virtual_keyboard();
-            self.action(Command::Enroll { server, code }, cx);
+            self.action(
+                Command::SignIn {
+                    server,
+                    username,
+                    password,
+                },
+                cx,
+            );
         }
+        cx.notify();
+    }
+
+    #[cfg(all(
+        any(target_os = "ios", target_os = "android"),
+        feature = "mobile-session"
+    ))]
+    fn connect_direct(
+        &mut self,
+        peer: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = self.direct_address.read(cx);
+        if !self.enabled() || field.is_composing() || field.value().trim().is_empty() {
+            return;
+        }
+        let Some(status) = self
+            .status
+            .as_ref()
+            .filter(|status| status.phase == "online")
+        else {
+            return;
+        };
+        let endpoint = field.value().trim().to_owned();
+        let id = if let Some(peer) = peer {
+            peer
+        } else {
+            match librustdesk::gpui_session::direct_device(status, &endpoint) {
+                Ok(id) => id.to_string(),
+                Err(error) => {
+                    self.notice = error.to_string();
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        window.dismiss_virtual_keyboard();
+        self.notice.clear();
+        self.session.update(cx, |session, cx| {
+            session.connect(id, Some(endpoint), window, cx)
+        });
+        self.session_visible = true;
         cx.notify();
     }
 }
@@ -340,7 +440,7 @@ impl Render for Panel {
         let state = if !self.initialized {
             "正在读取状态"
         } else if !configured {
-            "尚未绑定实例"
+            "尚未登录"
         } else {
             match self.status.as_ref().map(|status| status.phase.as_str()) {
                 Some("online") => "管理连接 已连接",
@@ -413,16 +513,16 @@ impl Render for Panel {
             .child(
                 header_button(
                     "toggle-server-binding",
-                    if configured && !self.enrollment_failed {
+                    if configured && !self.sign_in_failed {
                         if self.binding_expanded {
-                            "收起实例信息"
+                            "收起账号信息"
                         } else {
-                            "实例信息"
+                            "账号信息"
                         }
                     } else if self.binding_expanded {
-                        "收起绑定"
+                        "收起登录"
                     } else {
-                        "绑定实例"
+                        "登录"
                     },
                     true,
                     self.initialized && self.active,
@@ -464,7 +564,7 @@ impl Render for Panel {
                 );
             }
             header = header.child(
-                header_button("unbind", "解绑实例", false, enabled)
+                header_button("unbind", "退出登录", false, enabled)
                     .flex_shrink_0()
                     .text_color(rgb(palette.danger))
                     .on_click(cx.listener(|view, _, window, cx| {
@@ -501,9 +601,9 @@ impl Render for Panel {
                     .p_3()
                     .gap_2()
                     .child(match confirmation {
-                        UnbindConfirmation::Remote => "解除服务器绑定后，需要重新输入实例密码。",
+                        UnbindConfirmation::Remote => "退出后，此设备需重新登录才能访问其他设备。",
                         UnbindConfirmation::Local => {
-                            "仅删除此机绑定，不会撤销服务器记录；重新绑定前在网页重置对应实例密码。"
+                            "仅清除此机的登录信息。服务器上的设备记录可在网页管理。"
                         }
                     })
                     .child(
@@ -553,7 +653,10 @@ impl Render for Panel {
                                 .gap_2()
                                 .text_size(px(12.))
                                 .text_color(rgb(palette.muted))
-                                .child("当前管理实例")
+                                .when_some(
+                                    status.and_then(|status| status.account.as_ref()),
+                                    |row, account| row.child(format!("当前账号：{account}")),
+                                )
                                 .when_some(
                                     status.and_then(|status| status.server.as_ref()),
                                     |row, server| row.child(server.clone()),
@@ -561,34 +664,37 @@ impl Render for Panel {
                                 .when_some(
                                     status.and_then(|status| status.binding.as_ref()),
                                     |row, binding| {
-                                        row.child(format!("实例编号：{}", binding.device_id))
+                                        row.child(format!("设备编号：{}", binding.device_id))
                                     },
                                 ),
                         )
-                        .child(button("forget-local", "仅清除此机绑定", false).on_click(
-                            cx.listener(|view, _, window, cx| {
-                                if !view.enabled() {
-                                    return;
-                                }
-                                window.dismiss_virtual_keyboard();
-                                view.confirm_unbind = Some(UnbindConfirmation::Local);
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            button("forget-local", "仅清除此机登录信息", false).on_click(
+                                cx.listener(|view, _, window, cx| {
+                                    if !view.enabled() {
+                                        return;
+                                    }
+                                    window.dismiss_virtual_keyboard();
+                                    view.confirm_unbind = Some(UnbindConfirmation::Local);
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
                 );
             }
-            if !configured || self.enrollment_failed {
+            if !configured || self.sign_in_failed {
                 content = content.child(
                     ui::card(palette)
                         .p_4()
-                        .child(ui::heading("绑定管理实例", "", palette))
+                        .child(ui::heading("登录账号", "", palette))
                         .child(self.server.clone())
-                        .child(self.code.clone())
+                        .child(self.username.clone())
+                        .child(self.password.clone())
                         .child(
-                            button("enroll", "绑定并连接", true)
-                                .debug_selector(|| "enroll".into())
+                            button("sign-in", "登录", true)
+                                .debug_selector(|| "sign-in".into())
                                 .on_click(
-                                    cx.listener(|view, _, window, cx| view.enroll(window, cx)),
+                                    cx.listener(|view, _, window, cx| view.sign_in(window, cx)),
                                 ),
                         ),
                 );
@@ -598,8 +704,52 @@ impl Render for Panel {
             content = content.child(
                 div()
                     .text_color(rgb(palette.danger))
-                    .child("此实例角色与当前应用不匹配，请使用控制端实例重新绑定。"),
+                    .child("此设备的登记角色不匹配，请退出后重新登录。"),
             );
+        }
+        #[cfg(all(
+            any(target_os = "ios", target_os = "android"),
+            feature = "mobile-session"
+        ))]
+        if current_peers && correct_role {
+            let has_address = !self.direct_address.read(cx).value().trim().is_empty();
+            let mut direct = ui::card(palette)
+                .p_4()
+                .gap_3()
+                .child(ui::heading("直连", "", palette))
+                .child(self.direct_address.clone())
+                .child(
+                    ui::button(
+                        "connect-address",
+                        "连接地址",
+                        true,
+                        enabled && has_address,
+                        palette,
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.connect_direct(None, window, cx);
+                    })),
+                );
+            if has_address {
+                for peer in peers.iter().filter(|peer| peer.online) {
+                    let id = peer.binding.device_id.to_string();
+                    direct = direct.child(
+                        ui::button(
+                            gpui::SharedString::from(format!("direct-{id}")),
+                            &format!("用此地址连接 {}", peer.name),
+                            false,
+                            enabled,
+                            palette,
+                        )
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.connect_direct(Some(id.clone()), window, cx);
+                            },
+                        )),
+                    );
+                }
+            }
+            content = content.child(direct);
         }
         content = content.child(
             div()
@@ -611,7 +761,7 @@ impl Render for Panel {
                     div()
                         .text_lg()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("我的设备"),
+                        .child("可访问设备"),
                 )
                 .child(
                     div()
@@ -630,7 +780,7 @@ impl Render for Panel {
                     .child(if !self.initialized {
                         "正在读取状态"
                     } else if !configured {
-                        "绑定管理实例后即可查看设备"
+                        "登录后即可查看设备"
                     } else if role_mismatch {
                         "需要检查实例角色"
                     } else if !current_peers || !correct_role {
@@ -782,8 +932,9 @@ impl Render for Panel {
                     return;
                 }
                 window.dismiss_virtual_keyboard();
-                view.session
-                    .update(cx, |session, cx| session.connect(id.clone(), window, cx));
+                view.session.update(cx, |session, cx| {
+                    session.connect(id.clone(), None, window, cx)
+                });
                 view.session_visible = true;
                 cx.notify();
             }));
@@ -942,13 +1093,14 @@ mod interaction_tests {
     }
 
     #[gpui_test_support::test]
-    fn failed_enrollment_keeps_retry_form_after_configuration_is_saved(cx: &mut TestAppContext) {
+    fn failed_sign_in_keeps_retry_form_after_configuration_is_saved(cx: &mut TestAppContext) {
         let (commands, mut pending) = tokio::sync::mpsc::channel(1);
         let (events, incoming) = mpsc::channel();
         let (lifecycle, _) = tokio::sync::watch::channel(true);
         let status = Status {
             configured: true,
             server: Some("http://127.0.0.1:8080/".into()),
+            account: Some("test.account".into()),
             phase: "offline".into(),
             binding: None,
             role: None,
@@ -960,12 +1112,13 @@ mod interaction_tests {
             events: incoming,
             lifecycle,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            code: cx.new(|cx| TextField::new("控制端实例密码", true, cx)),
+            username: cx.new(|cx| TextField::new("账号", false, cx)),
+            password: cx.new(|cx| TextField::new("密码", true, cx)),
             status: Some(status.clone()),
             initialized: true,
             active: true,
             busy: false,
-            enrollment_failed: false,
+            sign_in_failed: false,
             confirm_unbind: None,
             binding_expanded: true,
             session_visible: false,
@@ -976,29 +1129,33 @@ mod interaction_tests {
         cx.simulate_resize(size(px(1000.), px(900.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
-            cx.debug_bounds("enroll").is_none(),
-            "offline startup is not a failed enrollment"
+            cx.debug_bounds("sign-in").is_none(),
+            "offline startup is not a failed login"
         );
+        let wrong_password = "incorrect password";
         cx.update(|window, cx| {
-            panel.read(cx).code.clone().update(cx, |field, cx| {
-                field.replace_text_in_range(None, &"b".repeat(36), window, cx)
+            panel.read(cx).password.clone().update(cx, |field, cx| {
+                field.replace_text_in_range(None, wrong_password, window, cx)
             });
         });
         events
-            .send(Event::Enrolled(Err("incorrect instance password".into())))
+            .send(Event::SignedIn(Err("incorrect account password".into())))
             .unwrap();
         events.send(Event::Status(status)).unwrap();
-        let code = "a".repeat(36);
+        let password = " correct password ";
         cx.update(|window, cx| {
             panel.update(cx, |view, cx| {
                 view.consume(window, cx);
-                assert_eq!(view.notice, "incorrect instance password");
-                assert_eq!(view.code.read(cx).value(), "b".repeat(36));
+                assert_eq!(view.notice, "incorrect account password");
+                assert_eq!(view.password.read(cx).value(), wrong_password);
                 view.server.update(cx, |field, cx| {
                     field.replace_text_in_range(None, "http://127.0.0.1:8080", window, cx)
                 });
-                view.code.update(cx, |field, cx| {
-                    field.replace_text_in_range(Some(0..36), &code, window, cx)
+                view.username.update(cx, |field, cx| {
+                    field.replace_text_in_range(None, " Test.Account ", window, cx)
+                });
+                view.password.update(cx, |field, cx| {
+                    field.replace_text_in_range(Some(0..wrong_password.len()), password, window, cx)
                 });
                 cx.notify();
             });
@@ -1006,32 +1163,34 @@ mod interaction_tests {
         });
         assert!(
             pending.try_recv().is_err(),
-            "a failure must not enroll automatically"
+            "a failure must not retry automatically"
         );
         let retry = cx
-            .debug_bounds("enroll")
+            .debug_bounds("sign-in")
             .expect("the retry form must survive the configured status");
         tap(cx, retry.center());
-        assert!(
-            matches!(pending.try_recv(), Ok(Command::Enroll { server, code: sent }) if server == "http://127.0.0.1:8080" && sent == code)
-        );
+        assert!(matches!(
+            pending.try_recv(),
+            Ok(Command::SignIn { server, username, password: sent })
+                if server == "http://127.0.0.1:8080" && username == "test.account" && sent == password
+        ));
         tap(cx, retry.center());
         assert!(
             pending.try_recv().is_err(),
             "busy taps must not send a second request"
         );
-        events.send(Event::Enrolled(Ok(()))).unwrap();
+        events.send(Event::SignedIn(Ok(()))).unwrap();
         cx.update(|window, cx| {
             panel.update(cx, |view, cx| {
                 view.consume(window, cx);
-                assert!(view.code.read(cx).value().is_empty());
+                assert!(view.password.read(cx).value().is_empty());
                 cx.notify();
             });
             window.draw(cx).clear(cx);
         });
         assert!(
-            cx.debug_bounds("enroll").is_none(),
-            "successful enrollment closes the form"
+            cx.debug_bounds("sign-in").is_none(),
+            "successful login closes the form"
         );
     }
 
@@ -1045,10 +1204,12 @@ mod interaction_tests {
             events: incoming,
             lifecycle,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            code: cx.new(|cx| TextField::new("控制端实例密码", true, cx)),
+            username: cx.new(|cx| TextField::new("账号", false, cx)),
+            password: cx.new(|cx| TextField::new("密码", true, cx)),
             status: Some(Status {
                 configured: true,
                 server: None,
+                account: Some("test.account".into()),
                 phase: "online".into(),
                 binding: None,
                 role: Some(InstanceRole::Controller),
@@ -1058,7 +1219,7 @@ mod interaction_tests {
             initialized: true,
             active: true,
             busy: false,
-            enrollment_failed: false,
+            sign_in_failed: false,
             confirm_unbind: None,
             binding_expanded: false,
             session_visible: false,
@@ -1103,7 +1264,7 @@ mod interaction_tests {
             let view = panel.read(cx);
             assert!(view.busy);
             assert!(view.confirm_unbind.is_none());
-            assert_eq!(view.notice, "正在解绑实例…");
+            assert_eq!(view.notice, "正在退出登录…");
         });
         tap(cx, unbind.center());
         assert!(

@@ -23,7 +23,7 @@ def check():
         assert 'xscc-native-ui' in direct_dependencies(product), product
         assert not (ROOT / product / 'Cargo.lock').exists(), product
     kvm = manifest('one-kvm/crates/management')['dependencies']
-    for key, destination in [('xscc', 'crates/management'), ('xscc-native-management', 'crates/native-management')]:
+    for key, destination in [('device-management', 'crates/management'), ('xscc-native-management', 'crates/native-management')]:
         assert (ROOT / 'one-kvm/crates/management' / kvm[key]['path']).resolve() == ROOT / destination
     for retired in ('src/session_transport.rs', 'src/udp_host.rs',
                     'src/client/udp_media.rs', 'src/server/video_pipeline.rs',
@@ -33,10 +33,15 @@ def check():
     assert 'experimental-quic' not in core['features']
     assert core['dependencies']['xscc-session-transport']['path'] == 'crates/session-transport'
     protocol = manifest('crates/management')['dependencies']['xscs-protocol']
-    assert protocol['version'] == '=4.0.0'
-    assert protocol['package'] == 'xscc-management-protocol'
-    assert (ROOT / 'crates/management' / protocol['path']).resolve() == ROOT / 'vendor/platform/management-protocol'
+    server_workspace = manifest('server')['workspace']
+    shared_protocol = ROOT / 'server/crates/protocol'
+    assert (ROOT / 'crates/management' / protocol['path']).resolve() == shared_protocol
+    assert (ROOT / 'server' / server_workspace['dependencies']['xscs-protocol']['path']).resolve() == shared_protocol
     assert protocol['default-features'] is False
+    assert manifest('crates/management')['package']['name'] == 'device-management'
+    assert core['dependencies']['device-management']['path'] == 'crates/management'
+    assert 'xscc' not in core['dependencies']
+    assert not (ROOT / 'vendor/platform/management-protocol').exists()
     for relative in ('apps', 'crates/native-ui'):
         for source in (ROOT / relative).rglob('*.rs'):
             assert 'experiments/gpui-validation' not in source.read_text(), source

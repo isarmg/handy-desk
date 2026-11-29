@@ -24,7 +24,7 @@ live-session = []
 [dependencies]
 xscc-native-ui = { path = "../../crates/native-ui" }
 gpui = { package = "gpui_platform", path = "../../vendor/gpui/crates/gpui_platform", default-features = false, features = ["font-kit"] }
-xscc = { path = "../../crates/management" }
+device-management = { path = "../../crates/management" }
 xscc-native-management = { path = "../../crates/native-management" }
 async-trait = "0.1"
 tokio = { version = "~1.53.2", features = ["rt-multi-thread", "sync", "time", "macros"] }

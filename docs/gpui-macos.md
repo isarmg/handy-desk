@@ -1,7 +1,6 @@
 # GPUI macOS native adaptation
 
-Target: macOS 26, Apple Silicon (`aarch64-apple-darwin`). Controller and Host are
-separate foreground applications. This path uses the vendored GPUI macOS/Metal
+Target: macOS 26, Apple Silicon (`aarch64-apple-darwin`). The desktop bundle includes controller and foreground host modes. This path uses the vendored GPUI macOS/Metal
 backend and native Rust session core. This is the macOS product UI entry.
 
 ## Build on an Apple Silicon Mac
@@ -14,18 +13,16 @@ libyuv, Opus, AOM and FFmpeg. Do not reuse Windows/Linux build artifacts.
 ```sh
 export MACOSX_DEPLOYMENT_TARGET=26.0
 export VCPKG_DEFAULT_TRIPLET=arm64-osx
-export CARGO_TARGET_DIR="$PWD/target/gpui-macos-controller"
+export CARGO_TARGET_DIR="$PWD/target/gpui-desktop"
 cargo build --locked --release \
   --manifest-path apps/desktop/Cargo.toml \
-  --target aarch64-apple-darwin --features live-session
+  --target aarch64-apple-darwin
 python3 .github/scripts/package-gpui-macos.py \
   --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" \
-  --role controller --version 0.1.0-beta.5 \
-  --output "$PWD/dist/XSCC Controller.app"
+  --version 4.0.0-beta.1 \
+  --output "$PWD/dist/XSCC.app"
 ```
 
-Build Host separately with `--features native-host`, a different
-`CARGO_TARGET_DIR`, `--role host`, and `--output "$PWD/dist/XSCC Host.app"`.
 The macOS native core dependency enables `screencapturekit` for system audio.
 Hardware codecs remain capability-probed; Apple Silicon
 is not itself proof that a specific codec/profile works in a live session.
@@ -33,22 +30,21 @@ is not itself proof that a specific codec/profile works in a live session.
 The packager checks the actual Mach-O executable, arm64-only architecture,
 macOS deployment target 26.0 and linked native library paths before creating
 an app. Non-system dylibs fail packaging rather than producing a bundle that
-only runs on the build machine. Build static codec dependencies. The two roles
-receive distinct bundle identifiers and executable names. The beta revision
+only runs on the build machine. Build static codec dependencies. The combined
+bundle uses identifier `com.xscc.gpui.desktop` and executable `xscc-desktop`. The beta revision
 plus one is the bundle build counter, while the three-component release version
 is the short version. The output must not already exist.
 
 Packaging does not execute the binary, sign/notarize the app, install it, alter
 Gatekeeper, grant permissions, or register launch services. An unsigned candidate
-is not a distribution-ready release. The caller must supply the binary built
-for the selected role; role selection does not convert a controller into a host.
+is not a distribution-ready release.
 
 ## Permissions and lifecycle
 
-Host currently runs only while its foreground application remains open in the
+Open 被控设置 from XSCC to start host mode. Keep that window open in the
 logged-in desktop session. There is no GPUI macOS launchd installer or
 login-window host support. Do not reuse the legacy RustDesk service/update
-installer: its identities and lifecycle are not the separate GPUI apps.
+installer: use the GPUI desktop bundle.
 
 The Host requires Screen & System Audio Recording for capture and Accessibility
 for injected input. Existing native permission checks are
@@ -62,7 +58,7 @@ blocked on Host capture/input privileges merely to control another computer.
 
 Do not infer permission from a successful build or bundle creation. macOS privacy
 identity depends on the final application/signature; grants for an older
-application do not establish permission for these separate bundles.
+application do not establish permission for this bundle.
 
 ## Virtual external displays on macOS 27
 
@@ -86,7 +82,7 @@ from that installation to query, create, or remove displays. Pass
 `"persistent": false` for a configuration scoped to the running Host.
 
 ```sh
-host="/Applications/XSCC Host.app/Contents/MacOS/xscc-host"
+host="/Applications/XSCC.app/Contents/MacOS/xscc-desktop"
 "$host" --virtual-display-status
 "$host" --virtual-display-configure '{"count":1,"modes":[],"persistent":false}'
 "$host" --virtual-display-configure '{"count":0,"modes":[],"persistent":false}'
@@ -116,14 +112,14 @@ Portable packaging checks:
 python3 .github/scripts/test-gpui-macos-package.py
 ```
 
-On the native runner, build and test both feature sets with the exact lockfile,
-then run the packager against each release binary. Exercise `--help` and the
+On the native runner, build and test the combined feature set with the exact lockfile,
+then package the release binary. Exercise `--help` and the
 headless codec probe (`--check-hwcodec-config --stdout`) before interactive tests.
 Do not run a host/service or change privacy grants as a build smoke test.
 
 Before calling the macOS candidate usable, record physical-Mac evidence for:
 
-1. Both apps launch from their bundles on macOS 26 without missing dylibs.
+1. Both modes launch from the same bundle on macOS 26 without missing dylibs.
 2. Controller connects/authenticates, receives video/audio, reconnects, and closes
    without leaving remote keys/buttons held.
 3. Host capture and input work after user-granted permissions; denial is visible

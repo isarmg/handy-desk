@@ -1,4 +1,7 @@
 use crate::identity::ApplicationIdentity;
+use device_management::protocol::{
+    self, Binding, EnrollmentRequest, PairingRequest, PairingResponse,
+};
 use rand::{TryRng, rngs::SysRng};
 use reqwest::{
     Client, Response, StatusCode,
@@ -10,7 +13,6 @@ use std::{borrow::Cow, time::Duration};
 use thiserror;
 use url::Url;
 use uuid::Uuid;
-use xscc::protocol::{self, Binding, EnrollmentRequest, PairingRequest, PairingResponse};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -151,8 +153,8 @@ impl SavedBinding {
         self.credential.as_str()
     }
 
-    pub fn connection(&self) -> Result<xscc::transport::ManagerConnection> {
-        xscc::transport::ManagerConnection::new(
+    pub fn connection(&self) -> Result<device_management::transport::ManagerConnection> {
+        device_management::transport::ManagerConnection::new(
             self.server.connection_url().as_str(),
             Zeroizing::new(self.credential.to_string()),
         )
@@ -175,6 +177,50 @@ pub struct EnrollmentClient {
     http: Client,
     server: ServerOrigin,
     identity: ApplicationIdentity,
+}
+
+#[derive(Serialize)]
+struct AccountEnrollment<'a> {
+    username: &'a str,
+    password: &'a str,
+    installation_id: Uuid,
+    credential: &'a str,
+    name: &'a str,
+    role: protocol::InstanceRole,
+}
+
+pub fn account_username(input: &str) -> Result<String> {
+    let username = input.trim_ascii();
+    if input.len() > 64
+        || input.bytes().any(|byte| byte.is_ascii_control())
+        || username.len() < 3
+        || !username
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        || !username
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        || !username
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return Err(EnrollmentError::Configuration);
+    }
+    Ok(username.to_ascii_lowercase())
+}
+
+pub fn valid_account_password(password: &str) -> bool {
+    (12..=1024).contains(&password.len()) && !password.bytes().any(|byte| byte.is_ascii_control())
+}
+
+fn new_credential() -> Result<Zeroizing<String>> {
+    let mut random = Zeroizing::new([0u8; 32]);
+    SysRng
+        .try_fill_bytes(random.as_mut())
+        .map_err(|_| EnrollmentError::Unavailable)?;
+    Ok(Zeroizing::new(hex::encode(random.as_ref())))
 }
 
 impl EnrollmentClient {
@@ -202,6 +248,45 @@ impl EnrollmentClient {
         Ok(())
     }
 
+    pub(crate) async fn sign_in(
+        &self,
+        installation_id: Uuid,
+        username: &str,
+        password: &str,
+        name: &str,
+        previous: Option<&SavedBinding>,
+    ) -> Result<SavedBinding> {
+        let credential = match previous {
+            Some(saved) => Zeroizing::new(saved.credential().to_owned()),
+            None => new_credential()?,
+        };
+        let response = self
+            .http
+            .post(self.server.endpoint("/xscc/v4/account/enroll"))
+            .json(&AccountEnrollment {
+                username,
+                password,
+                installation_id,
+                credential: credential.as_str(),
+                name,
+                role: self.identity.role,
+            })
+            .send()
+            .await
+            .map_err(|_| EnrollmentError::Unavailable)?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return Err(EnrollmentError::Unauthorized);
+        }
+        let binding: Binding = decode(response).await?;
+        if binding.installation_id != installation_id {
+            return Err(EnrollmentError::BindingMismatch);
+        }
+        if let Some(previous) = previous {
+            verify_binding(previous.binding(), &binding)?;
+        }
+        SavedBinding::restore(self.server.clone(), binding, credential)
+    }
+
     /// installation_id must come from base::managed_identity in the service's
     /// existing shared installation directory, never a GUI/session-generated ID.
     pub async fn enroll_new<S: BindingStore>(
@@ -222,10 +307,6 @@ impl EnrollmentClient {
         {
             return Err(EnrollmentError::RoleUnsupported);
         }
-        let mut random = Zeroizing::new([0u8; 32]);
-        SysRng
-            .try_fill_bytes(random.as_mut())
-            .map_err(|_| EnrollmentError::Unavailable)?;
         let saved = SavedBinding::restore(
             self.server.clone(),
             Binding {
@@ -233,7 +314,7 @@ impl EnrollmentClient {
                 device_id: pairing.device_id,
                 installation_id,
             },
-            Zeroizing::new(hex::encode(random.as_ref())),
+            new_credential()?,
         )?;
         store.create(&saved).await?;
         self.submit(store, &saved, authorization_code).await
@@ -419,6 +500,17 @@ mod tests {
         backend: protocol::Backend::Rustdesk,
         role: protocol::InstanceRole::Controlled,
     };
+
+    #[test]
+    fn account_inputs_keep_password_whitespace_and_normalize_the_username() {
+        assert_eq!(account_username(" Test.Account ").unwrap(), "test.account");
+        for username in ["a", "-leading", "trailing.", "mail@domain", "a\tb"] {
+            assert!(account_username(username).is_err());
+        }
+        assert!(valid_account_password(" correct password "));
+        assert!(!valid_account_password("short"));
+        assert!(!valid_account_password("invalid password\n"));
+    }
 
     struct RefusingStore(bool);
 
@@ -642,6 +734,87 @@ mod tests {
         let pairing = client.pairing(&"a".repeat(36)).await.unwrap();
         assert_eq!(pairing.manager_id, manager_id);
         assert_eq!(pairing.device_id, device_id);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn account_sign_in_reuses_the_role_scoped_device_credential() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let binding = Binding {
+            manager_id: Uuid::new_v4(),
+            device_id: Uuid::new_v4(),
+            installation_id: Uuid::new_v4(),
+        };
+        let expected = binding.clone();
+        let previous = SavedBinding::restore(
+            origin.clone(),
+            binding.clone(),
+            Zeroizing::new("a".repeat(64)),
+        )
+        .unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("POST /xscc/v4/account/enroll "));
+            let mut length = 0;
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({
+                    "username": "test.account",
+                    "password": " correct password ",
+                    "installation_id": expected.installation_id,
+                    "credential": "a".repeat(64),
+                    "name": "Workshop",
+                    "role": "controlled"
+                })
+            );
+            let body = serde_json::to_string(&expected).unwrap();
+            stream
+                .get_mut()
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        let saved = EnrollmentClient::new(origin, TEST_IDENTITY)
+            .unwrap()
+            .sign_in(
+                binding.installation_id,
+                "test.account",
+                " correct password ",
+                "Workshop",
+                Some(&previous),
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.binding(), &binding);
+        assert_eq!(saved.credential(), previous.credential());
         server.await.unwrap();
     }
 

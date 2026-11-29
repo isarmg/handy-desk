@@ -12,7 +12,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test display profiles and signal timing
-        run: cargo test --locked --offline --manifest-path drivers/virtual-display/Cargo.toml
+        run: cargo --config .cargo/native-offline.toml test --locked --offline --manifest-path drivers/virtual-display/Cargo.toml
   unsigned-driver:
     needs: cpu
     runs-on: windows-2022

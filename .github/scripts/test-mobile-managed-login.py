@@ -1,5 +1,6 @@
 """Source-contract gates; these do not replace device login/streaming tests."""
 import pathlib
+import tomllib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -24,13 +25,18 @@ class MobileManagedLoginContract(unittest.TestCase):
         self.assertIn('interface.msgbox("input-password"', function)
 
     def test_android_candidate_keeps_managed_without_lan_test_feature(self):
-        cargo = (ROOT / 'Cargo.toml').read_text()
-        defaults = next(line for line in cargo.splitlines() if line.startswith('default ='))
-        self.assertIn('"managed"', defaults)
-        script = (ROOT / 'flutter/ndk_arm64.sh').read_text()
-        self.assertNotIn('--no-default-features', script)
-        self.assertNotIn('test-lan-direct', script)
-        self.assertIn('--platform 29 --target aarch64-linux-android build', script)
+        cargo = tomllib.loads((ROOT / 'Cargo.toml').read_text())
+        features = cargo['features']
+        self.assertIn('gpui-mobile-session', features['default'])
+        self.assertIn('gpui-session', features['gpui-mobile-session'])
+        self.assertIn('managed', features['gpui-session'])
+        workflow = (ROOT / '.github/workflows/gpui-android-smoke.yml').read_text()
+        self.assertIn('FEATURES=(--no-default-features --features mobile-management,mobile-session)', workflow)
+
+    def test_mobile_sign_in_registers_a_controller(self):
+        mobile = (ROOT / 'apps/mobile/src/management.rs').read_text()
+        self.assertIn('role: device_management::protocol::InstanceRole::Controller', mobile)
+        self.assertIn('manager.sign_in(&server, &username, password, name, Vec::new())', mobile)
 
 
 if __name__ == '__main__':

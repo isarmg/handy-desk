@@ -1,5 +1,8 @@
-//! Native process lifecycle for the separate GPUI applications.
+//! Native process lifecycle for the desktop application's controller and host roles.
 use hbb_common::config;
+use std::sync::OnceLock;
+
+static HOST_ROLE: OnceLock<bool> = OnceLock::new();
 
 pub fn test_lan_direct_compiled() -> bool {
     cfg!(feature = "test-lan-direct")
@@ -19,20 +22,27 @@ mod test_direct;
 pub use test_direct::{guard_test_direct_child, test_direct_addresses};
 
 pub fn is_host() -> bool {
-    cfg!(feature = "gpui-host")
+    HOST_ROLE.get().copied().unwrap_or(false)
 }
 
-fn set_application_name() {
+fn select_role(host: bool) -> Result<(), String> {
+    if host && !cfg!(feature = "gpui-host") {
+        return Err("This build only supports controlling other devices".into());
+    }
+    if *HOST_ROLE.get_or_init(|| host) != host {
+        return Err("The desktop process already owns a different role".into());
+    }
     *config::APP_NAME.write().unwrap() = if is_host() {
         "XSCC Host"
     } else {
         "XSCC Controller"
     }
     .into();
+    Ok(())
 }
 
-fn prepare(_headless: bool) -> Result<(), String> {
-    set_application_name();
+fn prepare(host: bool, _headless: bool) -> Result<(), String> {
+    select_role(host)?;
     if !is_host() {
         config::HARD_SETTINGS
             .write()
@@ -56,10 +66,9 @@ fn prepare(_headless: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn initialize() -> Result<(), String> {
-    prepare(false)?;
-    static LOGGER: std::sync::OnceLock<Option<hbb_common::flexi_logger::LoggerHandle>> =
-        std::sync::OnceLock::new();
+pub fn initialize(host: bool) -> Result<(), String> {
+    prepare(host, false)?;
+    static LOGGER: OnceLock<Option<hbb_common::flexi_logger::LoggerHandle>> = OnceLock::new();
     LOGGER.get_or_init(|| {
         hbb_common::init_log(
             false,
@@ -71,9 +80,11 @@ pub fn initialize() -> Result<(), String> {
         )
     });
     #[cfg(all(target_os = "linux", feature = "gpui-host"))]
-    crate::platform::linux::start_gpui_host_audio()?;
+    if host {
+        crate::platform::linux::start_gpui_host_audio()?;
+    }
     #[cfg(all(windows, feature = "gpui-host"))]
-    {
+    if host {
         windows_host::installed_executable().map_err(|e| e.to_string())?;
         if !crate::platform::windows::is_elevated(None).map_err(|e| e.to_string())? {
             return Err("Open XSCC Host as administrator to configure its system service".into());
@@ -84,14 +95,37 @@ pub fn initialize() -> Result<(), String> {
         // Never create a second, user-owned host manager when the system owner is absent.
         return Ok(());
     }
-    #[cfg(not(all(windows, feature = "gpui-host")))]
+    std::thread::Builder::new()
+        .name("xscc-native-owner".into())
+        .spawn(|| crate::start_server(false, false))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(feature = "gpui-host")]
+pub fn open_host_settings() -> hbb_common::ResultType<()> {
+    let executable = std::env::current_exe()?;
+    #[cfg(windows)]
     {
-        std::thread::Builder::new()
-            .name("xscc-native-owner".into())
-            .spawn(|| crate::start_server(false, false))
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        // Resolve the protected installed binary before prompting to elevate it.
+        windows_host::installed_executable()?;
+        let executable = executable.to_str().ok_or_else(|| {
+            std::io::Error::other("The XSCC installation path contains invalid text")
+        })?;
+        if !crate::platform::windows::run_uac(executable, "--host")? {
+            hbb_common::bail!("Could not open host settings with administrator approval");
+        }
     }
+    #[cfg(not(windows))]
+    {
+        let mut child = std::process::Command::new(executable).arg("--host").spawn()?;
+        std::thread::Builder::new().name("xscc-host-settings".into()).spawn(move || {
+            if let Err(error) = child.wait() {
+                hbb_common::log::warn!("Could not wait for host settings: {error}");
+            }
+        })?;
+    }
+    Ok(())
 }
 
 #[cfg(all(
@@ -101,13 +135,12 @@ pub fn initialize() -> Result<(), String> {
 pub fn initialize_virtual_display_cli() -> Result<(), String> {
     #[cfg(windows)]
     {
-        initialize()
+        initialize(true)
     }
     #[cfg(target_os = "macos")]
     {
         // The running graphical Host owns the displays for their full lifetime.
-        set_application_name();
-        Ok(())
+        select_role(true)
     }
 }
 
@@ -148,7 +181,7 @@ pub fn handle_background_command() -> bool {
             crate::platform::windows::alloc_console();
         }
         let result = (|| -> hbb_common::ResultType<()> {
-            prepare(true).map_err(hbb_common::anyhow::Error::msg)?;
+            prepare(true, true).map_err(hbb_common::anyhow::Error::msg)?;
             let address = crate::test_lan::configured_bind()?;
             hbb_common::init_log(false, "test-lan-host");
             crate::test_lan::run_host(address)
@@ -165,7 +198,7 @@ pub fn handle_background_command() -> bool {
     ) {
         return false;
     }
-    if let Err(error) = prepare(true) {
+    if let Err(error) = prepare(cfg!(feature = "gpui-host"), true) {
         eprintln!("{error}");
         std::process::exit(1);
     }
@@ -225,8 +258,8 @@ pub(crate) mod windows_host {
         let converted = unsafe { folder.to_string() };
         unsafe { CoTaskMemFree(Some(folder.0.cast())) };
         let expected = PathBuf::from(converted?)
-            .join("XSCC-Host")
-            .join("xscc-host.exe");
+            .join("XSCC")
+            .join("xscc-desktop.exe");
         let current = std::fs::canonicalize(std::env::current_exe()?)?;
         let expected = std::fs::canonicalize(expected)?;
         if !current
