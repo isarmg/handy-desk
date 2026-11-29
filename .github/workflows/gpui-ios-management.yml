@@ -127,9 +127,9 @@ jobs:
           count_tests=$(cargo test --locked --bin xscc-mobile count_buttons 2>&1) || { printf '%s\n' "$count_tests"; exit 1; }
           printf '%s\n' "$count_tests"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$count_tests" || { echo 'Mobile virtual display count interaction test did not run' >&2; exit 1; }
-          retry_test=$(cargo test --locked --bin xscc-mobile failed_enrollment_keeps_retry_form 2>&1) || { printf '%s\n' "$retry_test"; exit 1; }
+          retry_test=$(cargo test --locked --bin xscc-mobile panel::interaction_tests::failed_sign_in_keeps_retry_form_after_configuration_is_saved -- --exact 2>&1) || { printf '%s\n' "$retry_test"; exit 1; }
           printf '%s\n' "$retry_test"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$retry_test" || { echo 'Enrollment retry interaction test did not run' >&2; exit 1; }
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$retry_test" || { echo 'Account sign-in retry interaction test did not run' >&2; exit 1; }
           lifecycle_test=$(cargo test --locked --bin xscc-mobile unchanged_status_is_republished_only_on_foreground_or_refresh 2>&1) || { printf '%s\n' "$lifecycle_test"; exit 1; }
           printf '%s\n' "$lifecycle_test"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$lifecycle_test" || { echo 'Foreground and refresh status regression did not run' >&2; exit 1; }
