@@ -42,6 +42,12 @@ pub enum Error {
     Version,
     #[error("Sunshine configuration must explicitly set origin_web_ui_allowed to pc")]
     WebUiPolicy,
+    #[error(
+        "Sunshine configuration must explicitly set lan_encryption_mode and wan_encryption_mode to 2"
+    )]
+    EncryptionPolicy,
+    #[error("Sunshine configuration must explicitly set upnp to disabled")]
+    UpnpPolicy,
     #[error("Sunshine returned an invalid CSRF token")]
     Csrf,
 }
@@ -62,7 +68,7 @@ pub struct Admin {
 
 impl Admin {
     /// Authenticate to a running Sunshine process using its provisioned leaf certificate.
-    /// The configuration response checks the declared Web UI policy and API version.
+    /// Verify the API version and the declared Web UI, encryption, and UPnP settings.
     pub async fn connect(
         address: SocketAddr,
         leaf_certificate: CertificateDer<'static>,
@@ -114,6 +120,14 @@ impl Admin {
         }
         if config.origin_web_ui_allowed.as_deref() != Some("pc") {
             return Err(Error::WebUiPolicy);
+        }
+        if config.lan_encryption_mode.as_deref() != Some("2")
+            || config.wan_encryption_mode.as_deref() != Some("2")
+        {
+            return Err(Error::EncryptionPolicy);
+        }
+        if config.upnp.as_deref() != Some("disabled") {
+            return Err(Error::UpnpPolicy);
         }
         Ok(admin)
     }
@@ -171,6 +185,9 @@ struct Configuration {
     status: bool,
     version: String,
     origin_web_ui_allowed: Option<String>,
+    lan_encryption_mode: Option<String>,
+    wan_encryption_mode: Option<String>,
+    upnp: Option<String>,
 }
 
 #[derive(Deserialize)]

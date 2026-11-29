@@ -98,6 +98,37 @@ async fn rejects_nonlocal_addresses_and_unqualified_servers() {
 }
 
 #[tokio::test]
+async fn requires_explicit_encryption_and_disabled_upnp() {
+    for (key, unsafe_value, wrong_type) in [
+        ("lan_encryption_mode", "0", json!(2)),
+        ("wan_encryption_mode", "1", json!(2)),
+        ("upnp", "enabled", json!(false)),
+    ] {
+        for value in [None, Some(json!(unsafe_value)), Some(wrong_type)] {
+            let is_wrong_type = value.as_ref().is_some_and(|value| !value.is_string());
+            let mut config = configuration();
+            let fields = config.as_object_mut().unwrap();
+            if let Some(value) = value {
+                fields.insert(key.into(), value);
+            } else {
+                fields.remove(key);
+            }
+            let fixture = Fixture::start(vec![Exchange::get("/api/config", config)]).await;
+            let result = connect(fixture.address, fixture.certificate.clone()).await;
+            assert!(
+                match (key, is_wrong_type) {
+                    (_, true) => matches!(result, Err(Error::Json(_))),
+                    ("upnp", false) => matches!(result, Err(Error::UpnpPolicy)),
+                    (_, false) => matches!(result, Err(Error::EncryptionPolicy)),
+                },
+                "unexpected result for {key}"
+            );
+            fixture.finish().await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn unsuccessful_updates_are_reported_and_malformed_tokens_prevent_requests() {
     let fixture = Fixture::start(vec![
         Exchange::get("/api/config", configuration()),
@@ -138,7 +169,14 @@ async fn redirects_and_oversized_responses_are_rejected() {
 }
 
 fn configuration() -> Value {
-    json!({ "status": true, "version": SUNSHINE_VERSION, "origin_web_ui_allowed": "pc" })
+    json!({
+        "status": true,
+        "version": SUNSHINE_VERSION,
+        "origin_web_ui_allowed": "pc",
+        "lan_encryption_mode": "2",
+        "wan_encryption_mode": "2",
+        "upnp": "disabled",
+    })
 }
 
 async fn connect(
