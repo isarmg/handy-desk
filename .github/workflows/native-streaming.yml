@@ -40,5 +40,5 @@ jobs:
       - name: Test Sunshine administration with pinned TLS
         run: |
           cargo fmt -p sunshine-host -- --check
-          cargo --config .cargo/native-offline.toml clippy -p sunshine-host --locked --offline --all-targets -- -D warnings
-          cargo --config .cargo/native-offline.toml test -p sunshine-host --locked --offline
+          cargo clippy --config .cargo/native-offline.toml -p sunshine-host --locked --offline --all-targets -- -D warnings
+          cargo test --config .cargo/native-offline.toml -p sunshine-host --locked --offline
