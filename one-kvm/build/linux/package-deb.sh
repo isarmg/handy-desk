@@ -2,13 +2,12 @@
 # Build deb packages from pre-compiled binaries
 # Binaries are compiled once on Debian 12 (GLIBC 2.36) via build-images.sh
 # This script packages them directly on the host using dpkg-deb
-# Usage: ./build/package-deb.sh [arch]
-# Example: ./build/build-deb.sh aarch64
+# Run from One-KVM with `bash build/linux/package-deb.sh [arch]`.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # Version from Cargo.toml
 VERSION=$(grep -m1 '^version =' "$PROJECT_DIR/Cargo.toml" | cut -d'"' -f2)
@@ -39,7 +38,7 @@ package_arch() {
     local BINARY_PATH="$PROJECT_DIR/target/$RUST_TARGET/release/one-kvm"
     if [[ ! -f "$BINARY_PATH" ]]; then
         echo "Error: Binary not found at $BINARY_PATH"
-        echo "Please run ./build/build-images.sh first."
+        echo "Build the native binary first with bash \"$SCRIPT_DIR/build-images.sh\"."
         return 1
     fi
 
@@ -53,7 +52,7 @@ package_arch() {
     mkdir -p "$PKG_DIR/etc/one-kvm/ventoy"
     mkdir -p "$PKG_DIR/lib/systemd/system"
     mkdir -p "$PKG_DIR/usr/share/doc/one-kvm"
-    cp "$SCRIPT_DIR/debian/copyright" "$PKG_DIR/usr/share/doc/one-kvm/copyright"
+    cp "$PROJECT_DIR/build/debian/copyright" "$PKG_DIR/usr/share/doc/one-kvm/copyright"
     cp "$PROJECT_DIR/LICENSE" "$PKG_DIR/usr/share/doc/one-kvm/LICENSE"
     cp -R "$PROJECT_DIR/licenses" "$PKG_DIR/usr/share/doc/one-kvm/licenses"
     cp "$PROJECT_DIR/SOURCE.json" "$PKG_DIR/usr/share/doc/one-kvm/SOURCE.json"

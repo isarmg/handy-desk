@@ -5,14 +5,21 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+PACKAGER = Path("build/linux/package-deb.sh")
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix="one-kvm-package-test-") as directory:
         fixture = Path(directory)
-        (fixture / "build").mkdir()
-        for relative in ("build/package-deb.sh", "build/one-kvm.service", "build/debian/copyright", "LICENSE", "SOURCE.json", "docs/managed-kvm-operations.md"):
+        for relative in (
+            PACKAGER,
+            "build/linux/one-kvm.service",
+            "build/debian/copyright",
+            "LICENSE",
+            "SOURCE.json",
+            "docs/managed-kvm-operations.md",
+        ):
             target = fixture / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
@@ -23,7 +30,8 @@ def main():
         binary = fixture / "target/x86_64-unknown-linux-gnu/release/one-kvm"
         binary.parent.mkdir(parents=True)
         shutil.copy2("/bin/true", binary)
-        subprocess.run(["bash", str(fixture / "build/package-deb.sh"), "amd64"], check=True)
+        package_command = ["bash", str(fixture / PACKAGER)]
+        subprocess.run([*package_command, "amd64"], check=True)
         package = next((fixture / "target/debian").glob("*.deb"))
         extracted, control = fixture / "extracted", fixture / "control"
         subprocess.run(["dpkg-deb", "--extract", str(package), str(extracted)], check=True)
@@ -40,7 +48,7 @@ def main():
         postinst = (control / "postinst").read_text()
         assert "systemctl start" not in postinst
         assert "install -d -m 0700 /etc/one-kvm" in postinst
-        rejected = subprocess.run(["bash", str(fixture / "build/package-deb.sh"), "invalid-arch"], capture_output=True)
+        rejected = subprocess.run([*package_command, "invalid-arch"], capture_output=True)
         assert rejected.returncode != 0
     print("Native Debian package, persistent private data and explicit startup verified.")
 

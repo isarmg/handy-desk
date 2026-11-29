@@ -1,12 +1,11 @@
 #!/bin/bash
 # Build cross-compiled binaries using cross with custom Dockerfiles
-# Usage: ./build/build-images.sh [arch]
-# Example: ./build/build-images.sh x86_64
+# Run from One-KVM with `bash build/linux/build-images.sh [arch]`.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # Cross mounts the current directory. The parent also holds One-KVM's shared
 # path dependencies and Cargo registry mirror.
@@ -93,4 +92,4 @@ for target in "${ARCH_MAP[@]}"; do
     fi
 done
 echo ""
-echo "Next step: ./build/package-deb.sh (native packages only)"
+echo "Package the native binaries with bash \"$SCRIPT_DIR/package-deb.sh\"."

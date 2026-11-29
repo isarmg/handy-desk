@@ -12,7 +12,7 @@ cargo install wasm-bindgen-cli --version 0.2.129 --locked
 cargo run --manifest-path tools/web-build/Cargo.toml --locked --offline --release -- build --product-root . --offline
 ```
 
-Linux 构建使用已安装的 `cross` 0.2.5、容器工具和 Debian 12 平台开发库。运行 `bash build/build-images.sh` 从 `build/native-sources/` 中编译媒体库及 Rockchip 支持，再运行 `bash build/package-deb.sh` 打包。可用 `bash build/build-images.sh test` 检查 x86_64 宿主逻辑。源码归档及保留的原始许可证记录在 `build/native-sources/SOURCE.json`。
+Linux 构建使用已安装的 `cross` 0.2.5、容器工具和 Debian 12 平台开发库。运行 `bash build/linux/build-images.sh` 从 `build/native-sources/` 中编译媒体库及 Rockchip 支持，再运行 `bash build/linux/package-deb.sh` 打包。可用 `bash build/linux/build-images.sh test` 检查 x86_64 宿主逻辑。源码归档及保留的原始许可证记录在 `build/native-sources/SOURCE.json`。
 
 Windows 构建需要 MSVC、Windows SDK、vcpkg 和配套构建工具。在 MSVC 环境中设置 `VCPKG_ROOT`，再使用 `vcpkg-configuration.json` 选定的本地端口构建静态依赖。DirectShow 采集依赖的 FFmpeg 带有独立的构建配置。
 

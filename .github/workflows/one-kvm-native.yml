@@ -30,7 +30,7 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt,clippy
       - name: Validate native package contents
-        run: python3 build/test-native-packaging.py
+        run: python3 build/linux/test-native-packaging.py
       - name: Check host formatting and management contracts
         run: |
           cargo fmt -- --check
@@ -68,11 +68,11 @@ jobs:
       - name: Install cross-compilation build tool
         run: cargo install cross --version 0.2.5 --locked
       - name: Test native host logic in the x86_64 build environment
-        run: bash build/build-images.sh test
+        run: bash build/linux/build-images.sh test
       - name: Build native Linux binaries and Debian packages
         run: |
-          bash build/build-images.sh
-          bash build/package-deb.sh
+          bash build/linux/build-images.sh
+          bash build/linux/package-deb.sh
       - uses: actions/upload-artifact@v4
         with:
           name: one-kvm-linux-deb
