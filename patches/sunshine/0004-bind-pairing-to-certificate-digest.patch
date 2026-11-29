@@ -1,0 +1,409 @@
+diff --git a/src/confighttp.cpp b/src/confighttp.cpp
+index 3918d71ec0072f1eb526d940c9a3977f75c178bc..237ef93d5819af052f4cb8b60c7d448858053844 100644
+--- a/src/confighttp.cpp
++++ b/src/confighttp.cpp
+@@ -518,13 +518,16 @@
+     BOOST_LOG(debug) << "DESTINATION :: "sv << request->path;
+
+     for (auto &[name, val] : request->header) {
+-      BOOST_LOG(debug) << name << " -- " << (name == "Authorization" ? "CREDENTIALS REDACTED" : val);
++      const bool sensitive = SimpleWeb::case_insensitive_equal(name, "Authorization") ||
++                             SimpleWeb::case_insensitive_equal(name, "Cookie") ||
++                             SimpleWeb::case_insensitive_equal(name, "X-CSRF-Token");
++      BOOST_LOG(debug) << name << " -- " << (sensitive ? "CREDENTIALS REDACTED" : val);
+     }
+
+     BOOST_LOG(debug) << " [--] "sv;
+
+     for (auto &[name, val] : request->parse_query_string()) {
+-      BOOST_LOG(debug) << name << " -- " << val;
++      BOOST_LOG(debug) << name << " -- " << (SimpleWeb::case_insensitive_equal(name, "csrf_token") ? "CREDENTIALS REDACTED" : val);
+     }
+
+     BOOST_LOG(debug) << " [--] "sv;
+@@ -1800,6 +1803,7 @@
+         {"id", pairing.id},
+         {"name", pairing.name},
+         {"address", pairing.address},
++        {"certificate_sha256", pairing.certificate_sha256},
+       });
+     }
+     send_response(response, output_tree);
+@@ -1860,12 +1864,13 @@
+    * @code{.json}
+    * {
+    *   "pairing_id": "<pairing_id>",
++   *   "certificate_sha256": "<lowercase sha256 of the client certificate DER>",
+    *   "pin": "<pin>",
+    *   "name": "Friendly Client Name"
+    * }
+    * @endcode
+    *
+-   * @api_examples{/api/pin| POST| {"pairing_id":"0123456789abcdef0123456789abcdef","pin":"1234","name":"My PC"}}
++   * @api_examples{/api/pin| POST| {"pairing_id":"0123456789abcdef0123456789abcdef","certificate_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","pin":"1234","name":"My PC"}}
+    */
+   void savePin(const resp_https_t &response, const req_https_t &request) {
+     if (!check_content_type(response, request, "application/json")) {
+@@ -1889,11 +1894,16 @@
+       nlohmann::json input_tree = nlohmann::json::parse(ss);
+       const std::string name = input_tree.value("name", "");
+       const std::string pairing_id = input_tree.value("pairing_id", "");
++      const std::string digest = input_tree.value("certificate_sha256", "");
+       const std::string pin = input_tree.value("pin", "");
+       if (!nvhttp::is_valid_pairing_id(pairing_id)) {
+         bad_request(response, request, "pairing_id must contain exactly 32 hexadecimal characters");
+         return;
+       }
++      if (!nvhttp::is_valid_certificate_sha256(digest)) {
++        bad_request(response, request, "certificate_sha256 must contain exactly 64 lowercase hexadecimal characters");
++        return;
++      }
+       if (!nvhttp::is_valid_pairing_pin(pin)) {
+         bad_request(response, request, "PIN must contain exactly 4 numeric digits");
+         return;
+@@ -1903,11 +1913,10 @@
+         return;
+       }
+
+-      output_tree["status"] = nvhttp::pin(pairing_id, pin, name);
++      output_tree["status"] = nvhttp::pin(pairing_id, digest, pin, name);
+       send_response(response, output_tree);
+-    } catch (std::exception &e) {
+-      BOOST_LOG(warning) << "SavePin: "sv << e.what();
+-      bad_request(response, request, e.what());
++    } catch (const nlohmann::json::exception &) {
++      bad_request(response, request, "Invalid pairing approval");
+     }
+   }
+
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 08188cb7accc07aab25c8db0bd711b55716f11b7..681007c5bdf6f51a83a2d3e3af1a64b9840b07fa 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -306,6 +306,20 @@
+     return certificate ? crypto::pem(certificate) : std::string {};
+   }
+
++  std::string certificate_sha256(std::string_view cert_pem) {
++    const auto certificate = crypto::x509(cert_pem);
++    crypto::sha256_t digest;
++    unsigned int length = 0;
++    if (!certificate || X509_digest(certificate.get(), EVP_sha256(), digest.data(), &length) != 1 || length != digest.size()) {
++      return {};
++    }
++    auto fingerprint = util::hex_vec(digest, true);
++    std::ranges::transform(fingerprint, fingerprint.begin(), [](const char c) {
++      return c >= 'A' && c <= 'F' ? static_cast<char>(c + ('a' - 'A')) : c;
++    });
++    return fingerprint;
++  }
++
+   /**
+    * @brief Rebuild the GameStream trust stores from enabled paired-client records.
+    *
+@@ -681,6 +695,12 @@
+            });
+   }
+
++  bool is_valid_certificate_sha256(std::string_view digest) {
++    return digest.size() == 2 * SHA256_DIGEST_LENGTH && std::ranges::all_of(digest, [](const char c) {
++      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
++    });
++  }
++
+   bool is_valid_pairing_pin(const std::string_view pin) {
+     return pin.size() == 4 && std::ranges::all_of(pin, [](const char character) {
+              return character >= '0' && character <= '9';
+@@ -714,10 +734,15 @@
+     std::vector<pending_pairing_t> result;
+     result.reserve(pending_sessions.size());
+     for (const auto *sess : pending_sessions) {
++      auto digest = certificate_sha256(sess->client.cert);
++      if (digest.empty()) {
++        continue;
++      }
+       result.push_back({
+         .id = sess->async_insert_pin.id,
+         .name = sess->async_insert_pin.device_name,
+         .address = sess->async_insert_pin.address,
++        .certificate_sha256 = std::move(digest),
+       });
+     }
+     return result;
+@@ -1163,8 +1188,9 @@
+     }
+   }
+
+-  bool pin(const std::string_view pairing_id, std::string pin, std::string name) {
+-    if (!is_valid_pairing_id(pairing_id) || !is_valid_pairing_pin(pin) || !is_valid_pairing_name(name)) {
++  bool pin(const std::string_view pairing_id, const std::string_view expected_certificate_sha256, std::string pin, std::string name) {
++    if (!is_valid_pairing_id(pairing_id) || !is_valid_certificate_sha256(expected_certificate_sha256) ||
++        !is_valid_pairing_pin(pin) || !is_valid_pairing_name(name)) {
+       return false;
+     }
+
+@@ -1182,6 +1208,9 @@
+       }
+
+       auto &sess = sess_it->second;
++      if (certificate_sha256(sess.client.cert) != expected_certificate_sha256) {
++        return false;
++      }
+       pt::ptree tree;
+       getservercert(sess, tree, pin);
+       if (!sess.failed) {
+@@ -1336,10 +1365,15 @@
+     nlohmann::json named_cert_nodes = nlohmann::json::array();
+     std::lock_guard lock {client_auth_mutex()};
+     for (const auto &named_cert : client_root.named_devices) {
++      auto digest = certificate_sha256(named_cert.cert);
++      if (digest.empty()) {
++        continue;
++      }
+       nlohmann::json named_cert_node;
+       named_cert_node["name"] = named_cert.name;
+       named_cert_node["uuid"] = named_cert.uuid;
+       named_cert_node["enabled"] = named_cert.enabled;
++      named_cert_node["certificate_sha256"] = std::move(digest);
+       named_cert_nodes.push_back(named_cert_node);
+     }
+
+diff --git a/src/nvhttp.h b/src/nvhttp.h
+index cd8e4bb67dfff5bac9b3dc795f33f844b32903be..0413a4d9a01e3e57b1be5754d01e3e488ee24759 100644
+--- a/src/nvhttp.h
++++ b/src/nvhttp.h
+@@ -177,6 +177,7 @@
+     std::string id;  ///< Unguessable approval identifier.
+     std::string name;  ///< Untrusted device name reported by the pairing client.
+     std::string address;  ///< Network address from which the request originated.
++    std::string certificate_sha256;  ///< SHA-256 of the presented X.509 DER certificate.
+   };
+
+   /**
+@@ -195,6 +196,9 @@
+    * @return `true` when the value has the exact hexadecimal format Sunshine generates.
+    */
+   bool is_valid_pairing_id(std::string_view pairing_id);
++
++  /// Validate a canonical lower-case SHA-256 certificate fingerprint.
++  bool is_valid_certificate_sha256(std::string_view digest);
+
+   /**
+    * @brief Validate a Moonlight pairing PIN received from the REST API.
+@@ -315,15 +319,16 @@
+   /**
+    * @brief Apply the user supplied PIN to the explicitly selected pairing request.
+    * @param pairing_id Unguessable identifier of the pairing request to approve.
++   * @param expected_certificate_sha256 Fingerprint verified by the caller.
+    * @param pin The user supplied pin.
+    * @param name The user supplied name.
+    * @return `true` if Moonlight proves the PIN by completing the handshake, `false` otherwise.
+    * @note The handshake wait uses the configured `ping_timeout` and never exceeds the pairing session deadline.
+    * @examples
+-   * bool pin_status = nvhttp::pin("0123456789abcdef0123456789abcdef", "1234", "laptop");
++   * bool pin_status = nvhttp::pin(pairing_id, expected_certificate_sha256, "1234", "laptop");
+    * @examples_end
+    */
+-  bool pin(std::string_view pairing_id, std::string pin, std::string name);
++  bool pin(std::string_view pairing_id, std::string_view expected_certificate_sha256, std::string pin, std::string name);
+
+   /**
+    * @brief Remove single client.
+diff --git a/src_assets/common/assets/web/pin.html b/src_assets/common/assets/web/pin.html
+index 24f7899f1ed8b3ce5e5b9a77be4cdba737051a40..7469e72c2980702b0377785bf6e06fafcea74bcd 100644
+--- a/src_assets/common/assets/web/pin.html
++++ b/src_assets/common/assets/web/pin.html
+@@ -125,13 +125,15 @@
+        */
+       async registerDevice() {
+         this.status = null;
+-        if (!this.selectedPairingId) {
++        const pairing = this.pendingPairings.find((entry) => entry.id === this.selectedPairingId);
++        if (!pairing) {
+           this.status = {type: 'danger', message: this.i18n.t('pin.select_pairing_required')};
+           return;
+         }
+
+         const body = JSON.stringify({
+-          pairing_id: this.selectedPairingId,
++          pairing_id: pairing.id,
++          certificate_sha256: pairing.certificate_sha256,
+           pin: this.pin,
+           name: this.name,
+         });
+diff --git a/tests/unit/test_confighttp.cpp b/tests/unit/test_confighttp.cpp
+index d2a47d6b03acec31fd341de81bab2b8c3e81fecf..5e9abfa4911230c5898262c107d95b24bc23c607 100644
+--- a/tests/unit/test_confighttp.cpp
++++ b/tests/unit/test_confighttp.cpp
+@@ -85,6 +85,7 @@
+ X4wnh1bwdiidqpcgyuKossLOPxbS786WmsesaAWPnpoY6M8aija+ALwNNuWWmyMg
+ 9SVDV76xJzM36Uq7Kg3QJYTlY04WmPIdJHkCtXWf9g==
+ -----END CERTIFICATE-----)";
++  constexpr auto TEST_CERTIFICATE_SHA256 = "124548a2282f95a1f16fc98b713309f91806ffdc0100a8f760633171adc0161f";
+ }  // namespace
+
+ /**
+@@ -398,6 +399,7 @@
+   static std::string insert_pending_pairing() {
+     nvhttp::pair_session_t session;
+     session.client.uniqueID = "rest-api-client";
++    session.client.cert = TEST_PUBLIC_CERT;
+     session.async_insert_pin.salt = "ff5dc6eda99339a8a0793e216c4257c4";
+     session.async_insert_pin.device_name = "REST client";
+     session.async_insert_pin.address = "192.0.2.30";
+@@ -639,16 +641,19 @@
+   EXPECT_EQ(body.at("pairings").front().at("id"), pairing_id);
+   EXPECT_EQ(body.at("pairings").front().at("name"), "REST client");
+   EXPECT_EQ(body.at("pairings").front().at("address"), "192.0.2.30");
++  EXPECT_EQ(body.at("pairings").front().at("certificate_sha256"), TEST_CERTIFICATE_SHA256);
+ }
+
+ TEST_F(ConfigHttpTest, PairingRestApiRejectsMalformedFieldsWithoutConsumingRequest) {
+   const std::string pairing_id = insert_pending_pairing();
+   const std::array invalid_requests {
+-    nlohmann::json {{"pairing_id", "not-a-pairing-id"}, {"pin", "1234"}, {"name", "Client"}},
+-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "123"}, {"name", "Client"}},
+-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "12a4"}, {"name", "Client"}},
+-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", ""}},
+-    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", std::string(nvhttp::MAX_PAIRING_CLIENT_NAME_SIZE + 1, 'a')}},
++    nlohmann::json {{"pairing_id", "not-a-pairing-id"}, {"pin", "1234"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", "Client"}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", "Client"}, {"certificate_sha256", "invalid"}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "123"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "12a4"}, {"name", "Client"}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", ""}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
++    nlohmann::json {{"pairing_id", pairing_id}, {"pin", "1234"}, {"name", std::string(nvhttp::MAX_PAIRING_CLIENT_NAME_SIZE + 1, 'a')}, {"certificate_sha256", TEST_CERTIFICATE_SHA256}},
+   };
+
+   SimpleWeb::CaseInsensitiveMultimap headers;
+@@ -692,6 +697,7 @@
+     "/pairing-test",
+     nlohmann::json {
+       {"pairing_id", pairing_id},
++      {"certificate_sha256", TEST_CERTIFICATE_SHA256},
+       {"pin", "9875"},
+       {"name", "Client"},
+     }
+diff --git a/tests/unit/test_http_pairing.cpp b/tests/unit/test_http_pairing.cpp
+index 353180d6714eee9d75c526cf0058f91966eed545..1df10fc145cb9b8a64ecc60d8d935db1d77d96b8 100644
+--- a/tests/unit/test_http_pairing.cpp
++++ b/tests/unit/test_http_pairing.cpp
+@@ -7,6 +7,7 @@
+ #include "../tests_common.h"
+
+ // standard includes
++#include <algorithm>
+ #include <atomic>
+ #include <chrono>
+ #include <condition_variable>
+@@ -93,6 +94,7 @@
+ X4wnh1bwdiidqpcgyuKossLOPxbS786WmsesaAWPnpoY6M8aija+ALwNNuWWmyMg
+ 9SVDV76xJzM36Uq7Kg3QJYTlY04WmPIdJHkCtXWf9g==
+ -----END CERTIFICATE-----)";
++constexpr auto PUBLIC_CERT_SHA256 = "124548a2282f95a1f16fc98b713309f91806ffdc0100a8f760633171adc0161f";
+
+ struct PairingTest: BaseTest, testing::WithParamInterface<std::tuple<pairing_input, pairing_output>> {
+   /**
+@@ -383,6 +385,7 @@
+     return {
+       .client = {
+         .uniqueID = std::move(unique_id),
++        .cert = PUBLIC_CERT,
+       },
+       .async_insert_pin = {
+         .salt = "ff5dc6eda99339a8a0793e216c4257c4",
+@@ -547,7 +550,7 @@
+     ASSERT_FALSE(pairing_id.empty());
+     config::stream.ping_timeout = std::chrono::seconds {2};
+     std::packaged_task<bool()> pin_task {[&pairing_id]() {
+-      return pin(pairing_id, "5338", "Test client");
++      return pin(pairing_id, PUBLIC_CERT_SHA256, "5338", "Test client");
+     }};
+     auto pin_result = pin_task.get_future();
+     std::jthread pin_thread {std::move(pin_task)};
+@@ -568,7 +571,7 @@
+   const auto pairing_id = wait_for_pending_pairing();
+   ASSERT_FALSE(pairing_id.empty());
+   config::stream.ping_timeout = std::chrono::milliseconds {50};
+-  EXPECT_FALSE(pin(pairing_id, "0000", "Test client"));
++  EXPECT_FALSE(pin(pairing_id, PUBLIC_CERT_SHA256, "0000", "Test client"));
+   EXPECT_NE(client_response.get().find("status_code=\"200\""), std::string::npos);
+   EXPECT_TRUE(get_pending_pairings().empty());
+ }
+@@ -622,20 +625,32 @@
+   );
+
+   std::string attacker_pairing_id;
++  auto other = pending_session("attacker", "Living Room", "192.0.2.10");
++  other.client.cert = crypto::gen_creds("Other pending certificate", 2048).x509;
+   ASSERT_EQ(
+-    insert_pair_session(pending_session("attacker", "Living Room", "192.0.2.20"), attacker_pairing_id),
++    insert_pair_session(std::move(other), attacker_pairing_id),
+     pair_session_insert_e::ADDED
+   );
+   ASSERT_NE(legitimate_pairing_id, attacker_pairing_id);
++  const auto before = get_pending_pairings();
++  ASSERT_EQ(before.size(), 2);
++  const auto first = std::ranges::find(before, legitimate_pairing_id, &pending_pairing_t::id);
++  const auto second = std::ranges::find(before, attacker_pairing_id, &pending_pairing_t::id);
++  ASSERT_NE(first, before.end());
++  ASSERT_NE(second, before.end());
++  EXPECT_EQ(first->certificate_sha256, PUBLIC_CERT_SHA256);
++  ASSERT_NE(first->certificate_sha256, second->certificate_sha256);
++  EXPECT_FALSE(pin(legitimate_pairing_id, second->certificate_sha256, "1234", "Approved client"));
++  EXPECT_EQ(get_pending_pairings().size(), 2);
+
+   // Unit-test sessions have no parked HTTP response, so pin() returns false after
+   // consuming the explicitly selected session. The competing request must remain untouched.
+-  EXPECT_FALSE(pin(legitimate_pairing_id, "1234", "Approved client"));
++  EXPECT_FALSE(pin(legitimate_pairing_id, PUBLIC_CERT_SHA256, "1234", "Approved client"));
+
+   const auto pending = get_pending_pairings();
+   ASSERT_EQ(pending.size(), 1);
+   EXPECT_EQ(pending.front().id, attacker_pairing_id);
+-  EXPECT_EQ(pending.front().address, "192.0.2.20");
++  EXPECT_EQ(pending.front().address, "192.0.2.10");
+ }
+
+ TEST_F(PairingSessionRegistryTest, InvalidApprovalCannotConsumePendingSession) {
+@@ -645,11 +660,12 @@
+     pair_session_insert_e::ADDED
+   );
+
+-  EXPECT_FALSE(pin("unknown-approval", "1234", "Laptop"));
+-  EXPECT_FALSE(pin(pairing_id, "123", "Laptop"));
+-  EXPECT_FALSE(pin(pairing_id, "12a4", "Laptop"));
+-  EXPECT_FALSE(pin(pairing_id, "1234", ""));
+-  EXPECT_FALSE(pin(pairing_id, "1234", std::string(MAX_PAIRING_CLIENT_NAME_SIZE + 1, 'a')));
++  EXPECT_FALSE(pin("unknown-approval", PUBLIC_CERT_SHA256, "1234", "Laptop"));
++  EXPECT_FALSE(pin(pairing_id, "", "1234", "Laptop"));
++  EXPECT_FALSE(pin(pairing_id, PUBLIC_CERT_SHA256, "123", "Laptop"));
++  EXPECT_FALSE(pin(pairing_id, PUBLIC_CERT_SHA256, "12a4", "Laptop"));
++  EXPECT_FALSE(pin(pairing_id, PUBLIC_CERT_SHA256, "1234", ""));
++  EXPECT_FALSE(pin(pairing_id, PUBLIC_CERT_SHA256, "1234", std::string(MAX_PAIRING_CLIENT_NAME_SIZE + 1, 'a')));
+
+   const auto pending = get_pending_pairings();
+   ASSERT_EQ(pending.size(), 1);
+@@ -726,7 +742,7 @@
+     insert_pair_session(pending_session("current", "Current client", "192.0.2.20"), current_pairing_id),
+     pair_session_insert_e::ADDED
+   );
+-  EXPECT_FALSE(pin(expired_pairing_id, "1234", "Old client"));
++  EXPECT_FALSE(pin(expired_pairing_id, PUBLIC_CERT_SHA256, "1234", "Old client"));
+
+   const auto pending = get_pending_pairings();
+   ASSERT_EQ(pending.size(), 1);
+diff --git a/tests/unit/test_nvhttp_client_auth.cpp b/tests/unit/test_nvhttp_client_auth.cpp
+index a32e7f4316ea62d4dbe67d5fad5b311fb1323cc4..d0581e648fd8b3f96715a3b025f0ad3fbe7ebfdb 100644
+--- a/tests/unit/test_nvhttp_client_auth.cpp
++++ b/tests/unit/test_nvhttp_client_auth.cpp
+@@ -70,6 +70,9 @@
+
+   ASSERT_FALSE(uuid.empty());
+   EXPECT_EQ(nvhttp::get_cert_by_uuid(uuid), paired_credentials.x509);
++  const auto clients = nvhttp::get_all_clients();
++  ASSERT_EQ(clients.size(), 1);
++  EXPECT_TRUE(nvhttp::is_valid_certificate_sha256(clients[0].at("certificate_sha256").get<std::string>()));
+   EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(paired_credentials.x509));
+   EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(crlf_certificate));
+   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(unknown_credentials.x509));

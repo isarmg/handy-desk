@@ -19,6 +19,13 @@ use zeroize::Zeroizing;
 
 const TOKEN: &str = "0123456789ABCDEFabcdef!%&()=-xyz";
 const ID: Uuid = Uuid::from_u128(0xd56d60d2_450d_4b7b_a50a_f8eabdc98dbe);
+const OTHER_ID: Uuid = Uuid::from_u128(0x75f5ec28_6b4d_426c_a156_ea05b15f8991);
+const PAIRING_ID: &str = "4012abcdefabcdefabcdefabcdefabcd";
+const OTHER_PAIRING_ID: &str = "40ababcdefabcdefabcdefabcdefabcd";
+const CERTIFICATE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const OTHER_CERTIFICATE: &str = "fe23456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const PIN: &str = "0123";
+const CLIENT_NAME: &str = "Fixture controller";
 
 #[tokio::test]
 async fn verifies_and_disables_only_the_selected_pairing() {
@@ -38,6 +45,7 @@ async fn verifies_and_disables_only_the_selected_pairing() {
     assert_eq!(clients[0].uuid, ID);
     assert_eq!(clients[0].name, "fixture-device");
     assert!(clients[0].enabled);
+    assert_eq!(clients[0].certificate_sha256, None);
     admin.disable_client(ID).await.unwrap();
     fixture.finish().await;
 }
@@ -178,6 +186,95 @@ async fn validates_sets_and_revokes_admission_leases() {
 }
 
 #[tokio::test]
+async fn approves_and_returns_only_the_exact_certificate_match() {
+    let fixture = Fixture::start(vec![
+        Exchange::get("/api/config", configuration()),
+        Exchange::pending(&[
+            (OTHER_PAIRING_ID, OTHER_CERTIFICATE),
+            (PAIRING_ID, CERTIFICATE),
+        ]),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::approve(true),
+        Exchange::clients(&[
+            paired_client(OTHER_ID, OTHER_CERTIFICATE),
+            paired_client(ID, CERTIFICATE),
+        ]),
+    ])
+    .await;
+    let mut admin = connect(fixture.address, fixture.certificate.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        admin
+            .approve_pairing(CERTIFICATE, PIN, CLIENT_NAME)
+            .await
+            .unwrap(),
+        ID
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_input_and_nonunique_pending_matches_without_approval() {
+    let fixture = Fixture::start(vec![
+        Exchange::get("/api/config", configuration()),
+        Exchange::pending(&[(OTHER_PAIRING_ID, OTHER_CERTIFICATE)]),
+        Exchange::pending(&[(PAIRING_ID, CERTIFICATE), (OTHER_PAIRING_ID, CERTIFICATE)]),
+    ])
+    .await;
+    let mut admin = connect(fixture.address, fixture.certificate.clone())
+        .await
+        .unwrap();
+    for (fingerprint, pin, name) in [
+        (CERTIFICATE.to_uppercase().as_str(), PIN, CLIENT_NAME),
+        (CERTIFICATE, "012x", CLIENT_NAME),
+        (CERTIFICATE, PIN, ""),
+    ] {
+        assert!(matches!(
+            admin.approve_pairing(fingerprint, pin, name).await,
+            Err(Error::PairingInput)
+        ));
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            admin.approve_pairing(CERTIFICATE, PIN, CLIENT_NAME).await,
+            Err(Error::PendingPairing)
+        ));
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn requires_successful_approval_and_a_unique_paired_certificate() {
+    let fixture = Fixture::start(vec![
+        Exchange::get("/api/config", configuration()),
+        Exchange::pending(&[(PAIRING_ID, CERTIFICATE)]),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::approve(false),
+        Exchange::pending(&[(PAIRING_ID, CERTIFICATE)]),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::approve(true),
+        Exchange::clients(&[
+            paired_client(ID, CERTIFICATE),
+            paired_client(OTHER_ID, CERTIFICATE),
+        ]),
+    ])
+    .await;
+    let mut admin = connect(fixture.address, fixture.certificate.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        admin.approve_pairing(CERTIFICATE, PIN, CLIENT_NAME).await,
+        Err(Error::Rejected)
+    ));
+    assert!(matches!(
+        admin.approve_pairing(CERTIFICATE, PIN, CLIENT_NAME).await,
+        Err(Error::PairedCertificate)
+    ));
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn redirects_and_oversized_responses_are_rejected() {
     let mut redirect = Exchange::get("/api/config", Value::Null);
     redirect.response = "HTTP/1.1 302 Found\r\nLocation: /welcome\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".into();
@@ -206,6 +303,10 @@ fn configuration() -> Value {
         "wan_encryption_mode": "2",
         "upnp": "disabled",
     })
+}
+
+fn paired_client(uuid: Uuid, certificate_sha256: &str) -> Value {
+    json!({"name": CLIENT_NAME, "uuid": uuid, "enabled": true, "certificate_sha256": certificate_sha256})
 }
 
 async fn connect(
@@ -241,6 +342,30 @@ impl Exchange {
             "/api/clients/update",
             json!({ "uuid": ID, "enabled": false }),
             status,
+        )
+    }
+
+    fn pending(entries: &[(&str, &str)]) -> Self {
+        let pairings: Vec<_> = entries.iter().map(|(id, digest)| json!({
+            "id": id, "name": CLIENT_NAME, "address": "192.0.2.1", "certificate_sha256": digest,
+        })).collect();
+        Self::get("/api/pin", json!({"pairings": pairings}))
+    }
+
+    fn approve(status: bool) -> Self {
+        Self::post(
+            "/api/pin",
+            json!({
+                "pairing_id": PAIRING_ID, "pin": PIN, "name": CLIENT_NAME, "certificate_sha256": CERTIFICATE,
+            }),
+            status,
+        )
+    }
+
+    fn clients(clients: &[Value]) -> Self {
+        Self::get(
+            "/api/clients/list",
+            json!({ "named_certs": clients, "status": true }),
         )
     }
 

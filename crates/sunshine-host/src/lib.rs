@@ -53,6 +53,14 @@ pub enum Error {
     Csrf,
     #[error("Sunshine lease duration must be at most {MAX_LEASE_MS} ms")]
     LeaseDuration,
+    #[error(
+        "Sunshine pairing requires a lowercase SHA-256 fingerprint, a four-digit PIN, and a client name of 1 to 128 bytes"
+    )]
+    PairingInput,
+    #[error("Sunshine did not return a unique valid pending pairing for the expected certificate")]
+    PendingPairing,
+    #[error("Sunshine did not return a unique paired client for the expected certificate")]
+    PairedCertificate,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -60,6 +68,8 @@ pub struct PairedClient {
     pub name: String,
     pub uuid: Uuid,
     pub enabled: bool,
+    #[serde(skip_serializing)]
+    pub certificate_sha256: Option<String>,
 }
 
 pub struct Admin {
@@ -141,6 +151,54 @@ impl Admin {
         Ok(response.named_certs)
     }
 
+    /// Approve the unique pending request matching the certificate authenticated by XSCC.
+    /// Patched Sunshine also checks the certificate when it applies the PIN.
+    pub async fn approve_pairing(
+        &mut self,
+        expected_certificate_sha256: &str,
+        pin: &str,
+        name: &str,
+    ) -> Result<Uuid, Error> {
+        if !is_lowercase_hex(expected_certificate_sha256, 64)
+            || pin.len() != 4
+            || !pin.bytes().all(|byte| byte.is_ascii_digit())
+            || name.is_empty()
+            || name.len() > 128
+        {
+            return Err(Error::PairingInput);
+        }
+        let pending: PendingPairings = json(self.request(Method::GET, "/api/pin")).await?;
+        let mut matches = pending
+            .pairings
+            .iter()
+            .filter(|pairing| pairing.certificate_sha256 == expected_certificate_sha256);
+        let (Some(pairing), None) = (matches.next(), matches.next()) else {
+            return Err(Error::PendingPairing);
+        };
+        if !is_lowercase_hex(&pairing.id, 32) {
+            return Err(Error::PendingPairing);
+        }
+        self.post(
+            "/api/pin",
+            &ApprovePairing {
+                pairing_id: &pairing.id,
+                pin,
+                name,
+                certificate_sha256: expected_certificate_sha256,
+            },
+        )
+        .await?;
+
+        let clients = self.clients().await?;
+        let mut matches = clients.iter().filter(|client| {
+            client.certificate_sha256.as_deref() == Some(expected_certificate_sha256)
+        });
+        let (Some(client), None) = (matches.next(), matches.next()) else {
+            return Err(Error::PairedCertificate);
+        };
+        Ok(client.uuid)
+    }
+
     /// Disable this pairing. Sunshine also terminates active sessions for its certificate.
     pub async fn disable_client(&mut self, uuid: Uuid) -> Result<(), Error> {
         self.post(
@@ -200,6 +258,13 @@ fn check_status(status: bool) -> Result<(), Error> {
     if status { Ok(()) } else { Err(Error::Rejected) }
 }
 
+fn is_lowercase_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 #[derive(Deserialize)]
 struct Configuration {
     status: bool,
@@ -214,6 +279,25 @@ struct Configuration {
 struct Clients {
     status: bool,
     named_certs: Vec<PairedClient>,
+}
+
+#[derive(Deserialize)]
+struct PendingPairings {
+    pairings: Vec<PendingPairing>,
+}
+
+#[derive(Deserialize)]
+struct PendingPairing {
+    id: String,
+    certificate_sha256: String,
+}
+
+#[derive(Serialize)]
+struct ApprovePairing<'a> {
+    pairing_id: &'a str,
+    pin: &'a str,
+    name: &'a str,
+    certificate_sha256: &'a str,
 }
 
 #[derive(Deserialize)]

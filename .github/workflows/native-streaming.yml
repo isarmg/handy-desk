@@ -72,4 +72,5 @@ jobs:
           test "$(git -C "$sunshine" rev-parse HEAD:third-party/Simple-Web-Server)" = "$(git -C "$simple_web" rev-parse HEAD)"
           git -C "$simple_web" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0001-simple-web-server-request-socket.patch"
           git -C "$sunshine" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0002-bind-streams-to-verified-tls-peer.patch"
-          git -C "$sunshine" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0003-require-xscc-stream-lease.patch"
+          git -C "$sunshine" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0003-require-xscc-stream-lease.patch"
+          git -C "$sunshine" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0004-bind-pairing-to-certificate-digest.patch"
