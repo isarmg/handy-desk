@@ -123,7 +123,16 @@ pub(crate) async fn connect(
         .parse()?;
     interface.update_direct(None);
     interface.update_received(false);
-    let (stream, key, permit) = retry_closed_handshake(|| {
+    let (stream, key, permit) = connect_authenticated_target(id, direct_address).await?;
+    interface.update_direct(Some(true));
+    Ok((stream, key, "TCP", Some(permit)))
+}
+
+pub(crate) async fn connect_authenticated_target(
+    id: uuid::Uuid,
+    direct_address: Option<HostAddress>,
+) -> ResultType<(Stream, Vec<u8>, SessionPermit)> {
+    retry_closed_handshake(|| {
         let direct_address = direct_address.clone();
         async move {
             let Target { permit, addresses } = serde_json::from_value(
@@ -143,9 +152,7 @@ pub(crate) async fn connect(
             Ok((stream, key, permit))
         }
     })
-    .await?;
-    interface.update_direct(Some(true));
-    Ok((stream, key, "TCP", Some(permit)))
+    .await
 }
 
 async fn retry_closed_handshake<T, F, A>(mut connect: F) -> ResultType<T>
