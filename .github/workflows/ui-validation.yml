@@ -2,9 +2,9 @@ name: GPUI framework validation
 on:
   push:
     branches: [main, feat/management-prep]
-    paths: ["apps/**", "experiments/**", "src/**", "libs/**", "crates/**", "vendor/gpui/**", "libs/hardware-video-codecs/**", "build.rs", "Cargo.toml", "Cargo.lock", "vcpkg.json", "res/vcpkg*/**", "res/native-*", "res/native-package-build/**", ".github/workflows/ui-validation.yml"]
+    paths: ["apps/**", "experiments/**", "src/**", "libs/**", "crates/**", "server/crates/protocol/**", "server/Cargo.toml", "vendor/gpui/**", "libs/hardware-video-codecs/**", "build.rs", "Cargo.toml", "Cargo.lock", "vcpkg.json", "res/vcpkg*/**", "res/native-*", "res/native-package-build/**", ".github/workflows/ui-validation.yml"]
   pull_request:
-    paths: ["apps/**", "experiments/**", "src/**", "libs/**", "crates/**", "vendor/gpui/**", "libs/hardware-video-codecs/**", "build.rs", "Cargo.toml", "Cargo.lock", "vcpkg.json", "res/vcpkg*/**", "res/native-*", "res/native-package-build/**", ".github/workflows/ui-validation.yml"]
+    paths: ["apps/**", "experiments/**", "src/**", "libs/**", "crates/**", "server/crates/protocol/**", "server/Cargo.toml", "vendor/gpui/**", "libs/hardware-video-codecs/**", "build.rs", "Cargo.toml", "Cargo.lock", "vcpkg.json", "res/vcpkg*/**", "res/native-*", "res/native-package-build/**", ".github/workflows/ui-validation.yml"]
   workflow_dispatch:
 permissions:
   contents: read

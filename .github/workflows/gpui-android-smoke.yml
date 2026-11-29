@@ -10,6 +10,8 @@ on:
       - 'crates/session-transport/**'
       - 'crates/management/**'
       - 'crates/native-management/**'
+      - 'server/crates/protocol/**'
+      - 'server/Cargo.toml'
       - 'src/**'
       - 'libs/**'
       - 'Cargo.toml'

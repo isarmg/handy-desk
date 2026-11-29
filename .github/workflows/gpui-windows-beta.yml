@@ -31,6 +31,8 @@ on:
       - 'src/ui_session_interface.rs'
       - 'libs/**'
       - 'crates/**'
+      - 'server/crates/protocol/**'
+      - 'server/Cargo.toml'
       - 'src/host*'
       - 'src/lib.rs'
       - 'src/core_main.rs'

@@ -10,6 +10,8 @@ on:
       - 'src/**'
       - 'libs/**'
       - 'crates/**'
+      - 'server/crates/protocol/**'
+      - 'server/Cargo.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'vcpkg.json'
