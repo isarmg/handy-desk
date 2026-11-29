@@ -1,6 +1,6 @@
 // Record modules that the actual bundler rendered into the final Web outputs.
 import {createHash} from 'node:crypto';
-import {constants,openSync,closeSync,fstatSync,ftruncateSync,writeSync,fsyncSync,existsSync,readFileSync,realpathSync,writeFileSync,readdirSync,lstatSync} from 'node:fs';
+import {existsSync,readFileSync,realpathSync,writeFileSync,readdirSync,lstatSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,sep} from 'node:path';
 import {createRequire} from 'node:module';
 
@@ -29,47 +29,19 @@ function distributionFiles(distribution) {
   return outputs.sort((a,b)=>a.path.localeCompare(b.path));
 }
 
-export function completeRuntimeInventory({metadata,root,distribution}) {
-  if (![metadata,root,distribution].every(isAbsolute)) throw new Error('Runtime completion paths must be absolute');
-  root=realpathSync(root);
-  const path=relative(root,distribution).split(sep).join('/');
-  if (!path || path.startsWith('../') || isAbsolute(path)) throw new Error('Final distribution is outside its source workspace');
-  const named=lstatSync(metadata);
-  const descriptor=openSync(metadata,constants.O_RDWR|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
-  try {
-    const opened=fstatSync(descriptor);
-    if (!opened.isFile() || opened.nlink!==1 || opened.size>32*1024*1024 || opened.dev!==named.dev || opened.ino!==named.ino) throw new Error('Rendered inventory must be a bounded physical file');
-    const receipt=JSON.parse(readFileSync(descriptor,'utf8'));
-    if (receipt.format_version!==1 || !Array.isArray(receipt.modules) || !receipt.modules.length) throw new Error('Actual rendered module evidence is unavailable');
-    receipt.distribution=path;
-    receipt.outputs=distributionFiles(distribution);
-    const names=new Set(receipt.outputs.map(item=>item.path));
-    if (receipt.modules.some(item=>!Array.isArray(item.files) || item.files.some(name=>!names.has(name)))) throw new Error('Final distribution lost a rendered code output');
-    const bytes=encodeReceipt(receipt);
-    const current=lstatSync(metadata);
-    if (current.dev!==opened.dev || current.ino!==opened.ino || current.size!==opened.size || current.mtimeMs!==opened.mtimeMs || current.ctimeMs!==opened.ctimeMs) throw new Error('Rendered inventory changed during runtime completion');
-    ftruncateSync(descriptor,0);
-    for (let offset=0;offset<bytes.length;) offset+=writeSync(descriptor,bytes,offset,bytes.length-offset,offset);
-    fsyncSync(descriptor);
-  } finally {closeSync(descriptor);}
-}
-
 export function runtimeInventory({output,root}) {
   if (!isAbsolute(output) || !isAbsolute(root)) throw new Error('Runtime inventory paths must be absolute');
   root = realpathSync(root);
   let distribution;
-  let receipt;
+  let modules;
   return {
     name: 'xssi-runtime-inventory',
     apply: 'build',
     configResolved(config) { distribution = isAbsolute(config.build.outDir) ? config.build.outDir : join(config.root,config.build.outDir); },
     async generateBundle(_options,bundle) {
       const rendered = new Map();
-      const outputs = [];
       const facades = [];
       for (const item of Object.values(bundle)) {
-        const bytes = item.type === 'chunk' ? Buffer.from(item.code) : Buffer.from(item.source);
-        outputs.push({path:item.fileName,sha256:sha(bytes)});
         if (item.type !== 'chunk') continue;
         if (item.facadeModuleId && !Object.values(item.modules).some(module=>module.renderedLength)) {
           facades.push({id:item.facadeModuleId,file:item.fileName});
@@ -90,7 +62,7 @@ export function runtimeInventory({output,root}) {
         if (!record || !this.getModuleInfo(id)?.isEntry) throw new Error('Entry facade has no actual rendered source');
         if (!record.files.includes(file)) record.files.push(file);
       }
-      const modules = [];
+      modules = [];
       for (const [id,record] of rendered) {
         const files=record.files;
         const info = this.getModuleInfo(id);
@@ -131,13 +103,12 @@ export function runtimeInventory({output,root}) {
         if (item.path === null) item.virtual_id = item.id;
         delete item.id;
       }
-      receipt = {format_version:1,distribution:relative(root,distribution).split(sep).join('/'),
-        modules,outputs:outputs.sort((a,b)=>a.path.localeCompare(b.path))};
     },
     writeBundle() {
-      if (!receipt) throw new Error('Actual rendered runtime inventory is unavailable');
-      receipt.outputs=distributionFiles(distribution);
+      if (!modules) throw new Error('Actual rendered runtime inventory is unavailable');
       if (!existsSync(dirname(output))) throw new Error('Explicit inventory destination does not exist');
+      const receipt = {format_version:1,distribution:relative(root,distribution).split(sep).join('/'),
+        modules,outputs:distributionFiles(distribution)};
       writeFileSync(output,encodeReceipt(receipt),{flag:'wx',mode:0o600});
     },
   };

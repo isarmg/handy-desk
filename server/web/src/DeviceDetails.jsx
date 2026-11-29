@@ -124,20 +124,15 @@ function Enrollment({ device, path, session, onExpired, refresh }) {
 
 function AccessEditor({ device, devices, path, session, onExpired }) {
   const [revision, setRevision] = useState(0);
-  const { data, error: loadError } = useResource(`${path}/access`, session, isAccess, revision, onExpired);
+  const { data, error: loadError, loading } = useResource(`${path}/access`, session, isAccess, revision, onExpired);
   const [draft, setDraft] = useState(null);
   const [written, setWritten] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(false);
   const { run, busy, error, clearError } = useAction(onExpired);
   const rules = written || data;
   const selected = draft ?? rules?.peer_ids ?? [];
   const peers = devices.filter(peer => !peer.account_managed && peer.role !== device.role);
   const blocked = loading || !!loadError || busy || !rules || device.revoked;
-
-  useEffect(() => {
-    if (data || loadError) setLoading(false);
-  }, [data, loadError]);
 
   return <section className="card stack" aria-label="控制权限">
     <h2>{device.role === 'controller' ? '允许控制的被控主机' : '允许连接的控制端'}</h2>
@@ -164,7 +159,6 @@ function AccessEditor({ device, devices, path, session, onExpired }) {
         setNotice(true);
       })}>保存控制权限</button>
       <button type="button" disabled={busy || loading} onClick={() => {
-        setLoading(true);
         setDraft(null);
         setWritten(null);
         setNotice(false);

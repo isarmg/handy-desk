@@ -104,7 +104,7 @@ fn path(root: &Path, relative: &str, allow_root: bool) -> Result<PathBuf> {
     Ok(root.join(relative))
 }
 
-fn read(file: &Path, maximum: u64) -> Result<Vec<u8>> {
+fn read(file: &Path, maximum: u64, single_link: bool) -> Result<Vec<u8>> {
     crate::inventory::physical(file)?;
     let before = fs::symlink_metadata(file)?;
     ensure!(
@@ -121,7 +121,14 @@ fn read(file: &Path, maximum: u64) -> Result<Vec<u8>> {
             opened.ino() == before.ino() && opened.dev() == before.dev(),
             "Build artifact changed while opening"
         );
+        ensure!(
+            !single_link || opened.nlink() == 1,
+            "Hard linked Web asset is forbidden: {}",
+            file.display()
+        );
     }
+    #[cfg(not(unix))]
+    let _ = single_link;
     let mut bytes = Vec::with_capacity(usize::try_from(before.len())?);
     (&mut handle).take(maximum + 1).read_to_end(&mut bytes)?;
     let after = handle.metadata()?;
@@ -189,7 +196,7 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
             && inventory.files.len() <= 16384,
         "Invalid compiled Web inventory"
     );
-    let mut actual: BTreeSet<_> = crate::inventory::files(dist)?.into_keys().collect();
+    let mut actual: BTreeSet<_> = crate::inventory::walk(dist)?.into_iter().collect();
     let mut previous = "";
     for asset in &inventory.files {
         ensure!(
@@ -197,11 +204,11 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
             "Invalid compiled asset entry"
         );
         let source = path(dist, &asset.path, false)?;
-        let bytes = read(&source, 256 * 1024 * 1024)?;
+        let bytes = read(&source, 32 * 1024 * 1024, true)?;
         ensure!(
             bytes.len() as u64 == asset.size
                 && digest(&bytes) == asset.sha256
-                && actual.remove(&asset.path),
+                && actual.remove(&source),
             "Compiled Web bytes differ: {}",
             asset.path
         );
@@ -221,7 +228,7 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
 
 /// Verify an existing receipt without running the candidate executable.
 pub fn verify(binary: &Path, dist: &Path, receipt_file: &Path) -> Result<()> {
-    let encoded = read(receipt_file, 16 * 1024 * 1024)?;
+    let encoded = read(receipt_file, 16 * 1024 * 1024, false)?;
     let receipt: Receipt = serde_json::from_slice(&encoded)?;
     ensure!(
         serde_json::to_vec(&receipt)? == encoded && receipt.format == "xssi-web-build-receipt-v1",
@@ -242,7 +249,7 @@ pub fn verify(binary: &Path, dist: &Path, receipt_file: &Path) -> Result<()> {
         "Receipt metadata digest mismatch"
     );
     validate_identity(&receipt.identity)?;
-    let bytes = read(binary, 1024 * 1024 * 1024)?;
+    let bytes = read(binary, 1024 * 1024 * 1024, false)?;
     ensure!(
         digest(&bytes) == receipt.binary_sha256
             && memchr::memmem::find(&bytes, &inventory).is_some()
@@ -325,7 +332,7 @@ pub fn build(
     );
     let root = &options.root;
     let config_file = path(root, config_path.unwrap_or("xcss-web-build.json"), false)?;
-    let config: Config = serde_json::from_slice(&read(&config_file, 64 * 1024)?)?;
+    let config: Config = serde_json::from_slice(&read(&config_file, 64 * 1024, false)?)?;
     ensure!(
         config.format == 1
             && name(&config.rust.package)
@@ -438,12 +445,14 @@ pub fn build(
             .path()
             .join(format!("{}-web-assets.json", config.rust.package)),
         16 * 1024 * 1024,
+        false,
     )?;
     let identity_bytes = read(
         &receipt_directory
             .path()
             .join(format!("{}-build-identity.json", config.rust.package)),
         16 * 1024 * 1024,
+        false,
     )?;
     let inventory: Inventory = serde_json::from_slice(&inventory_bytes)?;
     let identity: Identity = serde_json::from_slice(&identity_bytes)?;
@@ -459,7 +468,7 @@ pub fn build(
             && identity.web_assets_sha256 == digest(&inventory_bytes),
         "Compiled identity differs from requested source"
     );
-    let binary_bytes = read(&binary, 1024 * 1024 * 1024)?;
+    let binary_bytes = read(&binary, 1024 * 1024 * 1024, false)?;
     ensure!(
         memchr::memmem::find(&binary_bytes, &inventory_bytes).is_some()
             && memchr::memmem::find(&binary_bytes, identity.web_assets_sha256.as_bytes()).is_some(),
@@ -529,6 +538,16 @@ mod tests {
         };
         verify_assets(&inventory, temp.path(), b"prefix<p>hello</p>suffix").unwrap();
         assert!(verify_assets(&inventory, temp.path(), b"another executable").is_err());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            fs::hard_link(
+                temp.path().join("index.html"),
+                outside.path().join("shared.html"),
+            )
+            .unwrap();
+            assert!(verify_assets(&inventory, temp.path(), b"<p>hello</p>").is_err());
+        }
         fs::write(temp.path().join("extra.js"), b"unrecorded").unwrap();
         assert!(verify_assets(&inventory, temp.path(), b"<p>hello</p>").is_err());
     }

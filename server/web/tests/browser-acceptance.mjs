@@ -78,6 +78,7 @@ async function accountScenario(page, url) {
 
 async function adminScenario(page, url) {
   let devices = [host, controller], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
+  let accessReload;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
   await page.route('**/api/v1/**', async route => {
@@ -96,9 +97,16 @@ async function adminScenario(page, url) {
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
     if (path.endsWith('/access')) {
       if (request.method() === 'PUT') {
+        if (accessRevision === 1) {
+          assert.deepEqual(request.postDataJSON(), { peer_ids: [], expected_revision: access().revision });
+          accessRevision++;
+          return route.fulfill(jsonError(409, 'access_revision_conflict'));
+        }
         assert.deepEqual(request.postDataJSON(), { peer_ids: [controller.id], expected_revision: access().revision });
         allowed = [controller.id];
         accessRevision++;
+      } else if (accessReload) {
+        await accessReload;
       }
       return route.fulfill({ json: access() });
     }
@@ -130,9 +138,28 @@ async function adminScenario(page, url) {
   await expect(page.getByText('b'.repeat(36))).toHaveCount(0);
   await page.getByRole('link', { name: '返回实例列表' }).click();
   await page.getByRole('link', { name: host.name }).click();
-  await page.getByRole('checkbox', { name: controller.name }).check();
-  await page.getByRole('button', { name: '保存控制权限' }).click();
+  const peer = page.getByRole('checkbox', { name: controller.name });
+  const saveAccess = page.getByRole('button', { name: '保存控制权限' });
+  await peer.check();
+  await saveAccess.click();
   await expect(page.getByText('控制权限已保存。')).toBeVisible();
+  await peer.uncheck();
+  await saveAccess.click();
+  await expect(page.getByRole('alert')).toContainText('授权已发生变化');
+  await expect(peer).not.toBeChecked();
+  await expect(saveAccess).toBeDisabled();
+  let finishReload;
+  accessReload = new Promise(resolve => { finishReload = resolve; });
+  try {
+    await page.getByRole('button', { name: '重新读取授权' }).click();
+    await expect(page.getByText('正在读取授权…')).toBeVisible();
+    await expect(peer).toBeDisabled();
+    await expect(saveAccess).toBeDisabled();
+  } finally {
+    finishReload();
+  }
+  await expect(peer).toBeChecked();
+  await expect(saveAccess).toBeEnabled();
   const diagnose = page.getByRole('button', { name: '读取主机诊断' });
   await diagnose.click();
   await expect(page.getByRole('alert')).toBeVisible();
