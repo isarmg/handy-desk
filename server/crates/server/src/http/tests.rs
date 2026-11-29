@@ -180,21 +180,24 @@ fn test_runtime() -> xcss::server_runtime::RuntimeHandle {
     .unwrap()
 }
 
-async fn test_router() -> Router {
+async fn test_state() -> WorkerState {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .unwrap();
     db::initialize_empty(&pool).await.unwrap();
-    let state = WorkerState::new(
+    WorkerState::new(
         pool,
         SecretBox::new("test", [2; 32]).unwrap(),
         false,
         test_static_dir(),
     )
-    .unwrap();
-    router(state, test_runtime()).unwrap()
+    .unwrap()
+}
+
+async fn test_router() -> Router {
+    router(test_state().await, test_runtime()).unwrap()
 }
 
 #[tokio::test]
@@ -224,44 +227,57 @@ async fn account_api_accepts_one_same_origin_effective_authority() {
     }
 }
 
+async fn request(
+    app: &Router,
+    method: Method,
+    path: &str,
+    authorization: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(token) = authorization {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let body = match body {
+        Some(value) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        },
+    )
+}
+
+async fn policy(app: &Router, token: &str) -> xscs_protocol::AccessPolicy {
+    let (status, payload) = request(
+        app,
+        Method::GET,
+        xscs_protocol::ACCESS_PATH,
+        Some(token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    serde_json::from_value(payload).unwrap()
+}
+
 #[tokio::test]
 async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     use serde_json::json;
-
-    async fn request(
-        app: &Router,
-        method: Method,
-        path: &str,
-        authorization: Option<&str>,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let mut request = Request::builder().method(method).uri(path);
-        if let Some(token) = authorization {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        let body = match body {
-            Some(value) => {
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Body::from(value.to_string())
-            }
-            None => Body::empty(),
-        };
-        let response = app
-            .clone()
-            .oneshot(request.body(body).unwrap())
-            .await
-            .unwrap();
-        let status = response.status();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        (
-            status,
-            if body.is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_slice(&body).unwrap()
-            },
-        )
-    }
 
     async fn enroll(app: &Router, username: &str, role: &str) -> (String, String) {
         let token = db::random_token();
@@ -292,19 +308,6 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         .await;
         assert_eq!(retry, (status, binding.clone()));
         (binding["device_id"].as_str().unwrap().into(), token)
-    }
-
-    async fn policy(app: &Router, token: &str) -> xscs_protocol::AccessPolicy {
-        let (status, payload) = request(
-            app,
-            Method::GET,
-            xscs_protocol::ACCESS_PATH,
-            Some(token),
-            None,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{payload}");
-        serde_json::from_value(payload).unwrap()
     }
 
     let app = test_router().await;
@@ -478,6 +481,109 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         .0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn grant_capacity_preserves_first_controller_sign_in() {
+    use crate::db::accounts;
+    use serde_json::json;
+    use std::collections::HashSet;
+    use xscs_protocol::{InstanceRole, MAX_ACCESS_PEERS};
+
+    async fn add_host(state: &WorkerState, owner: &str) -> uuid::Uuid {
+        accounts::enroll(
+            &state.pool,
+            &state.secrets,
+            owner,
+            accounts::Enrollment {
+                installation_id: uuid::Uuid::new_v4(),
+                name: "Fixture host",
+                role: InstanceRole::Controlled,
+                credential: &db::random_token(),
+            },
+        )
+        .await
+        .unwrap()
+        .device_id
+    }
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let password = "long account password";
+    for username in ["alice", "bob"] {
+        let (status, response) = request(
+            &app,
+            Method::POST,
+            "/api/v1/account/register",
+            None,
+            Some(json!({"username":username,"password":password})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{response}");
+    }
+    let alice = accounts::password_record(&state.pool, "alice")
+        .await
+        .unwrap()
+        .unwrap();
+    let bob = accounts::password_record(&state.pool, "bob")
+        .await
+        .unwrap()
+        .unwrap();
+    let bob_host = add_host(&state, &bob.account_id).await;
+    let mut alice_hosts = Vec::new();
+    for _ in 0..MAX_ACCESS_PEERS {
+        alice_hosts.push(add_host(&state, &alice.account_id).await);
+    }
+
+    let alice_token = accounts::start_session(&state.pool, &alice.account_id)
+        .await
+        .unwrap();
+    let existing = &alice_hosts[..MAX_ACCESS_PEERS - 1];
+    let path = "/api/v1/account/grants/bob";
+    let (status, response) = request(
+        &app,
+        Method::PUT,
+        path,
+        Some(&alice_token),
+        Some(json!({"device_ids":existing})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+    let (status, response) = request(
+        &app,
+        Method::PUT,
+        path,
+        Some(&alice_token),
+        Some(json!({"device_ids":alice_hosts})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+
+    let token = db::random_token();
+    let (status, response) = request(
+        &app,
+        Method::POST,
+        "/xscc/v4/account/enroll",
+        None,
+        Some(json!({
+            "username":"bob",
+            "password":password,
+            "role":"controller",
+            "name":"Bob's first controller",
+            "installation_id":uuid::Uuid::new_v4(),
+            "credential":token,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let expected: HashSet<_> = existing.iter().copied().chain([bob_host]).collect();
+    let actual: HashSet<_> = policy(&app, &token)
+        .await
+        .peers
+        .into_iter()
+        .map(|peer| peer.binding.device_id)
+        .collect();
+    assert_eq!(expected, actual);
 }
 
 #[tokio::test]

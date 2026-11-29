@@ -307,10 +307,11 @@ async fn check_peer_capacity(
              UNION ALL SELECT 1 FROM account_device_access WHERE controlled_id IN \
              (SELECT controlled_id FROM account_device_access WHERE controller_id=?1) GROUP BY controlled_id HAVING COUNT(*)>?2)"
         ),
+        // A controller inherits its account's bound hosts, including at first sign-in.
         InstanceRole::Controlled => account_access_sql!(
             "SELECT EXISTS(SELECT 1 FROM account_device_access WHERE controlled_id=?1 GROUP BY controlled_id HAVING COUNT(*)>?2 \
-             UNION ALL SELECT 1 FROM account_device_access WHERE controller_id IN \
-             (SELECT controller_id FROM account_device_access WHERE controlled_id=?1) GROUP BY controller_id HAVING COUNT(*)>?2)"
+             UNION ALL SELECT 1 FROM account_controlled_devices WHERE account_id IN \
+             (SELECT account_id FROM account_controlled_devices WHERE device_id=?1) GROUP BY account_id HAVING COUNT(*)>?2)"
         ),
     };
     let over_capacity: bool = sqlx::query_scalar(sql)
