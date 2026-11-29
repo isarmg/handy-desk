@@ -2,19 +2,31 @@ use xscs_protocol::*;
 
 #[test]
 fn user_addresses_normalize_to_managed_host_and_port() {
-    for (endpoint, host, port) in [
-        (" 192.168.2.40 ", "192.168.2.40", 21118),
-        ("Host.Example.com.:21119", "host.example.com", 21119),
-        ("2001:DB8::3", "2001:db8::3", 21118),
-        ("[::1]:21119", "::1", 21119),
+    for (endpoint, host, port, display) in [
+        (
+            " 192.168.2.40 ",
+            "192.168.2.40",
+            21118,
+            "192.168.2.40:21118",
+        ),
+        (
+            "Host.Example.com.:21119",
+            "host.example.com",
+            21119,
+            "host.example.com:21119",
+        ),
+        ("2001:DB8::3", "2001:db8::3", 21118, "[2001:db8::3]:21118"),
+        ("[::1]:21119", "::1", 21119, "[::1]:21119"),
     ] {
+        let address = HostAddress::parse(endpoint, 21118).unwrap();
         assert_eq!(
-            HostAddress::parse(endpoint, 21118).unwrap(),
+            address,
             HostAddress {
                 host: host.into(),
                 port,
             }
         );
+        assert_eq!(address.to_string(), display);
     }
     for endpoint in [
         "",

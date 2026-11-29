@@ -208,11 +208,7 @@ async fn connect_target(
     address: HostAddress,
     permit: SessionPermit,
 ) -> ResultType<(Stream, Vec<u8>)> {
-    let endpoint = if address.host.contains(':') {
-        format!("[{}]:{}", address.host, address.port)
-    } else {
-        format!("{}:{}", address.host, address.port)
-    };
+    let endpoint = address.to_string();
     let mut stream = Stream::Tcp(FramedStream::new(endpoint, None, CONNECT_TIMEOUT).await?);
     stream.set_send_timeout(CONNECT_TIMEOUT);
     stream.set_max_packet_length(4096);

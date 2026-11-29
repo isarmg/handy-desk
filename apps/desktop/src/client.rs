@@ -287,7 +287,7 @@ impl ManagementPanel {
         let value = status
             .addresses
             .iter()
-            .map(|address| format_peer_address(&address.host, address.port))
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         self.addresses.update(cx, |field, cx| {
@@ -1018,7 +1018,7 @@ impl Render for ManagementPanel {
                         } else {
                             peer.addresses
                                 .iter()
-                                .map(|address| format_peer_address(&address.host, address.port))
+                                .map(ToString::to_string)
                                 .collect::<Vec<_>>()
                                 .join("，")
                         };
@@ -1779,14 +1779,6 @@ pub fn run(
     Ok(())
 }
 
-fn format_peer_address(host: &str, port: u16) -> String {
-    if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
 fn binding_panel_open(
     current: bool,
     previous: Option<bool>,
@@ -1819,7 +1811,7 @@ fn management_status(configured: bool, phase: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_peer_address, management_actions_enabled, management_status};
+    use super::{management_actions_enabled, management_status};
 
     #[test]
     fn compact_and_detailed_statistics_preserve_metric_meanings() {
@@ -1866,19 +1858,6 @@ mod tests {
         }
         assert!(super::session_statistics(&state, super::Statistics::Off).is_empty());
     }
-    #[test]
-    fn host_cards_display_addresses_with_ports() {
-        assert_eq!(
-            format_peer_address("192.168.1.8", 21118),
-            "192.168.1.8:21118"
-        );
-        assert_eq!(format_peer_address("host.local", 443), "host.local:443");
-        assert_eq!(
-            format_peer_address("2001:db8::1", 21118),
-            "[2001:db8::1]:21118"
-        );
-    }
-
     #[test]
     fn binding_panel_collapses_after_binding_and_preserves_manual_expansion() {
         assert!(!super::binding_panel_open(true, None, true, false));

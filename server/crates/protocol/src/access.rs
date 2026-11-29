@@ -59,6 +59,15 @@ pub struct HostAddress {
     pub host: String,
     pub port: u16,
 }
+impl std::fmt::Display for HostAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
 impl HostAddress {
     /// Parse an IP literal or DNS name with an optional port.
     pub fn parse(endpoint: &str, default_port: u16) -> Result<Self, InvalidTask> {

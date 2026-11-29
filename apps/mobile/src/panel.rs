@@ -808,13 +808,7 @@ impl Render for Panel {
             let addresses = peer
                 .addresses
                 .iter()
-                .map(|address| {
-                    if address.host.contains(':') {
-                        format!("[{}]:{}", address.host, address.port)
-                    } else {
-                        format!("{}:{}", address.host, address.port)
-                    }
-                })
+                .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("，");
             let card = ui::card(palette)
