@@ -1,83 +1,9 @@
 # 原生串流
 
-## Sunshine 与 Moonlight 接入
+XSCC 将 Sunshine 主机和 Moonlight Common C 客户端核心纳入源码仓库。Sunshine 使用裁剪后的本地管理接口，Moonlight 以静态库方式构建。桌面产品负责主机和控制端界面，Android、iOS 和 iPadOS 的产品范围为控制端。
 
-Windows、Linux 和 macOS 桌面应用提供控制及被控功能。Android、iOS 和 iPadOS 使用原生控制端。One-KVM Web 继续使用现有 WebRTC 和硬件采集链路。
+- Sunshine 提供桌面采集、编码、音频和输入。XSCC 通过回环 HTTPS 管理固定证书的配对和最长五秒的会话租约。启动和恢复校验实际 TLS 客户证书，租约撤销和过期会清理对应的串流。[主机源码与构建](../../vendor/sunshine/SOURCE.md) · [主机适配器](../../crates/sunshine-host/src/lib.rs)
+- Moonlight 核心提供客户端媒体和输入协议。Rust 桥接在单个工作线程上交付有界 H.264 帧和 Opus 音频包。Linux 的 H.264 适配器将解码结果转换为现有 GPUI 的 NV12 帧。[客户端核心](../../crates/moonlight-client/README.md) · [Linux 解码适配](../../src/gpui_session/moonlight_video.rs)
+- XSCS 负责设备归属和共享授权。XSCC 逐个尝试地址，仅在校验主机身份与会话许可后交付选中的地址。GameStream 连接仍需独立校验服务端证书并绑定同一设备授权。[认证连接](../../src/management/transport.rs)
 
-- Sunshine `2026.914.233613` 提供采集、编码与主机输入。XSCC 在已固定证书的回环 HTTPS 上管理 Sunshine 配对。 [主机适配器](../../crates/sunshine-host/src/lib.rs)
-- Moonlight Common C 接收流并处理客户端协议。XSCC 的桥接层由单个工作线程管理会话，将有界的 H.264 Annex B 帧交给应用。 [Moonlight 客户端接入](../../crates/moonlight-client/README.md)
-- XSCS 继续提供设备归属、共享和租约。XSCC 逐地址尝试连接，通过现有加密握手认证实际主机和控制端。Sunshine 补丁将启动、恢复和待激活会话绑定到实际 TLS 请求的客户证书和短期租约。租约过期或撤销会阻止待激活会话并终止活跃串流。 [认证连接入口](../../src/management/transport.rs) · [Sunshine 补丁](../../patches/sunshine/)
-
-回环测试已用官方 Sunshine 包、独立 Xvfb 和实际 Moonlight 引擎接收并解码 30 帧 H.264 视频。默认后端切换须完成真实客户端音视频和输入验收，覆盖授权撤销、首地址身份不符、备用地址连接以及桌面和移动平台的原生打包。
-
-## RustDesk 串流实验记录
-
-本分支以 Windows 主机与 Windows 客户端的高帧率、低延迟交互为首个目标场景。优先使用局域网直连、DXGI 采集、GPU 硬件编解码和纹理呈现。支持平台为 Windows 11 x86_64、Linux x86_64 Wayland、macOS 26 Apple Silicon、iOS/iPadOS 26 和 Android ARM64。
-
-本分支移除文件传输、终端、打印、隧道、聊天、地址簿与云账户管理、摄像头查看、会话录像及上传、非文字剪贴板和旧 Sciter 界面。设备配对、认证加密、屏幕与系统声音、键鼠和文字剪贴板保留。
-
-Android、iOS 和 iPadOS 只作为控制端；被控端仅面向 Windows、Linux 和 macOS。
-
-## 第一阶段
-
-在原生桌面远控工具栏中开启「串流模式」，选择 60、90 或 120 FPS。这个数值是目标上限；实际输出由显示器、编码器、客户端解码速度和网络共同决定。
-
-模式拥有独立的帧率设置，不覆盖原有图像质量、自定义帧率或编码器偏好。关闭后恢复普通远控设置。
-
-客户端在快速处理积压时合并呈现：依赖帧仍按原流程解码，只减少重复提交到渲染器的已解码图像。到达目标呈现间隔、队列接近排空或关闭模式时正常呈现。
-
-采集线程的帧反馈等待使用同步通知，移除逐次创建异步运行时的开销。
-
-这些改变是串流改造的起点。当前媒体仍通过 RustDesk 的可靠、有序链路传输；本分支尚未实现独立实时媒体通道，也不提供 Moonlight 协议兼容性。
-
-## 连接
-
-通过局域网发现选择主机，或输入 IP/域名，可附加监听端口。默认直连 TCP 端口是 21118，例如 `192.168.1.20`、`host.example.net:21118`、`[2001:db8::20]:21118`。
-
-首次连接时，在主机关于页面核对指纹并确认，再进行会话认证。客户端保存该地址的主机身份；后续身份不一致时拒绝连接，需核实主机是否重装或更换后再移除旧信任记录。
-
-主机地址必须可到达。跨公网使用可达的 IPv6 地址或配置端口映射；项目不提供协调、中继或打洞服务。
-
-## Linux 平台
-
-Linux 原生窗口只启用 GTK Wayland 后端，采集保留 Portal/PipeWire 与现有可选 DRM 路径。屏幕共享、输入授权和 GPU 缓冲导入分别取决于桌面后端能力；没有对应实现的全局光标移动和分辨率控制返回不支持。
-
-## 后续媒体链路
-
-控制与媒体分离：
-
-- 现有认证和授权决定会话及设备访问权限。
-- 可靠控制通道承载会话协商、输入、设备状态和重同步请求。
-- 实时媒体通道承载带序号和时间戳的视频、音频，按帧期限重组和回收。
-- 视频恢复与编码参考依赖一起设计：丢失参考帧时请求随机访问帧，不把任意关键帧标记当成无条件恢复点。
-- 发包节奏、码率反馈和呈现节奏分别控制，避免大视频消息阻塞输入处理。
-- 媒体通道须绑定已授权会话并具备认证加密、重放保护及资源上限。
-
-当前使用强制加密的直接 TCP 连接；协调服务器、中继、NAT 打洞、TURN、KCP 和 WebRTC 连接路径已移除。实时媒体通道仍需独立实现。现有 DXGI 至硬编输入的 GPU 纹理路径继续利用；GPU 内部复制和渲染插件行为通过实机数据判断。
-
-## 验收
-
-先在同一对机器、相同分辨率、显示刷新率、编码器和网络下，对照普通模式、串流模式以及 Sunshine + Moonlight。
-
-测试组合：
-
-- 1080p60、1080p120、1440p60：持续运动画面与交互操作。
-- 静态桌面、视频播放、快速滚动、全屏切换和重连。
-- 客户端负载升高、网络短暂抖动、多个观看者中的一个变慢。
-- GPU 路径与软件后备路径分别记录，避免把后备路径结果当成硬件路径表现。
-
-每次记录：
-
-- 两端系统、GPU、驱动版本、显示刷新率和实际传输方式。
-- 实际采集、编码、解码、提交呈现 FPS，码率及刷新次数。
-- 采集、编码、发送等待、解码和呈现提交的耗时分布。
-- 编码队列长度及图像年龄；不能用帧数容量代替实际延迟。
-- 同一方法测得的端到端响应延迟。
-
-渲染回调完成只代表图像提交给渲染器，不等于屏幕已经显示。端到端延迟需要实际显示测量，不能把各线程耗时简单相加代替。
-
-## 参考实现
-
-- [Sunshine 编码配置](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html)
-- [Moonlight 视频接收](https://github.com/moonlight-stream/moonlight-common-c/blob/master/src/VideoStream.c)
-- [Moonlight RTP 视频队列](https://github.com/moonlight-stream/moonlight-common-c/blob/master/src/RtpVideoQueue.c)
+当前桌面和移动应用仍通过既有会话后端启动远控。切换原生会话需要接通授权、配对、租约续期、音视频播放和输入，并在各目标平台的应用包中验收。One-KVM 浏览器通过其 WebRTC 和硬件采集接口工作，One-KVM 原生连接依赖当前共用的传输层。[原生会话入口](../../src/gpui_session/connection.rs) · [One-KVM](../../one-kvm/)

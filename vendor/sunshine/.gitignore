@@ -1,0 +1,16 @@
+/third-party/build-deps/
+/third-party/glad/
+/third-party/libdisplaydevice/
+/third-party/libvirtualhid/
+/third-party/lizardbyte-common/
+/third-party/moonlight-common-c/
+/third-party/nvapi/
+/third-party/nv-codec-headers-11/
+/third-party/nv-codec-headers-12/
+/third-party/nv-codec-headers-13/
+/third-party/nv-codec-headers-13.1/
+/third-party/plasma-wayland-protocols/
+/third-party/TPCircularBuffer/
+/third-party/ViGEmClient/
+/third-party/wayland-protocols/
+/third-party/wlr-protocols/

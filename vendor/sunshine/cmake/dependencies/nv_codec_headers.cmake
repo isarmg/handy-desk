@@ -1,0 +1,18 @@
+if(WIN32)
+    foreach(version IN ITEMS 11 12 13)
+        set(NV_CODEC_HEADERS_${version}_INCLUDE_DIR
+            "${CMAKE_SOURCE_DIR}/third-party/nv-codec-headers-${version}/include")
+        if(NOT EXISTS "${NV_CODEC_HEADERS_${version}_INCLUDE_DIR}/ffnvcodec/nvEncodeAPI.h")
+            message(FATAL_ERROR "NVENC SDK ${version} headers are missing. Run scripts/prepare-sunshine-dependencies.py for Windows.")
+        endif()
+    endforeach()
+elseif(NOT APPLE)
+    set(NV_CODEC_HEADERS_13_1_INCLUDE_DIR "${FFMPEG_PREPARED_BINARIES}/include")
+    if(NOT EXISTS "${NV_CODEC_HEADERS_13_1_INCLUDE_DIR}/ffnvcodec/nvEncodeAPI.h")
+        set(NV_CODEC_HEADERS_13_1_INCLUDE_DIR
+            "${CMAKE_SOURCE_DIR}/third-party/nv-codec-headers-13.1/include")
+    endif()
+    if(NOT EXISTS "${NV_CODEC_HEADERS_13_1_INCLUDE_DIR}/ffnvcodec/nvEncodeAPI.h")
+        message(FATAL_ERROR "NVENC SDK 13.1 headers are missing. Run scripts/prepare-sunshine-dependencies.py for Linux.")
+    endif()
+endif()

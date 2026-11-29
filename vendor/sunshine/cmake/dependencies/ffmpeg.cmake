@@ -1,0 +1,35 @@
+# The linked FFmpeg distribution is prepared explicitly for the target platform.
+include_guard(GLOBAL)
+
+if(NOT FFMPEG_PREPARED_BINARIES)
+    message(FATAL_ERROR "Prepare FFmpeg with scripts/prepare-sunshine-dependencies.py --ffmpeg-dir <path> and pass -DFFMPEG_PREPARED_BINARIES=<path>")
+endif()
+
+set(FFMPEG_INCLUDE_DIRS "${FFMPEG_PREPARED_BINARIES}/include")
+if(NOT EXISTS "${FFMPEG_INCLUDE_DIRS}/libavcodec/avcodec.h")
+    message(FATAL_ERROR "FFmpeg headers are missing from ${FFMPEG_INCLUDE_DIRS}")
+endif()
+
+set(FFMPEG_LIBRARIES "")
+foreach(library IN ITEMS avcodec swscale avutil cbs SvtAv1Enc x264 x265)
+    set(archive "${FFMPEG_PREPARED_BINARIES}/lib/lib${library}.a")
+    if(NOT EXISTS "${archive}")
+        message(FATAL_ERROR "Required FFmpeg archive ${archive} is missing")
+    endif()
+    list(APPEND FFMPEG_LIBRARIES "${archive}")
+endforeach()
+
+if(EXISTS "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
+    list(APPEND FFMPEG_LIBRARIES "${FFMPEG_PREPARED_BINARIES}/lib/libhdr10plus.a")
+endif()
+
+if(NOT DEFINED FFMPEG_PLATFORM_LIBRARIES)
+    if(WIN32)
+        set(FFMPEG_PLATFORM_LIBRARIES mfplat ole32 strmiids mfuuid vpl)
+    elseif(FREEBSD)
+        set(FFMPEG_PLATFORM_LIBRARIES va va-drm va-x11 X11)
+    elseif(UNIX AND NOT APPLE)
+        set(FFMPEG_PLATFORM_LIBRARIES numa va va-drm va-x11 X11)
+    endif()
+endif()
+list(APPEND FFMPEG_LIBRARIES ${FFMPEG_PLATFORM_LIBRARIES})

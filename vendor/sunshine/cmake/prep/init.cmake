@@ -1,0 +1,11 @@
+if(APPLE)
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+    set(CMAKE_INSTALL_RPATH "")
+    set(CMAKE_INSTALL_RPATH_USE_LINK_PATH FALSE)
+elseif(UNIX)
+    include(GNUInstallDirs)
+
+    if(NOT DEFINED SUNSHINE_EXECUTABLE_PATH)
+        set(SUNSHINE_EXECUTABLE_PATH "sunshine")
+    endif()
+endif()

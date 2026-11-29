@@ -1,0 +1,10 @@
+[Desktop Entry]
+Categories=RemoteAccess;Network;
+Comment=@PROJECT_DESCRIPTION@
+Exec=/usr/bin/env systemctl start --u app-@PROJECT_FQDN@
+Icon=@PROJECT_FQDN@
+NoDisplay=true
+Keywords=gamestream;stream;moonlight;remote play;
+Name=@PROJECT_NAME@
+Type=Application
+Version=1.0

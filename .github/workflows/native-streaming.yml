@@ -5,7 +5,9 @@ on:
     paths:
       - 'crates/moonlight-client/**'
       - 'crates/sunshine-host/**'
-      - 'patches/sunshine/**'
+      - 'vendor/sunshine/**'
+      - 'scripts/*prepare-sunshine-dependencies.py'
+      - '.github/scripts/pinned_asset_download.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/native-offline.toml'
@@ -14,7 +16,9 @@ on:
     paths:
       - 'crates/moonlight-client/**'
       - 'crates/sunshine-host/**'
-      - 'patches/sunshine/**'
+      - 'vendor/sunshine/**'
+      - 'scripts/*prepare-sunshine-dependencies.py'
+      - '.github/scripts/pinned_asset_download.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.cargo/native-offline.toml'
@@ -44,33 +48,39 @@ jobs:
           cargo fmt -p sunshine-host -- --check
           cargo clippy --config .cargo/native-offline.toml -p sunshine-host --locked --offline --all-targets -- -D warnings
           cargo test --config .cargo/native-offline.toml -p sunshine-host --locked --offline
-  sunshine-patches:
+  sunshine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: SunshineStream/Sunshine
-          ref: 63d35f702ee9e362e43263742981836ec0710384
-          path: .sunshine-ci/source
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: LizardByte-infrastructure/Simple-Web-Server
-          ref: 546895a93a29062bb178367b46c7afb72da9881e
-          path: .sunshine-ci/simple-web-server
-          persist-credentials: false
-      - name: Check patches against pinned upstream sources
+      - name: Install the native build dependencies
         run: |
-          sunshine=.sunshine-ci/source
-          simple_web=.sunshine-ci/simple-web-server
-          test "$(git -C "$sunshine" rev-parse HEAD)" = '63d35f702ee9e362e43263742981836ec0710384'
-          test "$(git -C "$simple_web" rev-parse HEAD)" = '546895a93a29062bb178367b46c7afb72da9881e'
-          test "$(git -C "$sunshine" rev-parse HEAD:third-party/Simple-Web-Server)" = "$(git -C "$simple_web" rev-parse HEAD)"
-          git -C "$simple_web" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0001-simple-web-server-request-socket.patch"
-          git -C "$sunshine" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0002-bind-streams-to-verified-tls-peer.patch"
-          git -C "$sunshine" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0003-require-xscc-stream-lease.patch"
-          git -C "$sunshine" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0004-bind-pairing-to-certificate-digest.patch"
+          sudo apt-get update
+          sudo apt-get install -y g++-14 ninja-build python3-jinja2 glslang-tools \
+            libssl-dev libopus-dev libdrm-dev libgbm-dev libcap-dev libevdev-dev \
+            libva-dev libvulkan-dev libnuma-dev libwayland-dev libglib2.0-dev \
+            libpipewire-0.3-dev libpulse-dev libx11-dev libx11-xcb-dev libxcb-shm0-dev \
+            libxfixes-dev libxrandr-dev libxtst-dev libsystemd-dev libudev-dev \
+            libavahi-client-dev nlohmann-json3-dev
+      - name: Prepare pinned dependency sources and FFmpeg
+        run: |
+          python3 scripts/test-prepare-sunshine-dependencies.py
+          python3 scripts/prepare-sunshine-dependencies.py --tests --ffmpeg-dir "$RUNNER_TEMP/sunshine-ffmpeg"
+      - name: Build the embedded Sunshine host and tests
+        env:
+          CC: gcc-14
+          CXX: g++-14
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: |
+          cmake -S vendor/sunshine -B "$RUNNER_TEMP/sunshine-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DCUDA_FAIL_ON_MISSING=OFF \
+            -DFFMPEG_PREPARED_BINARIES="$RUNNER_TEMP/sunshine-ffmpeg"
+          cmake --build "$RUNNER_TEMP/sunshine-build" --target sunshine test_sunshine
+      - name: Check host version, administration and pairing
+        run: |
+          "$RUNNER_TEMP/sunshine-build/sunshine" --version | tee "$RUNNER_TEMP/sunshine-version.txt"
+          rg -F '2026.914.233613' "$RUNNER_TEMP/sunshine-version.txt"
+          "$RUNNER_TEMP/sunshine-build/tests/test_sunshine" \
+            --gtest_filter='ConfigHttpTest.*:PairingSessionRegistryTest.*:PairingHttpHandlerTest.*'
