@@ -4,7 +4,7 @@
 
 GPUI Windows 被控端不再因最后一个控制端断开、关闭窗口或退出应用而撤销虚拟显示器。等待采集资源释放后，保留虚拟屏及其当前分辨率、刷新率，下一次连接直接复用；物理屏的临时模式恢复仍保留。创建请求在连接关闭后才完成，也不再触发会话退出清理。此规则覆盖下文历史版本关于“最后会话断开后移除”的描述，不改变被控端进程退出、启动时的清理规则及显式减屏操作。
 
-Windows 4.0.0-beta.8 已在本机验证断开、退出及直接关闭正在远控的窗口三条路径，原虚拟屏均仍在线，模式为 1920×1080、120Hz，物理 60Hz 屏仍是主屏。详见 [验收记录](ui-validation-evidence/2026-11-16-controller-display-retention.md)。
+Windows 4.0.0-beta.8 已在本机验证断开、退出及直接关闭正在远控的窗口三条路径，原虚拟屏均仍在线，模式为 1920×1080、120Hz，物理 60Hz 屏仍是主屏。详见 [验收记录](../testing/evidence/2026-11-16-controller-display-retention.md)。
 
 
 ## 2026-11-02：虚拟屏完整配置
@@ -71,7 +71,7 @@ Windows Host 新默认后端为 Virtual Display Driver 25.7.23。原始 AMD64 �
 | `apps/desktop/src/client/media_controls.rs`、`remote_video/media_controls.rs` | 分段上限滑杆、精确输入、按对端范围启用、Hz 标签与确认、正确区分新旧驱动说明。 |
 | `apps/mobile/src/session_chrome.rs`、`session_view.rs` | 同样的分段上限滑杆、精确输入与模式投影/请求转发，不改变视频区域或输入门禁。 |
 | `packaging/gpui-windows/package.ps1`、`packaging/gpui-windows/installer.nsi` | 桌面包校验并分发新驱动，卸载不递归删除配置，不安装显示驱动。 |
-| `packaging/gpui-windows/README-host.txt`、`THIRD_PARTY_NOTICES.txt`、`docs/gpui-windows-beta.md` | 说明新默认后端、原始许可、能力范围及按需安装行为。 |
+| `packaging/gpui-windows/README-host.txt`、`THIRD_PARTY_NOTICES.txt`、`docs/platforms/windows.md` | 说明新默认后端、原始许可、能力范围及按需安装行为。 |
 | `.gitattributes` | 新许可固定 LF，确保 Windows checkout 后仍符合原始许可证摘要。 |
 | `.github/workflows/gpui-windows-beta.yml`、`gpui-unix-beta.yml` | beta.11 版本与新依赖的触发范围，Windows 增加非空的实际模式配置回归。 |
 | `packaging/gpui-android/app/build.gradle` | Android 版本升为 beta.11/code11，区分此前预览包。 |

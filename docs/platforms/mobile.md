@@ -1,7 +1,7 @@
 # GPUI mobile native application
 
 Android ARM64 (API 29+) and iOS / iPadOS 26 ARM64 use the same
-[`gpui-mobile-management`](../apps/mobile/README.md)
+[`gpui-mobile-management`](../../apps/mobile/README.md)
 product UI workspace. The `mobile-management,mobile-session` build includes
 authorized screen sessions, touch, software-keyboard commits and opt-in remote
 audio. The management-only default is a diagnostic variant. The existing
@@ -17,7 +17,7 @@ integration used by the management APK. Both are selected by the vendored
 `gpui_platform` facade.
 
 Android native build and final APK gates are described in
-[`packaging/gpui-android`](../packaging/gpui-android/README.md). Its `smoke`
+[`packaging/gpui-android`](../../packaging/gpui-android/README.md). Its `smoke`
 flavor is a separate no-network platform test, not the controller product.
 iOS native device packaging produces an unsigned preview IPA; installation
 requires the user's valid Apple signing identity and provisioning profile.

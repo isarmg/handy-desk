@@ -1,12 +1,12 @@
-> 历史来源资料：下文保留导入时的上游说明。旧 Flutter / Sciter 构建、下载与运行命令不属于当前 XSCC 产品流程。当前唯一产品 UI 为 GPUI，请从 [项目首页](../README.md) 和 [原生构建工具链](BUILD-TOOLCHAIN.md) 进入。
+> 历史来源资料：下文保留导入时的上游说明。旧 Flutter / Sciter 构建、下载与运行命令不属于当前 XSCC 产品流程。当前唯一产品 UI 为 GPUI，请从 [项目首页](../../README.md) 和 [原生构建工具链](../development/build-toolchain.md) 进入。
 
 <p align="center">
-  <img src="../res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
+  <img src="../../res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#免费的公共服务器">服务器</a> •
   <a href="#基本构建步骤">编译</a> •
   <a href="#文件结构">结构</a> •
   <a href="#截图">截图</a><br>
-  [<a href="../README.md">项目首页</a>]<br>
+  [<a href="../../README.md">项目首页</a>]<br>
 </p>
 
 > [!CAUTION]
@@ -23,7 +23,7 @@
 
 ![image](https://user-images.githubusercontent.com/71636191/171661982-430285f0-2e12-4b1d-9957-4a58e375304d.png)
 
-RustDesk 期待各位的贡献. 如何参与开发? 详情请看 [CONTRIBUTING-ZH.md](CONTRIBUTING-ZH.md).
+RustDesk 期待各位的贡献. 如何参与开发? 详情请看 [CONTRIBUTING-ZH.md](../CONTRIBUTING-ZH.md).
 
 [**FAQ**](https://github.com/rustdesk/rustdesk/wiki/FAQ)
 
@@ -126,7 +126,7 @@ VCPKG_ROOT=$HOME/vcpkg cargo run
 
 ## Native deployment
 
-For this fork, follow the [native build and deployment instructions](../README.md#编译部署) and [pinned toolchain](BUILD-TOOLCHAIN.md). Applications run natively on physical devices.
+For this fork, follow the [native build and deployment instructions](../../README.md#编译部署) and [pinned toolchain](../development/build-toolchain.md). Applications run natively on physical devices.
 
 ## 文件结构
 

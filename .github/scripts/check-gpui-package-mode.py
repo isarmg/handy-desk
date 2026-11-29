@@ -38,7 +38,7 @@ if __name__ == '__main__':
                 args.output.with_name('TEST-ONLY.txt').write_text(
                     'TEST ONLY: unauthenticated unrestricted IP direct access is enabled.\n'
                     'Any reachable IP is allowed; anyone reaching the test listener can control the host. Never distribute as a production release.\n\n'
-                    + (Path(__file__).resolve().parents[2] / 'docs/test-lan-direct.md').read_text(encoding='utf-8'),
+                    + (Path(__file__).resolve().parents[2] / 'docs/testing/lan-direct.md').read_text(encoding='utf-8'),
                     encoding='utf-8')
         print(json.dumps(metadata))
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:

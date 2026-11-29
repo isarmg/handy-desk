@@ -59,7 +59,7 @@ host or client application code.
 * Do not add dependencies unless needed.
 * Keep code simple and idiomatic.
 
-See [the project-specific simplification rules](docs/defensive-programming.md)
+See [the project-specific simplification rules](docs/development/defensive-programming.md)
 for trust boundaries, review questions and validation commands.
 
 ### Logging

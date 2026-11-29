@@ -59,7 +59,7 @@ explicit `connect_touch` entry enables pointer input. The app uses the explicit
 server permission and authorization. Clipboard remains protocol-disabled. Remote
 audio is output-only and initially off for each connection; the sound button
 enables it using system volume. Mute, inactivity, interruption and disconnect stop
-playback and discard old audio. See the [audio boundary and device acceptance](../../docs/gpui-mobile.md#foreground-remote-audio).
+playback and discard old audio. See the [audio boundary and device acceptance](../../docs/platforms/mobile.md#foreground-remote-audio).
 
 The remote software keyboard submits final IME commits naturally; preedit remains
 local. A short local suffix supports composition and grapheme deletion, with a

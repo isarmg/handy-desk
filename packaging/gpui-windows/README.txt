@@ -14,7 +14,7 @@ XSCC Windows 桌面版
 
 卸载前关闭应用。卸载会移除专用服务和防火墙规则，保留设备身份与配置。
 构建来源见 build-info.json。包外的 SHA256SUMS 文件列出安装包及归档校验值。
-更多说明见对应源码版本的 docs/gpui-windows-beta.md。
+更多说明见对应源码版本的 docs/platforms/windows.md。
 
 虚拟显示器
 Windows 被控端默认使用随包附带的 Virtual Display Driver 25.7.23 AMD64 正式签名文件，

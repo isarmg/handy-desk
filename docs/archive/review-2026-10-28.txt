@@ -44,10 +44,10 @@ src/server/video_service.rs：gpui-host 阶段计时薄钩；原编码、QoS、�
 .github/workflows/gpui-unix-beta.yml：PR覆盖、可选DRM编译和beta.13候选编号。
 .github/workflows/ui-validation.yml：统一后恢复原产品 lint 边界、保留上传目录，并让根锁变更触发验证。
 .github/workflows/gpui-ios-management.yml：统一后保持产品 lint 范围和既有设备/Simulator打包目录，避免找错可执行文件。
-docs/ui-framework-validation.md：本地 GPUI 构建命令使用统一工作区的真实默认输出位置。
+docs/testing/ui-framework-validation.md：本地 GPUI 构建命令使用统一工作区的真实默认输出位置。
 .github/workflows/gpui-android-smoke.yml：产物附带根锁，仍执行现有生产能力白名单。
 packaging/gpui-android/app/build.gradle：版本码13，确保安装升级消费这次新源码。
-docs/development.md：说明真实统一锁边界和PR/DRM验证入口。
+docs/development/README.md：说明真实统一锁边界和PR/DRM验证入口。
 
 验证结果与产物
 本地管理两库在统一锁下26项测试和 Clippy -D warnings 通过；实际软件捕获 GPUI host 集成编译及移动产品43项主机回归通过；产品格式、现有打包/发布/移动测试门禁、来源三项合同通过。解码私有同步输出的三项局部回归、Host计时模块两项回归通过。实际 Windows/Unix FFmpeg C ABI、完整各平台构建、安装后帧率和手机实机由同一最终提交 CI/运行记录继续单独验收；未完成部分不标成通过。

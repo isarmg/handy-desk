@@ -9,7 +9,7 @@ below decode FPS. A bounded spare decoded frame improved measured UI acceptance
 from a median of 85.5 to 94 FPS, with an additional approximately 7.4ms of queue
 latency. It skips overdue backlog without losing the final static image, but
 does not yet sustain 120 FPS. See the
-[measurement and validation limits](ui-validation-evidence/2026-11-16-android-ui-upload.md).
+[measurement and validation limits](../testing/evidence/2026-11-16-android-ui-upload.md).
 
 
 ## 2026-11-16: retain the layout captured before virtual monitor arrival

@@ -21,7 +21,4 @@ Axum 将编译好的网页嵌入服务端。开发网页时运行 `npm --prefix 
 
 本机或私网测试可使用 `config/config.http-test.json.example`。公网部署使用 HTTPS / WSS。服务端启动、实例设置与日志位置见 [配置](docs/configuration.md) 和 [运行与维护](docs/operations.md)。
 
-- [账号授权](docs/access-control.md)
-- [设备协议](docs/client-management-v4.md)
-- [开发验证](docs/development.md)
-- [软件来源](SOURCE.json)
+- [服务端文档](docs/README.md) · [软件来源](SOURCE.json)

@@ -21,4 +21,4 @@ permissions if macOS requests it. No permission is granted automatically.
 This bundle uses the native GPUI Metal renderer and Rust session core, without
 Flutter. Video presentation currently uploads CPU-decoded frames. Native
 VideoToolbox-to-Metal zero-copy presentation is not implemented by this package.
-See docs/gpui-macos.md in the matching source checkout for build and acceptance.
+See docs/platforms/macos.md in the matching source checkout for build and acceptance.

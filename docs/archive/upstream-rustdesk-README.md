@@ -1,4 +1,4 @@
-> 历史来源资料：下文保留导入时的上游说明。旧 Flutter / Sciter 构建、下载与运行命令不属于当前 XSCC 产品流程。当前唯一产品 UI 为 GPUI，请从 [项目首页](../README.md) 和 [原生构建工具链](BUILD-TOOLCHAIN.md) 进入。
+> 历史来源资料：下文保留导入时的上游说明。旧 Flutter / Sciter 构建、下载与运行命令不属于当前 XSCC 产品流程。当前唯一产品 UI 为 GPUI，请从 [项目首页](../../README.md) 和 [原生构建工具链](../development/build-toolchain.md) 进入。
 
 # RustDesk 串流分支
 
@@ -41,4 +41,4 @@ python3 build.py --flutter
 
 硬件编解码构建需使用对应平台工作流中的功能参数。Linux 需要运行中的 Wayland 桌面及其屏幕共享、远程输入后端。CI 中的容器仅用于编译和打包，生成的应用需在实体设备上原生运行。
 
-[项目文档](docs/streaming.md)
+[项目文档](../architecture/streaming.md)

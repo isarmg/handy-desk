@@ -12,11 +12,11 @@ cargo clippy --locked -p device-management -p xscc-native-management --all-targe
 cargo test --locked -p device-management -p xscc-native-management
 ```
 
-`server/crates/protocol` 是原生应用和服务端使用的设备协议源码。服务端与网页的开发命令见 [服务端验证](../server/docs/development.md)。
+`server/crates/protocol` 是原生应用和服务端使用的设备协议源码。服务端与网页的开发命令见 [服务端验证](../../server/docs/development.md)。
 
 管理库测试覆盖宿主回调、持久结果重放、摘要确认、绑定隔离、授权观察失效、地址上报和严格 TLS 入口。原生管理库还覆盖平台存储、身份恢复及双向会话证明。Windows、Linux、macOS 26 CI 均明确运行两个管理包的测试；移动 CI 使用实际 aarch64 iOS/Android target 检查管理库，Android 使用 API 29 的 NDK 编译器，iOS 最低版本 26。桌面 GPUI 应用 CI 在 `main`、`feat/management-prep` 与 PR 触发对应原生检查；Linux 被控端另编译 DRM 与显示唤醒可选路径。完整构建与实际运行验收应分别记录。
 
-原生应用从 GPUI manifest 构建，复用根工作区的 Rust 核心及 `.cargo/config.toml`。桌面应用默认启用 `native-host`，移动控制端启用 `mobile-management,mobile-session`。工具链见 [原生构建](BUILD-TOOLCHAIN.md)，入口见 [项目首页](../README.md)，来源见 [源码整合](rustdesk-source.md)。
+原生应用从 GPUI manifest 构建，复用根工作区的 Rust 核心及 `.cargo/config.toml`。桌面应用默认启用 `native-host`，移动控制端启用 `mobile-management,mobile-session`。工具链见 [原生构建](build-toolchain.md)，入口见 [项目首页](../../README.md)，来源见 [源码整合](source-provenance.md)。
 
 管理层的历史联调验证了 HTTPS 注册、WSS 列表、地址上报、双向配对证明、状态脱敏、撤权与解绑。当前 GPUI UI 直接调用同一原生管理所有者；这些管理测试仍不替代捕获、媒体、输入和物理设备串流验收。
 
@@ -31,14 +31,14 @@ cargo run --locked -p xscc-desktop
 cargo run --locked -p xscc-desktop -- --host
 ```
 
-移动应用在 `apps/mobile` 构建，安装包必须经过对应 Android / iOS 原生打包与验证；见 [移动维护说明](gpui-mobile.md)。这些路径沿用 `experiments/` 目录名，产品界面均为 GPUI。
+移动应用在 `apps/mobile` 构建，安装包需要对应平台的打包和验证流程。见 [移动维护说明](../platforms/mobile.md)。
 
 ## GPUI 桌面应用
 
 同一桌面程序可运行控制界面和被控设置，两个角色使用各自的本地设备身份。
 
-- [Windows 11 构建与打包](gpui-windows-beta.md)
-- [Linux Wayland 构建与运行](gpui-linux.md)
-- [macOS 26 Apple Silicon 构建与运行](gpui-macos.md)
+- [Windows 11 构建与打包](../platforms/windows.md)
+- [Linux Wayland 构建与运行](../platforms/linux.md)
+- [macOS 26 Apple Silicon 构建与运行](../platforms/macos.md)
 
 Linux/macOS 被控端在已登录的桌面会话中运行。原生 CI 检查编译、单元测试和打包后的命令行入口；图形会话、捕获授权及真实串流另做实机验收。

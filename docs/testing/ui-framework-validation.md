@@ -1,8 +1,8 @@
 # Slint 与 GPUI 验证
 
-当前产品已统一为 GPUI，桌面与移动入口见 [项目首页](../README.md)。本文件保留早期 Slint / GPUI 对照验证的历史数据，不作为当前产品选型或构建入口。
+当前产品已统一为 GPUI，桌面与移动入口见 [项目首页](../../README.md)。本文件保留早期 Slint / GPUI 对照验证的历史数据，不作为当前产品选型或构建入口。
 
-2026-10-17 的比较阶段曾缺少 GPUI Android 平台入口；后续已在本仓库实现 `gpui_android` 并提供 Android 管理应用原生候选，现状见 [移动说明](gpui-mobile.md)。下面带日期的失败、排除和截图属于当时提交，不能据此判断当前 Android 后端不存在。物理设备体验和跨框架公平性能比较仍需独立测量。
+2026-10-17 的比较阶段曾缺少 GPUI Android 平台入口；后续已在本仓库实现 `gpui_android` 并提供 Android 管理应用原生候选，现状见 [移动说明](../platforms/mobile.md)。下面带日期的失败、排除和截图属于当时提交，不能据此判断当前 Android 后端不存在。物理设备体验和跨框架公平性能比较仍需独立测量。
 
 ## 2026-10-16 首轮实测
 
@@ -22,8 +22,8 @@ Linux 两者均通过现有 VP9 软件解码器回放、窗口缩放、键鼠消
 
 | 原型 | 回放报告 | 输入检查 | 自身窗口截图 |
 | --- | --- | --- | --- |
-| Slint | [JSON](ui-validation-evidence/2026-10-16/slint-probe.json) | [JSON](ui-validation-evidence/2026-10-16/slint-input-check.json) | [PNG](ui-validation-evidence/2026-10-16/slint-window.png) |
-| GPUI | [JSON](ui-validation-evidence/2026-10-16/gpui-probe.json) | [JSON](ui-validation-evidence/2026-10-16/gpui-input-check.json) | [PNG](ui-validation-evidence/2026-10-16/gpui-window.png) |
+| Slint | [JSON](evidence/2026-10-16/slint-probe.json) | [JSON](evidence/2026-10-16/slint-input-check.json) | [PNG](evidence/2026-10-16/slint-window.png) |
+| GPUI | [JSON](evidence/2026-10-16/gpui-probe.json) | [JSON](evidence/2026-10-16/gpui-input-check.json) | [PNG](evidence/2026-10-16/gpui-window.png) |
 
 本轮尚未满足替换验收。五平台真机运行、硬解纹理共享、完整远程会话、中文输入法/移动端触摸和长时间稳定性仍待验证。GPUI 若要覆盖既定 Android 控制端，必须另行提供平台实现或评估其他适配，当前固定的官方源码不能直接覆盖五个平台。
 

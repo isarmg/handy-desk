@@ -117,7 +117,7 @@ There is no private-address or subnet restriction: any reachable IPv4/IPv6 addre
 is allowed, and anyone reaching the test listener can control the desktop. Use a
 matching desktop TEST host from the same source revision, explicitly
 started with `--test-lan-host` and `XSCC_TEST_LAN_BIND` (normally port 21119).
-See [test host instructions](../../docs/test-lan-direct.md). It neither enables
+See [test host instructions](../../docs/testing/lan-direct.md). It neither enables
 normal host access nor changes the normal managed connection. INTERNET remains
 the only Android network permission; no microphone or clipboard capability is
 added. Actual-device connections and input still require device testing.

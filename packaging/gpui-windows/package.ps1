@@ -94,5 +94,5 @@ Get-ChildItem $out -File | Where-Object Name -ne $checksums | Sort-Object Name |
 - Windows 11 x86_64; unsigned; controller and host
 - This workflow does not create tags, Releases or update-feed metadata.
 - Command-line and installer tests are not Windows 11 GUI or live-session acceptance.
-- Review docs/gpui-windows-beta.md before promoting these artifacts.
+- Review docs/platforms/windows.md before promoting these artifacts.
 "@ | Add-Content $env:GITHUB_STEP_SUMMARY

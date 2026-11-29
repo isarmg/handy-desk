@@ -15,15 +15,13 @@
 | Linux x86_64 服务端 | `server/crates/server` | `xscs --root ROOT` |
 | 管理网页 | `server/web` | `npm ci` 和 `npm run build` |
 
-`experiments/` 是沿用的目录名称，上述路径是当前 GPUI 产品源码入口。桌面不带 `live-session` 的构建是本地渲染诊断；移动不带 `mobile-session` 的构建只验证实例管理。`gpui-android-smoke` 是独立的平台测试应用。
-
 准备各平台原生依赖后，从仓库根目录运行桌面应用：
 
 ```sh
 cargo run --locked -p xscc-desktop
 ```
 
-从桌面应用首页打开「被控设置」，也可使用同一可执行文件加 `--host` 直接打开。平台依赖与安装方式见 [Windows](docs/gpui-windows-beta.md)、[Linux Wayland](docs/gpui-linux.md)、[macOS](docs/gpui-macos.md) 和 [移动端](docs/gpui-mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
+从桌面应用首页打开「被控设置」，也可使用同一可执行文件加 `--host` 直接打开。平台依赖与安装方式见 [Windows](docs/platforms/windows.md)、[Linux Wayland](docs/platforms/linux.md)、[macOS](docs/platforms/macos.md) 和 [移动端](docs/platforms/mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
 
 ## 账号与连接
 
@@ -33,21 +31,10 @@ cargo run --locked -p xscc-desktop
 
 设备连接始终校验接收方身份和当前账号授权。服务端的公网地址使用 HTTPS，在本机或私网测试时可填写 `http://127.0.0.1:18104` 或私网 IP 加端口。
 
-## 仓库与维护
+## 文档和源码
 
-- `src/`、`libs/`：共享 Rust 原生会话、传输、捕获、编解码与输入核心。
-- `crates/management/`、`crates/native-management/`：应用内管理逻辑、私有存储、后台生命周期和会话证明。
-- `server/`：同仓库的服务端、前端和双方共用的设备协议。运行服务端和构建原生应用分别使用锁定的依赖图。
-- `vendor/gpui/`：本仓库维护的 GPUI 平台后端与渲染实现。
-- 外部依赖按 Cargo 和 npm 锁文件解析。原生离线构建可使用 [本地 Cargo 仓库](vendor/cargo-registry/README.md)。有平台行为差异的补丁及其来源记录见 [vendor/platform](vendor/platform/README.md)。
-- 原生库的源码和构建配方位于 `res/vcpkg` 和 One-KVM 的 [native-sources](one-kvm/build/native-sources/)。Rust 1.99、Cargo、平台 SDK 和构建工具由开发机或 CI 提供。
-- Windows 虚拟显示控制位于 `libs/windows-display-control`，Rust 间接显示驱动位于 [drivers/virtual-display](drivers/virtual-display/NOTICE.md)。
-- `flutter/` 存放历史源码和回归夹具。当前桌面和移动应用直接使用 GPUI 和 Rust 核心，打包入口在 `packaging/`。
-
-[开发验证](docs/development.md) · [原生工具链](docs/BUILD-TOOLCHAIN.md) · [管理接入](docs/native-management.md) · [验收条件](docs/readiness.md) · [性能优化记录](docs/performance-2026-10-24.txt) · [源码来源](docs/rustdesk-source.md)
+[文档首页](docs/README.md) 提供目录职责、安装、开发和验收入口。设备账号和会话边界见 [系统架构](docs/architecture/overview.md)。
 
 支持 Windows 11 x86_64、Linux x86_64 Wayland、macOS 26 Apple Silicon、iOS / iPadOS 26 ARM64，以及 Android ARM64 API 29 起。硬件能力按实际捕获、codec 和渲染后端探测。
 
-RustDesk 来源许可证见 [LICENCE](LICENCE)，管理库许可证见 [LICENSE-APACHE](crates/management/LICENSE-APACHE)。来源快照记录在 [rustdesk-source.json](rustdesk-source.json)，旧版说明作为 [历史资料](docs/upstream-rustdesk-README.md) 保存。
-
-账号授权、设备协议和原生应用的源码边界见 [系统架构](docs/system-architecture-v4.md)。
+RustDesk 来源许可证见 [LICENCE](LICENCE)，管理库许可证见 [LICENSE-APACHE](crates/management/LICENSE-APACHE)。应用和依赖的原始修订见 [源码来源](docs/development/source-provenance.md)。

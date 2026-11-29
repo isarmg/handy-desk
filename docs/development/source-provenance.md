@@ -40,9 +40,9 @@ cargo metadata --locked --format-version 1 > /dev/null
 cargo test --locked -p base --lib
 ```
 
-完整平台依赖与工具链见 `docs/BUILD-TOOLCHAIN.md`；唯一产品 UI 入口及角色特性见根 README。历史前端代码仍需按依赖边界审查后移除，不能连同原生核心使用的夹具或工具脚本一起盲删。源码归并不代表已完成 Windows、Wayland、macOS、iOS 和 Android 原生构建与运行验收。
+完整平台依赖与工具链见 `docs/development/build-toolchain.md`；唯一产品 UI 入口及角色特性见根 README。历史前端代码仍需按依赖边界审查后移除，不能连同原生核心使用的夹具或工具脚本一起盲删。源码归并不代表已完成 Windows、Wayland、macOS、iOS 和 Android 原生构建与运行验收。
 
-应用原有 README 保存在 `docs/upstream-rustdesk-README.md`，许可证和第三方声明保留原样。`rustdesk-source.json` 是一次性来源归属记录，不包含后续同步或构建依赖。
+应用原有 README 保存在 `docs/archive/upstream-rustdesk-README.md`，许可证和第三方声明保留原样。`rustdesk-source.json` 是一次性来源归属记录，不包含后续同步或构建依赖。
 
 ## 首次归并变更范围
 
@@ -53,4 +53,4 @@ cargo test --locked -p base --lib
 - 原管理库 `src/`、`tests/`、`Cargo.toml`、`LICENSE-APACHE` 移到 `crates/management/`，运行逻辑和测试内容不变。
 - README、来源记录和管理库开发/验收文档随目录变更更新，来源应用 README 原样保存。
 
-以上描述首次归并提交。后续桌面管理接入已完成生命周期、列表和会话证明，具体路径及回归范围见 [原生管理接入](native-management.md)。硬件和串流选项仍由原生控制端选择。
+以上描述首次归并提交。后续桌面管理接入已完成生命周期、列表和会话证明，具体路径及回归范围见 [原生管理接入](../architecture/native-management.md)。硬件和串流选项仍由原生控制端选择。
