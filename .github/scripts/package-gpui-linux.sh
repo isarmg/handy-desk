@@ -14,8 +14,9 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd)
 name="xscc-desktop-$version-linux-x86_64"
-[[ ! -e $output/$name.tar.gz ]] || { echo 'Refusing to overwrite an existing package' >&2; exit 1; }
-staging=$(mktemp -d)
+archive="$name.tar.gz"
+[[ ! -e $output/$archive && ! -e $output/$archive.sha256 ]] || { echo 'Refusing to overwrite an existing package' >&2; exit 1; }
+staging=$(mktemp -d -- "$output/.xscc-package.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 mkdir -- "$staging/$name"
 python3 "$root/.github/scripts/check-gpui-package-mode.py" "$executable" --output "$staging/$name/build-capabilities.json"
@@ -26,6 +27,11 @@ cp -- "$root/LICENCE" "$staging/$name/LICENCE"
 cp -- "$root/packaging/gpui-windows/GPUI-LICENSE-APACHE.txt" "$staging/$name/GPUI-LICENSE-APACHE.txt"
 cp -- "$root/crates/native-ui/assets/fonts/OFL.txt" "$staging/$name/MAPLE-FONT-OFL.txt"
 cp -- "$root/packaging/gpui-windows/THIRD_PARTY_NOTICES.txt" "$staging/$name/THIRD_PARTY_NOTICES.txt"
-tar -czf "$output/$name.tar.gz" -C "$staging" "$name"
-(cd -- "$output" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-echo "$output/$name.tar.gz"
+tar -czf "$staging/$archive" -C "$staging" "$name"
+(cd -- "$staging" && sha256sum "$archive" > "$archive.sha256")
+ln -T -- "$staging/$archive.sha256" "$output/$archive.sha256"
+if ! ln -T -- "$staging/$archive" "$output/$archive"; then
+  rm -f -- "$output/$archive.sha256"
+  exit 1
+fi
+echo "$output/$archive"

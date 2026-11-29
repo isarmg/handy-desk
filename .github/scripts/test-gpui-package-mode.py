@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Capability/package regression checks without starting a listener."""
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -72,6 +75,33 @@ class PackageModeTests(unittest.TestCase):
                                 capture_output=True, text=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Expected version', result.stderr)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux packager')
+    def test_failed_archive_can_be_packaged_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tools = root / 'tools'
+            tools.mkdir()
+            binary = root / 'xscc-desktop'
+            for path, script in (
+                (binary, 'printf "XSCC_TEST_LAN_DIRECT=0\\n"'),
+                (tools / 'file', 'printf "ELF 64-bit LSB executable, x86-64\\n"'),
+                (tools / 'tar', 'printf "interrupted archive" > "$2"\nexit 1'),
+            ):
+                path.write_text('#!/bin/sh\n' + script + '\n')
+                path.chmod(0o755)
+            output = root / 'out'
+            command = ['bash', str(SCRIPTS / 'package-gpui-linux.sh'), '1.0.0', str(binary), str(output)]
+            environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}', XSCC_PACKAGE_MODE='managed')
+            result = subprocess.run(command, env=environment, capture_output=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(list(output.iterdir()), [])
+
+            (tools / 'tar').unlink()
+            subprocess.run(command, env=environment, capture_output=True, check=True)
+            archive = output / 'xscc-desktop-1.0.0-linux-x86_64.tar.gz'
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(archive.with_suffix('.gz.sha256').read_text().split(), [digest, archive.name])
 
 
 if __name__ == '__main__':
