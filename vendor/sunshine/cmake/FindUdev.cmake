@@ -20,11 +20,7 @@ if(NOT WIN32)
             set(UDEV_VERSION "0")
         endif()
 
-        execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE}
-            --variable=udev_dir udev
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            OUTPUT_VARIABLE UDEV_RULES_INSTALL_DIR)
-
+        pkg_get_variable(UDEV_RULES_INSTALL_DIR udev udev_dir)
         set(UDEV_RULES_INSTALL_DIR "${UDEV_RULES_INSTALL_DIR}/rules.d")
 
         mark_as_advanced(UDEV_RULES_INSTALL_DIR)

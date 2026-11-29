@@ -81,6 +81,6 @@ jobs:
       - name: Check host version, administration and pairing
         run: |
           "$RUNNER_TEMP/sunshine-build/sunshine" --version | tee "$RUNNER_TEMP/sunshine-version.txt"
-          rg -F '2026.914.233613' "$RUNNER_TEMP/sunshine-version.txt"
+          grep -F '2026.914.233613' "$RUNNER_TEMP/sunshine-version.txt"
           "$RUNNER_TEMP/sunshine-build/tests/test_sunshine" \
-            --gtest_filter='ConfigHttpTest.*:PairingSessionRegistryTest.*:PairingHttpHandlerTest.*'
+            --gtest_filter='ConfigHttpTest.*:PairingSessionRegistryTest.*:PairingHttpHandlerTest.*:ClientAuthorizationTest.*'

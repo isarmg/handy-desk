@@ -13,6 +13,9 @@
 #include <thread>
 #include <vector>
 
+// lib includes
+#include <boost/algorithm/string/case_conv.hpp>
+
 // local includes
 #include <src/config.h>
 #include <src/nvhttp.h>
@@ -142,6 +145,23 @@ TEST_F(ClientAuthorizationTest, DuplicateCertificateIdentityFailsClosed) {
   ASSERT_FALSE(nvhttp::test_support::add_client("first", credentials.x509, true).empty());
   ASSERT_FALSE(nvhttp::test_support::add_client("second", credentials.x509, true).empty());
 
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+}
+
+TEST_F(ClientAuthorizationTest, AcceptsCanonicalLowercaseClientUuidFromXscc) {
+  const auto credentials = test_utils::certificates::generate_ca_credentials();
+  const auto stored_uuid = nvhttp::test_support::add_client("managed", credentials.x509, true);
+  ASSERT_FALSE(stored_uuid.empty());
+  const auto uuid = boost::to_lower_copy(stored_uuid);
+
+  EXPECT_FALSE(nvhttp::get_cert_by_uuid(uuid).empty());
+  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, 5000ms));
+  const auto lease = nvhttp::test_support::stream_authorization(credentials.x509);
+  ASSERT_TRUE(lease);
+  EXPECT_TRUE(lease->valid());
+  EXPECT_TRUE(nvhttp::set_stream_lease(uuid, 0ms));
+  EXPECT_FALSE(nvhttp::test_support::stream_authorization(credentials.x509));
+  EXPECT_TRUE(nvhttp::set_client_enabled(uuid, false));
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
 }
 

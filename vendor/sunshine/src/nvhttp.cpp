@@ -15,6 +15,7 @@
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -1810,7 +1811,7 @@ namespace nvhttp {
   bool set_client_enabled(const std::string_view uuid, bool enabled) {
     std::lock_guard lock {client_auth_mutex()};
     for (auto &named_cert : client_root.named_devices) {
-      if (named_cert.uuid == uuid) {
+      if (boost::iequals(named_cert.uuid, uuid)) {
         if (!enabled) {
           named_cert.revoke_streams();
         }
@@ -1829,7 +1830,9 @@ namespace nvhttp {
     }
 
     std::lock_guard lock {client_auth_mutex()};
-    const auto client = std::ranges::find(client_root.named_devices, uuid, &named_cert_t::uuid);
+    const auto client = std::ranges::find_if(client_root.named_devices, [&](const auto &named_cert) {
+      return boost::iequals(named_cert.uuid, uuid);
+    });
     if (client == client_root.named_devices.end()) {
       return false;
     }
@@ -1853,7 +1856,7 @@ namespace nvhttp {
   std::string get_cert_by_uuid(const std::string_view uuid) {
     std::lock_guard lock {client_auth_mutex()};
     for (const auto &named_cert : client_root.named_devices) {
-      if (named_cert.uuid == uuid) {
+      if (boost::iequals(named_cert.uuid, uuid)) {
         return named_cert.cert;
       }
     }

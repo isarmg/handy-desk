@@ -14,20 +14,9 @@ IF (NOT WIN32)
     endif()
 
     if (SYSTEMD_FOUND)
-        execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE}
-            --variable=systemd_user_unit_dir systemd
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            OUTPUT_VARIABLE SYSTEMD_USER_UNIT_INSTALL_DIR)
-
-        execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE}
-            --variable=systemd_system_unit_dir systemd
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            OUTPUT_VARIABLE SYSTEMD_SYSTEM_UNIT_INSTALL_DIR)
-
-        execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE}
-            --variable=modules_load_dir systemd
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            OUTPUT_VARIABLE SYSTEMD_MODULES_LOAD_DIR)
+        pkg_get_variable(SYSTEMD_USER_UNIT_INSTALL_DIR systemd systemd_user_unit_dir)
+        pkg_get_variable(SYSTEMD_SYSTEM_UNIT_INSTALL_DIR systemd systemd_system_unit_dir)
+        pkg_get_variable(SYSTEMD_MODULES_LOAD_DIR systemd modules_load_dir)
 
         mark_as_advanced(
                 SYSTEMD_USER_UNIT_INSTALL_DIR
