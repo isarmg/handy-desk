@@ -68,8 +68,10 @@ impl Options {
         {
             return Err("invalid dimensions, FPS, or duration".into());
         }
-        result.diagnostic |=
-            result.seconds.is_some() || result.ivf.is_some() || result.report.is_some();
+        result.diagnostic |= result.seconds.is_some()
+            || result.ivf.is_some()
+            || result.report.is_some()
+            || result.state_dir.is_some();
         if result.host && result.diagnostic {
             return Err("Host settings and local diagnostics require separate launches".into());
         }
@@ -175,6 +177,16 @@ mod tests {
     fn host_settings_share_the_desktop_executable() {
         assert!(parse(&["--host"]).unwrap().host);
         assert!(parse(&["--host", "--diagnostic"]).is_err());
+        assert!(parse(&["--host", "--state-dir", "/tmp/xscc-isolated"]).is_err());
+    }
+
+    #[test]
+    fn isolated_state_directory_selects_bounded_diagnostics() {
+        let path = "/tmp/xscc-isolated";
+        let options = parse(&["--state-dir", path]).unwrap();
+        assert!(options.diagnostic);
+        assert_eq!(options.state_dir, Some(path.into()));
+        assert_eq!(options.seconds, Some(15));
     }
 
     #[test]
