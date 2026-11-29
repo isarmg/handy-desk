@@ -105,14 +105,13 @@ fn peer_availability(
     id: uuid::Uuid,
     require_address: bool,
 ) -> TargetAvailability {
-    let mut availability = TargetAvailability::Denied;
-    for peer in peers.iter().filter(|peer| peer.binding.device_id == id) {
-        if peer.online && (!require_address || !peer.addresses.is_empty()) {
-            return TargetAvailability::Available;
+    match peers.iter().find(|peer| peer.binding.device_id == id) {
+        Some(peer) if peer.online && (!require_address || !peer.addresses.is_empty()) => {
+            TargetAvailability::Available
         }
-        availability = TargetAvailability::Offline;
+        Some(_) => TargetAvailability::Offline,
+        None => TargetAvailability::Denied,
     }
-    availability
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -260,16 +259,23 @@ impl NativeManager {
         }
     }
     pub fn status(&self) -> Status {
-        let settings = self.settings.read().unwrap().clone();
+        let (server, account, addresses) = match &*self.settings.read().unwrap() {
+            Some(settings) => (
+                Some(settings.server.as_str().to_owned()),
+                settings.account.clone(),
+                settings.addresses.clone(),
+            ),
+            None => (None, None, Vec::new()),
+        };
         let access = self.access.read().unwrap();
         let observation = access.as_ref().map(|receiver| receiver.borrow());
         let policy = observation
             .as_ref()
             .and_then(|observation| observation.as_ref().and_then(AccessObservation::policy));
         Status {
-            configured: settings.is_some(),
-            server: settings.as_ref().map(|s| s.server.as_str().to_owned()),
-            account: settings.as_ref().and_then(|s| s.account.clone()),
+            configured: server.is_some(),
+            server,
+            account,
             phase: if policy.is_some() {
                 "online".into()
             } else {
@@ -277,7 +283,7 @@ impl NativeManager {
             },
             binding: self.binding.read().unwrap().clone(),
             role: policy.map(|p| p.role),
-            addresses: settings.map(|s| s.addresses).unwrap_or_default(),
+            addresses,
             peers: policy
                 .map(|p| {
                     p.peers
@@ -293,9 +299,6 @@ impl NativeManager {
                 })
                 .unwrap_or_default(),
         }
-    }
-    pub fn target_available(&self, id: uuid::Uuid) -> bool {
-        self.target_availability(id) == TargetAvailability::Available
     }
     pub fn target_availability(&self, id: uuid::Uuid) -> TargetAvailability {
         self.availability(id, true)
@@ -830,15 +833,21 @@ mod tests {
             ("https://example.com/path", false),
         ] {
             let bytes = serde_json::to_vec(&serde_json::json!({
-                "version": 1, "server": server, "addresses": []
+                "version": 1, "server": server, "account": "local.account",
+                "addresses": [{"host": "device.example", "port": 21118}]
             }))
             .unwrap();
             root.write("active.json", &bytes, false).unwrap();
             let result = NativeManager::open(root.clone(), Arc::new(UnavailableHost));
             if valid {
+                let status = serde_json::to_value(result.unwrap().status()).unwrap();
+                assert_eq!(status["server"], "https://example.com/");
+                assert_eq!(status["account"], "local.account");
                 assert_eq!(
-                    result.unwrap().status().server.as_deref(),
-                    Some("https://example.com/")
+                    status["addresses"],
+                    serde_json::json!([
+                        {"host": "device.example", "port": 21118}
+                    ])
                 );
             } else {
                 assert!(result.is_err());
@@ -898,7 +907,10 @@ mod tests {
         );
         let status = serde_json::to_string(&manager.status()).unwrap();
         assert!(manager.status().configured && manager.status().peers.is_empty());
-        assert!(!manager.target_available(binding.device_id));
+        assert_eq!(
+            manager.target_availability(binding.device_id),
+            TargetAvailability::ManagementUnavailable
+        );
         assert!(manager.target(binding.device_id, true).is_err());
         assert!(!status.contains(&"a".repeat(64)) && !status.contains("session_key"));
         assert_eq!(
@@ -974,7 +986,10 @@ mod tests {
         let reopened = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
         assert_eq!(reopened.installation_id, installation);
         assert!(!reopened.configured());
-        assert!(!reopened.target_available(retained.binding().device_id));
+        assert_eq!(
+            reopened.target_availability(retained.binding().device_id),
+            TargetAvailability::ManagementUnavailable
+        );
         assert!(reopened.target(retained.binding().device_id, true).is_err());
         assert_eq!(
             reopened

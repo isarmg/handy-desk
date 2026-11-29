@@ -83,7 +83,11 @@ fn addresses_accept_only_explicit_canonical_hosts_and_ports() {
         host: "host.example".into(),
         port: 21118,
     };
-    assert!(validate_addresses(&[address.clone(), address]).is_err());
+    let alternate = HostAddress {
+        host: address.host.clone(),
+        port: 21119,
+    };
+    assert!(validate_addresses(&[address.clone(), alternate, address]).is_err());
 }
 
 #[test]

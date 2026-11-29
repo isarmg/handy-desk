@@ -124,13 +124,12 @@ impl HostAddress {
     }
 }
 pub fn validate_addresses(addresses: &[HostAddress]) -> Result<(), InvalidTask> {
-    let mut seen = HashSet::new();
     if addresses.len() > MAX_HOST_ADDRESSES {
         return Err(InvalidTask);
     }
-    for address in addresses {
+    for (index, address) in addresses.iter().enumerate() {
         address.validate()?;
-        if !seen.insert(address) {
+        if addresses[..index].contains(address) {
             return Err(InvalidTask);
         }
     }
