@@ -6,9 +6,10 @@ const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin',
 const account = { username: 'alice', token: 'a'.repeat(64) };
 const diagnostics = { backend: 'rustdesk', execution_mode: 'embedded', integration_state: 'ready', rustdesk_version: '1.5.1' };
 const capabilities = { protocol: 'xscs-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true };
-const host = { id: 'host', name: '办公室电脑', role: 'controlled', backend: 'rustdesk', addresses: [{ host: '192.168.1.10', port: 21118 }, { host: 'office.example', port: 21118 }], addresses_at_micros: 1750000000000000, registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics, capabilities, last_seen_at_micros: 1750000000000000 };
+const host = { id: 'host', name: '办公室电脑', role: 'controlled', backend: 'rustdesk', account_managed: false, addresses: [{ host: '192.168.1.10', port: 21118 }, { host: 'office.example', port: 21118 }], addresses_at_micros: 1750000000000000, registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics, capabilities, last_seen_at_micros: 1750000000000000 };
 const controller = { ...host, id: 'controller', name: '我的手机', role: 'controller', addresses: [], diagnostics: null, capabilities: { ...capabilities, role: 'controller' } };
 const secondHost = { ...host, id: 'other-host', name: '备用电脑' };
+const accountHost = { ...host, id: 'account-host', name: '账号设备', account_managed: true };
 const jsonError = (status, code) => ({ status, json: { code, message: code } });
 
 async function accountScenario(page, url) {
@@ -31,7 +32,7 @@ async function accountScenario(page, url) {
     assert.ok(session);
     assert.equal(request.headers().authorization, `Bearer ${account.token}`);
     assert.equal(request.headers()['x-csrf-token'], undefined);
-    if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller] });
+    if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
     if (path.endsWith('/grants')) return route.fulfill({
       json: anotherGrant ? [...grants, { username: 'carol', device_ids: [secondHost.id] }] : grants,
     });
@@ -85,7 +86,8 @@ async function accountScenario(page, url) {
 }
 
 async function adminScenario(page, url) {
-  let devices = [host, controller], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
+  let devices = [host, controller, accountHost], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
+  let omitOwnership = true;
   let accessReload;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
@@ -100,7 +102,7 @@ async function adminScenario(page, url) {
         devices = [...devices, created];
         return route.fulfill({ status: 201, json: { device: created, manager_id: 'manager', token: 'b'.repeat(36) } });
       }
-      return route.fulfill({ json: devices });
+      return route.fulfill({ json: omitOwnership ? [{ ...host, account_managed: undefined }] : devices });
     }
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
     if (path.endsWith('/access')) {
@@ -136,6 +138,17 @@ async function adminScenario(page, url) {
   });
 
   await page.goto(url);
+  await expect(page.getByRole('alert')).toContainText('服务器返回了无法识别的数据');
+  await expect(page.getByRole('link', { name: host.name })).toHaveCount(0);
+  omitOwnership = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await page.getByRole('link', { name: accountHost.name }).click();
+  await expect(page.getByRole('heading', { name: '账号设备凭据' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '撤销客户端凭据' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重置实例密码' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '显示实例密码' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '控制权限' })).toHaveCount(0);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
   await page.getByRole('button', { name: '新建实例', exact: true }).click();
   await page.getByLabel('实例名称').fill(created.name);
   await page.getByRole('button', { name: '创建实例并生成密码' }).click();

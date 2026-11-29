@@ -59,8 +59,9 @@ function Enrollment({ device, path, session, onExpired, refresh }) {
   const [confirmation, setConfirmation] = useState(null);
   const [notice, setNotice] = useState('');
   const { run, busy, error } = useAction(onExpired);
+  const provisioned = device.account_managed === false;
   const disabled = busy || device.revoked;
-  const visibleAuthorization = device.pairing_pending && !disabled ? authorization : '';
+  const visibleAuthorization = provisioned && device.pairing_pending && !disabled ? authorization : '';
 
   useEffect(() => {
     if (!device.pairing_pending || device.revoked) {
@@ -98,14 +99,14 @@ function Enrollment({ device, path, session, onExpired, refresh }) {
   }
 
   return <section className="card stack" aria-labelledby="enrollment-title">
-    <h2 id="enrollment-title">{device.account_managed ? '账号设备凭据' : '客户端绑定'}</h2>
+    <h2 id="enrollment-title">{provisioned ? '客户端绑定' : '账号设备凭据'}</h2>
     <p>{device.revoked ? '已永久撤销' : device.registered ? '已绑定' : device.pairing_pending ? '等待绑定' : '需要重置实例密码'}</p>
     <Failure error={error} />
     {notice && <p className="notice" role="status">{notice}</p>}
-    {device.account_managed ? <p className="muted">此设备由所属账号管理。跨账号访问权限在账号设置中编辑。</p> : <label>服务器地址<input readOnly value={window.location.origin} /></label>}
+    {provisioned ? <label>服务器地址<input readOnly value={window.location.origin} /></label> : <p className="muted">此设备由所属账号管理。跨账号访问权限在账号设置中编辑。</p>}
     <div className="actions">
-      {!device.account_managed && <button type="button" disabled={disabled || !device.pairing_pending} onClick={reveal}>{visibleAuthorization ? '隐藏实例密码' : '显示实例密码'}</button>}
-      {(device.account_managed ? ['revoke'] : ['reset', 'cancel', 'revoke']).map(action => <button key={action} type="button" className={action === 'revoke' ? 'danger' : undefined}
+      {provisioned && <button type="button" disabled={disabled || !device.pairing_pending} onClick={reveal}>{visibleAuthorization ? '隐藏实例密码' : '显示实例密码'}</button>}
+      {(provisioned ? ['reset', 'cancel', 'revoke'] : ['revoke']).map(action => <button key={action} type="button" className={action === 'revoke' ? 'danger' : undefined}
         disabled={disabled || action === 'cancel' && !device.pairing_pending} onClick={() => {
           setAuthorization('');
           setNotice('');
@@ -131,7 +132,7 @@ function AccessEditor({ device, devices, path, session, onExpired }) {
   const { run, busy, error, clearError } = useAction(onExpired);
   const rules = written || data;
   const selected = draft ?? rules?.peer_ids ?? [];
-  const peers = devices.filter(peer => !peer.account_managed && peer.role !== device.role);
+  const peers = devices.filter(peer => peer.account_managed === false && peer.role !== device.role);
   const blocked = loading || !!loadError || busy || !rules || device.revoked;
 
   return <section className="card stack" aria-label="控制权限">
@@ -216,7 +217,7 @@ export default function DeviceDetails({ device, devices, session, onExpired, ref
       <BasicInfo {...common} refresh={refresh} />
       <Enrollment {...common} refresh={refresh} />
     </div>
-    {!device.account_managed && <AccessEditor {...common} devices={devices} />}
+    {device.account_managed === false && <AccessEditor {...common} devices={devices} />}
     <Diagnostics {...common} />
   </div>;
 }

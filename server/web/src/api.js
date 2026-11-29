@@ -52,12 +52,11 @@ function isDiagnostics(value) {
 
 export function isDevice(value) {
   if (!record(value) || !string(value.id) || !string(value.name)
-    || !['controller', 'controlled'].includes(value.role) || !['rustdesk', 'one_kvm'].includes(value.backend)
-    || value.account_managed !== undefined && typeof value.account_managed !== 'boolean') return false;
+    || !['controller', 'controlled'].includes(value.role) || !['rustdesk', 'one_kvm'].includes(value.backend)) return false;
   const capabilities = value.capabilities;
   return Array.isArray(value.addresses) && value.addresses.every(address => record(address) && string(address.host)
     && Number.isInteger(address.port) && address.port > 0 && address.port <= 65535)
-    && [value.registered, value.pairing_pending, value.revoked, value.client_online].every(field => typeof field === 'boolean')
+    && [value.account_managed, value.registered, value.pairing_pending, value.revoked, value.client_online].every(field => typeof field === 'boolean')
     && timestamp(value.addresses_at_micros) && timestamp(value.last_seen_at_micros)
     && (value.diagnostics === null || isDiagnostics(value.diagnostics) && value.diagnostics.backend === value.backend)
     && (capabilities === null || record(capabilities) && string(capabilities.client_version) && string(capabilities.os)
