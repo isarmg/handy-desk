@@ -158,7 +158,7 @@ jobs:
           binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/xscc-desktop"
           ldd "$binary" | tee "$RUNNER_TEMP/dependencies.txt"
           if grep -q 'not found' "$RUNNER_TEMP/dependencies.txt"; then exit 1; fi
-          bash .github/scripts/package-gpui-linux.sh "$PACKAGE_VERSION" "$binary" dist
+          bash packaging/gpui-linux/package.sh "$PACKAGE_VERSION" "$binary" dist
           mkdir "$RUNNER_TEMP/unpacked"
           tar -xzf "dist/xscc-desktop-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/unpacked"
           python3 .github/scripts/test-gpui-unix-cli.py "$RUNNER_TEMP/unpacked/xscc-desktop-$PACKAGE_VERSION-linux-x86_64/xscc-desktop"
@@ -242,7 +242,7 @@ jobs:
       - name: Package and smoke-test unpacked macOS application
         run: |
           app="XSCC.app"
-          python3 .github/scripts/package-gpui-macos.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"
+          python3 packaging/gpui-macos/package.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"
           plutil -lint "$RUNNER_TEMP/$app/Contents/Info.plist"
           mkdir -p dist "$RUNNER_TEMP/unpacked"
           archive="dist/xscc-desktop-$PACKAGE_VERSION-macos26-arm64-unsigned.zip"

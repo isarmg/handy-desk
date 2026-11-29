@@ -98,7 +98,7 @@ jobs:
             $env:PACKAGE_VERSION = '1.0.0'
             $env:XSCC_PACKAGE_MODE = 'test-lan-direct'
             try {
-              & ./.github/scripts/package-gpui-windows.ps1
+              & ./packaging/gpui-windows/package.ps1
               throw 'Packager accepted a stable version'
             } catch {
               if ($_.Exception.Message -ne 'Invalid candidate version') { throw }
@@ -432,7 +432,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           RUN_ID: ${{ github.run_id }}
-        run: ./.github/scripts/package-gpui-windows.ps1
+        run: ./packaging/gpui-windows/package.ps1
       - name: Smoke test host service install and uninstall on disposable runner
         if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}
         timeout-minutes: 10

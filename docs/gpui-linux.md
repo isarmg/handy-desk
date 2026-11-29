@@ -28,7 +28,7 @@ From the repository root:
 .github/scripts/check-gpui-linux.sh check
 .github/scripts/check-gpui-linux.sh test
 cargo build --locked --release --manifest-path apps/desktop/Cargo.toml
-.github/scripts/package-gpui-linux.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
+packaging/gpui-linux/package.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
 ```
 
 The same executable serves both roles. The dynamically linked archive includes

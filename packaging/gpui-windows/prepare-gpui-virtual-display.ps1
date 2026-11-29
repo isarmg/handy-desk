@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$manifestPath = Join-Path $PSScriptRoot '../../packaging/gpui-windows/virtual-display-driver.json'
+$manifestPath = Join-Path $PSScriptRoot 'virtual-display-driver.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
 $payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path
 $destination = Join-Path $payload 'usbmmidd_v2'

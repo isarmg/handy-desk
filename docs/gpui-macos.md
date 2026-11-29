@@ -17,7 +17,7 @@ export CARGO_TARGET_DIR="$PWD/target/gpui-desktop"
 cargo build --locked --release \
   --manifest-path apps/desktop/Cargo.toml \
   --target aarch64-apple-darwin
-python3 .github/scripts/package-gpui-macos.py \
+python3 packaging/gpui-macos/package.py \
   --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" \
   --version 4.0.0-beta.1 \
   --output "$PWD/dist/XSCC.app"

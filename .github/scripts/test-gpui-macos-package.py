@@ -3,7 +3,10 @@ from pathlib import Path
 import plistlib
 import unittest
 
-SPEC = importlib.util.spec_from_file_location("package_gpui_macos", Path(__file__).with_name("package-gpui-macos.py"))
+SPEC = importlib.util.spec_from_file_location(
+    "package_gpui_macos",
+    Path(__file__).resolve().parents[2] / "packaging/gpui-macos/package.py",
+)
 PACKAGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGE)
 

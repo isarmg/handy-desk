@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 3 ]] || { echo 'Usage: package-gpui-linux.sh VERSION EXECUTABLE OUTPUT_DIR' >&2; exit 2; }
+[[ $# == 3 ]] || { echo 'Usage: packaging/gpui-linux/package.sh VERSION EXECUTABLE OUTPUT_DIR' >&2; exit 2; }
 version=$1
 executable=$2
 output=$3

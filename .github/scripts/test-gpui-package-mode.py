@@ -11,17 +11,19 @@ import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
+PACKAGING = SCRIPTS.parents[1] / 'packaging'
+LINUX = PACKAGING / 'gpui-linux/package.sh'
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f'{name}.py')
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-GATE = load('check-gpui-package-mode')
-MACOS = load('package-gpui-macos')
+GATE = load('check_gpui_package_mode', SCRIPTS / 'check-gpui-package-mode.py')
+MACOS = load('package_gpui_macos', PACKAGING / 'gpui-macos/package.py')
 
 
 class PackageModeTests(unittest.TestCase):
@@ -69,7 +71,7 @@ class PackageModeTests(unittest.TestCase):
     def test_test_mode_does_not_allow_stable_versions(self):
         with patch.dict(os.environ, XSCC_PACKAGE_MODE='test-lan-direct'), self.assertRaises(ValueError):
             MACOS.bundle_info('1.0.0')
-        result = subprocess.run(['bash', str(SCRIPTS / 'package-gpui-linux.sh'),
+        result = subprocess.run(['bash', str(LINUX),
                                  '1.0.0', '/unused', '/unused'],
                                 env={'XSCC_PACKAGE_MODE': 'test-lan-direct'},
                                 capture_output=True, text=True, check=False)
@@ -91,7 +93,7 @@ class PackageModeTests(unittest.TestCase):
                 path.write_text('#!/bin/sh\n' + script + '\n')
                 path.chmod(0o755)
             output = root / 'out'
-            command = ['bash', str(SCRIPTS / 'package-gpui-linux.sh'), '1.0.0', str(binary), str(output)]
+            command = ['bash', str(LINUX), '1.0.0', str(binary), str(output)]
             environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}', XSCC_PACKAGE_MODE='managed')
             result = subprocess.run(command, env=environment, capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)

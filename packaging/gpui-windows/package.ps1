@@ -14,9 +14,9 @@ $out = Join-Path $root 'dist/desktop'
 $payload = Join-Path $env:RUNNER_TEMP $stem
 New-Item -ItemType Directory -Force $out, $payload | Out-Null
 $exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
-& python "$PSScriptRoot/check-stream-diagnostics.py" $exe --profile $profile --role desktop
+& python "$root/.github/scripts/check-stream-diagnostics.py" $exe --profile $profile --role desktop
 if ($LASTEXITCODE -ne 0) { throw 'Stream diagnostics package gate failed' }
-& python "$PSScriptRoot/check-gpui-package-mode.py" $exe --output (Join-Path $payload 'build-capabilities.json')
+& python "$root/.github/scripts/check-gpui-package-mode.py" $exe --output (Join-Path $payload 'build-capabilities.json')
 if ($LASTEXITCODE -ne 0) { throw 'Package capability gate failed' }
 $bytes = [System.IO.File]::ReadAllBytes($exe)
 $pe = [BitConverter]::ToInt32($bytes, 0x3c)

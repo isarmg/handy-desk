@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$manifestPath = Join-Path $PSScriptRoot '../../packaging/gpui-windows/virtual-display-vdd-driver.json'
+$manifestPath = Join-Path $PSScriptRoot 'virtual-display-vdd-driver.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
 $payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path
 $destination = Join-Path $payload 'mtt_vdd'
@@ -49,7 +49,7 @@ foreach ($name in @('mttvdd.cat', 'MttVDD.dll')) {
         throw "VDD signature is not valid for the pinned publisher: $name"
     }
 }
-$license = Join-Path $PSScriptRoot ('../../packaging/gpui-windows/' + $manifest.license.file)
+$license = Join-Path $PSScriptRoot $manifest.license.file
 if ((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash -ine $manifest.license.sha256) {
     throw 'VDD original license checksum differs'
 }
