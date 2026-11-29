@@ -221,7 +221,7 @@ block = "0.1"
 
 [workspace]
 resolver = "3"
-members = ["crates/native-ui", "crates/session-model", "crates/session-transport", "libs/hardware-video-codecs", "apps/desktop", "apps/mobile", "crates/native-management", "crates/management", "libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/windows-display-control", "libs/portable"]
+members = ["crates/native-ui", "crates/session-model", "crates/session-transport", "libs/hardware-video-codecs", "apps/desktop", "apps/mobile", "crates/native-management", "crates/management", "crates/sunshine-host", "libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/windows-display-control", "libs/portable"]
 exclude = ["vendor/gpui", "vendor/platform", "one-kvm", "server"]
 
 [patch.crates-io]
