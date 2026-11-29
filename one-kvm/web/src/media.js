@@ -81,13 +81,13 @@ export async function request(path, method, body) {
     if (body !== undefined && body !== null) headers.set("Content-Type", "application/json");
     if (csrf && method !== "GET" && method !== "HEAD") headers.set("X-CSRF-Token", csrf);
     const response = await fetch(url, { method, body, headers, credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal });
+    if (response.status === 401) unauthorized();
     const text = await textBounded(response);
     if (!response.ok) {
       let message = `请求失败（${response.status}）`;
       try { const error = JSON.parse(text); message = error.message || error.error?.message || message; } catch { /* Non-JSON transport errors retain their HTTP status. */ }
       const error = new Error(message);
       error.status = response.status;
-      if (response.status === 401) unauthorized();
       throw error;
     }
     return text;

@@ -108,7 +108,12 @@ const server = createServer(async (request, response) => {
       if (path === "/api/msd/drive/files") return json(response, []);
       if (path === "/api/computer-use/session") return json(response, { status: "idle", step: 0, last_error: null, final_message: null });
       if (path === "/api/terminal/") { response.writeHead(200, { "Content-Type": "text/html" }); response.end("<!doctype html><p>受管终端 API 替身</p>"); return; }
-      if (path === "/api/info") return json(response, { version: "fixture", device_info: null });
+      if (path === "/api/info") {
+        if (url.searchParams.has("malformed-401")) {
+          return response.writeHead(401, { "Content-Type": "application/json" }).end(Buffer.from([0xff]));
+        }
+        return json(response, { version: "fixture", device_info: null });
+      }
       return json(response, { success: true });
     }
     if (url.pathname === "/rtc-fixture") { response.writeHead(200, { "Content-Type": "text/html" }); response.end("<!doctype html><title>Browser WebRTC media fixture</title>"); return; }
@@ -246,10 +251,9 @@ try {
       await page.waitForFunction(() => globalThis.__audioStarts > 0).catch(async error => { console.error("Audio fixture diagnostics", await page.locator(".error").allTextContents(), [...sockets].length, requests.map(value=>value.path)); throw error; });
       decoded = { audio_buffer_starts: await page.evaluate(() => globalThis.__audioStarts), input: "valid Opus silence packet", decoder: "pinned original local ESM sources" };
       }
-      state.authenticated = false;
-      await page.evaluate(() => globalThis.kvmBrowser.request("/api/info", "GET").catch(() => {}));
+      await page.evaluate(() => globalThis.kvmBrowser.request("/api/info?malformed-401", "GET").catch(() => {}));
       await page.getByRole("heading", { name: "连接你的 KVM", exact: true }).waitFor();
-      await wait(() => sockets.size === 0 && streams.size === 0, "401 media cleanup").catch(error => { console.error("cleanup fixture diagnostics", [...sockets].map(value=>value.fixturePath), streams.size); throw error; });
+      await wait(() => sockets.size === 0 && streams.size === 0, "malformed 401 media cleanup").catch(error => { console.error("cleanup fixture diagnostics", [...sockets].map(value=>value.fixturePath), streams.size); throw error; });
       await page.getByLabel("控制端实例授权码").fill(code);
       await page.getByRole("button", { name: "验证授权并连接", exact: true }).click();
       await page.getByRole("heading", { name: "远程控制台", exact: true }).waitFor();
