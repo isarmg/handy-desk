@@ -54,7 +54,7 @@ impl Transcript {
     }
     fn mac(&self, key: &SessionKey, role: &[u8]) -> Result<Hmac<Sha256>, SessionError> {
         self.validate()?;
-        if epoch(key) != self.permit.epoch {
+        if !matches_epoch(key, &self.permit.epoch) {
             return Err(SessionError);
         }
         let bytes = key.bytes().map_err(|_| SessionError)?;
@@ -81,7 +81,16 @@ impl Transcript {
     }
 }
 pub fn epoch(key: &SessionKey) -> String {
-    hex::encode(Sha256::digest(key.as_hex().as_bytes()))
+    hex::encode(epoch_digest(key))
+}
+pub(crate) fn matches_epoch(key: &SessionKey, epoch: &str) -> bool {
+    let mut expected = [0; 64];
+    hex::encode_to_slice(epoch_digest(key), &mut expected)
+        .expect("invariant: SHA-256 hex encoding is 64 bytes");
+    epoch.as_bytes() == expected
+}
+fn epoch_digest(key: &SessionKey) -> [u8; 32] {
+    Sha256::digest(key.as_hex().as_bytes()).into()
 }
 pub fn nonce() -> Result<String, SessionError> {
     let mut bytes = [0; 32];
@@ -111,6 +120,19 @@ pub enum WireMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permit_epoch_matches_only_the_current_canonical_key_digest() {
+        let key = SessionKey::from_bytes([7; 32]);
+        let rotated = SessionKey::from_bytes([8; 32]);
+        let expected = "1967c0fdaed0b8f2618d3b1f4a9f8541ed315505acc26f5a41f382da8bdd9954";
+        assert_eq!(epoch(&key), expected);
+        assert!(matches_epoch(&key, expected));
+        assert!(!matches_epoch(&rotated, expected));
+        assert!(!matches_epoch(&key, &expected.to_ascii_uppercase()));
+        assert!(!matches_epoch(&key, &expected[..63]));
+    }
+
     #[test]
     fn proofs_bind_both_installations_channel_nonces_and_direction() {
         let key = SessionKey::from_bytes([7; 32]);

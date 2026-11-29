@@ -368,6 +368,17 @@ impl NativeManager {
         })
     }
     pub fn grant(&self, permit: &SessionPermit, role: InstanceRole) -> Result<SessionKey> {
+        self.with_grant(permit, role, SessionKey::clone)
+    }
+    pub fn permits(&self, permit: &SessionPermit, role: InstanceRole) -> bool {
+        self.with_grant(permit, role, |_| ()).is_ok()
+    }
+    fn with_grant<T>(
+        &self,
+        permit: &SessionPermit,
+        role: InstanceRole,
+        use_key: impl FnOnce(&SessionKey) -> T,
+    ) -> Result<T> {
         if cfg!(any(target_os = "android", target_os = "ios")) && role != InstanceRole::Controller {
             return Err(Error::Denied);
         }
@@ -390,13 +401,10 @@ impl NativeManager {
             .iter()
             .find(|p| p.binding == *other && p.online)
             .ok_or(Error::Denied)?;
-        if session::epoch(&peer.session_key) != permit.epoch {
+        if !session::matches_epoch(&peer.session_key, &permit.epoch) {
             return Err(Error::Denied);
         }
-        Ok(peer.session_key.clone())
-    }
-    pub fn permits(&self, permit: &SessionPermit, role: InstanceRole) -> bool {
-        self.grant(permit, role).is_ok()
+        Ok(use_key(&peer.session_key))
     }
     pub async fn handle(self: &Arc<Self>, request: Request) -> Reply {
         let result: Result<serde_json::Value> = async {
