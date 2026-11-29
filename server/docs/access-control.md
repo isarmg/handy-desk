@@ -15,7 +15,7 @@
 
 管理员可为 One-KVM 配置独立的配对实例和访问关系。
 
-- `POST /api/v1/rustdesk/devices`：`{"name":"主控机","role":"controller"}`；name 可省略，role 必须给出。
+- 使用 `POST /api/v1/rustdesk/devices` 创建实例，例如 `{"name":"主控机","role":"controller","backend":"one_kvm"}`。可省略 `name`，必须提供 `role` 和 `backend`。
 - `GET /api/v1/rustdesk/devices/{id}/access`：返回 `peer_ids`、`revision`。
 - `PUT /api/v1/rustdesk/devices/{id}/access`：提交 `peer_ids` 和从 GET 获得的 `expected_revision`，原子替换当前实例的全部关系。过期 revision 返回 409，重新读取后再保存。
 

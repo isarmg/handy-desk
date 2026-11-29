@@ -169,7 +169,7 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
         &base,
         "POST",
         "/api/v1/rustdesk/devices",
-        Some(json!({"name":"Original smoke device","role":"controlled"})),
+        Some(json!({"name":"Original smoke device","role":"controlled","backend":"rustdesk"})),
         Some(csrf),
     );
     let id = ticket["device"]["id"].as_str().unwrap();
@@ -200,7 +200,7 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
         &base,
         "POST",
         "/api/v1/rustdesk/devices",
-        Some(json!({"name":"Smoke controller","role":"controller"})),
+        Some(json!({"name":"Smoke controller","role":"controller","backend":"rustdesk"})),
         Some(csrf),
     );
     let controller_id = controller["device"]["id"].as_str().unwrap();

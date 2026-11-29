@@ -11,7 +11,7 @@ One-KVM 是 XSCC 被控端的一种实现。XSCS 管理实例身份、授权关�
 | One-KVM 设备 | `controlled` | `one_kvm` |
 | One-KVM 浏览器控制端 | `controller` | `one_kvm` |
 
-创建 API 继续使用 `POST /api/v1/rustdesk/devices`。例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。省略 backend 保持原有 RustDesk 行为。角色和 backend 创建后不可变；更换类型需创建新实例，旧实例和审计由管理员保留或删除。
+创建 API 继续使用 `POST /api/v1/rustdesk/devices`。例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。请求必须提供 `backend`。角色和 backend 创建后不可变；更换类型需创建新实例，旧实例和审计由管理员保留或删除。
 
 One-KVM 浏览器控制端通过管理员授权编辑器获得可连接的 One-KVM 实例。授权要求角色相反，设备列表包含已绑定的授权对端。
 

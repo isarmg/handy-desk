@@ -29,7 +29,6 @@ pub struct DeviceName {
 pub struct CreateDeviceRequest {
     pub name: Option<String>,
     pub role: InstanceRole,
-    #[serde(default)]
     pub backend: Backend,
 }
 #[derive(Debug, Serialize)]
@@ -66,26 +65,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn create_request_allows_the_server_default_only_when_name_is_omitted() {
-        let request: CreateDeviceRequest =
-            serde_json::from_value(serde_json::json!({"role":"controlled"})).unwrap();
-        assert!(request.name.is_none());
-        assert_eq!(request.backend, Backend::Rustdesk);
-        let kvm: CreateDeviceRequest =
-            serde_json::from_value(serde_json::json!({"role":"controlled","backend":"one_kvm"}))
-                .unwrap();
-        assert_eq!(kvm.backend, Backend::OneKvm);
-        assert!(
-            serde_json::from_value::<CreateDeviceRequest>(
-                serde_json::json!({"role":"controlled","backend":"unknown"}),
+    fn create_request_requires_role_and_backend_with_optional_name() {
+        for backend in [Backend::Rustdesk, Backend::OneKvm] {
+            let request: CreateDeviceRequest = serde_json::from_value(
+                serde_json::json!({"role":"controlled","backend":backend.as_str()}),
             )
-            .is_err()
-        );
-        assert!(serde_json::from_value::<CreateDeviceRequest>(serde_json::json!({})).is_err());
-        assert!(
-            serde_json::from_value::<CreateDeviceRequest>(serde_json::json!({"other": true}))
-                .is_err()
-        );
+            .unwrap();
+            assert!(request.name.is_none());
+            assert_eq!(request.role, InstanceRole::Controlled);
+            assert_eq!(request.backend, backend);
+        }
+        for request in [
+            serde_json::json!({"role":"controlled"}),
+            serde_json::json!({"backend":"rustdesk"}),
+            serde_json::json!({"role":"controlled","backend":"unknown"}),
+            serde_json::json!({"role":"controlled","backend":"rustdesk","other":true}),
+        ] {
+            assert!(serde_json::from_value::<CreateDeviceRequest>(request).is_err());
+        }
     }
 
     #[test]

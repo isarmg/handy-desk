@@ -56,6 +56,7 @@ class AdapterContract(unittest.TestCase):
                 result = authorization
             elif method == 'POST':
                 self.assertEqual(data['role'], 'controlled')
+                self.assertEqual(data['backend'], 'rustdesk')
                 result = {'device': device}
             elif method == 'PATCH':
                 device.update(data)
