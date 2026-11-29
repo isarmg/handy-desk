@@ -1,0 +1,895 @@
+diff --git a/src/confighttp.cpp b/src/confighttp.cpp
+index 1b473973ba77f8e8e99e73ed8e305952fd88c524..fb38d6f34fca71599484599d9d7b33d89c095c48 100644
+--- a/src/confighttp.cpp
++++ b/src/confighttp.cpp
+@@ -1312,12 +1312,9 @@ namespace confighttp {
+       output_tree["status"] = nvhttp::set_client_enabled(uuid, enabled);
+
+       if (!enabled && output_tree["status"]) {
+-        auto cert = nvhttp::get_cert_by_uuid(uuid);
+-        if (!cert.empty()) {
+-          rtsp_stream::terminate_sessions_by_cert(cert);
+-        }
+-
+-        if (rtsp_stream::session_count() == 0 && proc::proc.running() > 0) {
++        const auto cert = nvhttp::get_cert_by_uuid(uuid);
++        if (!cert.empty() && rtsp_stream::terminate_sessions_by_cert(cert) &&
++            !rtsp_stream::has_sessions() && proc::proc.running() > 0) {
+           proc::proc.terminate();
+         }
+       }
+@@ -1365,9 +1362,13 @@ namespace confighttp {
+       nlohmann::json output_tree;
+       const nlohmann::json input_tree = nlohmann::json::parse(ss);
+       const std::string uuid = input_tree.value("uuid", "");
++      const auto cert = nvhttp::get_cert_by_uuid(uuid);
+       const bool removed = nvhttp::unpair_client(uuid);
+       output_tree["status"] = removed;
+
++      if (removed && !cert.empty()) {
++        rtsp_stream::terminate_sessions_by_cert(cert);
++      }
+       if (removed && nvhttp::get_all_clients().empty()) {
+         proc::proc.terminate();
+       }
+@@ -1399,6 +1400,7 @@ namespace confighttp {
+     print_req(request);
+
+     nvhttp::erase_all_clients();
++    rtsp_stream::terminate_sessions();
+     proc::proc.terminate();
+
+     nlohmann::json output_tree;
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 8e33cad8aae7dd0b393820fc2c0fa4e4e7f66875..5e349f9ca69665170b54f46f4dd67c8679812e86 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -173,6 +173,14 @@ namespace nvhttp {
+     std::string uuid;  ///< Persistent Moonlight client UUID associated with the certificate.
+     std::string cert;  ///< Certificate PEM string or path.
+     bool enabled = true;  ///< Whether this persisted client entry may connect.
++    std::shared_ptr<rtsp_stream::client_authorization_t> stream_authorization;
++
++    void revoke_streams() {
++      if (stream_authorization) {
++        stream_authorization->revoke();
++        stream_authorization.reset();
++      }
++    }
+   };
+
+   /**
+@@ -198,10 +206,6 @@ namespace nvhttp {
+   client_t client_root;  ///< In-memory representation of the paired-client database.
+   std::atomic<uint32_t> session_id_counter;  ///< Monotonic counter used to allocate GameStream session IDs.
+
+-  // Set by TLS verify callback, read by launch/resume handler (single-threaded HTTPS server)
+-  std::string last_verified_client_cert;  ///< Last client certificate accepted by the TLS verify callback.  // NOSONAR(cpp:S5421): intentionally mutable global
+-  std::string last_verified_client_name;  ///< Friendly name of last client certificate accepted by the TLS verify callback. // NOSONAR(cpp:S5421): intentionally mutable global
+-
+   /**
+    * @brief Case-insensitive map used for HTTP headers and query parameters.
+    */
+@@ -360,6 +364,50 @@ namespace nvhttp {
+     return is_client_enabled(certificate) ? nullptr : "Client certificate identity is not enabled";
+   }
+
++  struct stream_client_t {
++    std::string certificate;
++    std::string name;
++    std::shared_ptr<const rtsp_stream::client_authorization_t> authorization;
++  };
++
++  std::optional<stream_client_t> verified_stream_client(crypto::x509_t certificate) {
++    if (!certificate) {
++      return {};
++    }
++
++    std::lock_guard lock {client_auth_mutex()};
++    if (const auto error = verify_client_certificate(certificate.get()); error) {
++      BOOST_LOG(warning) << "SSL Verification error :: "sv << error;
++      return {};
++    }
++
++    auto pem = crypto::pem(certificate);
++    const auto client = std::ranges::find(client_root.named_devices, pem, &named_cert_t::cert);
++    if (client == client_root.named_devices.end()) {
++      return {};
++    }
++    if (!client->stream_authorization) {
++      client->stream_authorization = std::make_shared<rtsp_stream::client_authorization_t>();
++    }
++    return stream_client_t {std::move(pem), client->name, client->stream_authorization};
++  }
++
++  std::optional<stream_client_t> verified_stream_client(SSL *ssl) {
++    return verified_stream_client(crypto::x509_t {
++#if OPENSSL_VERSION_MAJOR >= 3
++      SSL_get1_peer_certificate(ssl)
++#else
++      SSL_get_peer_certificate(ssl)
++#endif
++    });
++  }
++
++  /// Resolve the certificate from the connection that actually carried the request.
++  std::optional<stream_client_t> verified_stream_client(const req_https_t &request) {
++    const auto socket = request->connection_socket();
++    return socket ? verified_stream_client(socket->native_handle()) : std::nullopt;
++  }
++
+   /**
+    * @brief Load state from its backing store.
+    */
+@@ -427,6 +475,9 @@ namespace nvhttp {
+     }
+
+     std::lock_guard lock {client_auth_mutex()};
++    for (auto &entry : client_root.named_devices) {
++      entry.revoke_streams();
++    }
+     client_root = std::move(client);
+     rebuild_client_cert_chain();
+   }
+@@ -450,6 +501,11 @@ namespace nvhttp {
+     named_cert.uuid = uuid_util::uuid_t::generate().string();
+
+     std::lock_guard lock {client_auth_mutex()};
++    for (auto &entry : client_root.named_devices) {
++      if (entry.cert == named_cert.cert) {
++        entry.revoke_streams();
++      }
++    }
+     client_root.named_devices.emplace_back(std::move(named_cert));
+     rebuild_client_cert_chain();
+
+@@ -464,9 +520,10 @@ namespace nvhttp {
+    *
+    * @param host_audio Host audio.
+    * @param args Arguments forwarded to the callable or parser.
++   * @param client Verified request peer and the authorization for its pairing.
+    * @return Constructed launch session object.
+    */
+-  std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(bool host_audio, const args_t &args) {
++  std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(bool host_audio, const args_t &args, stream_client_t client) {
+     auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
+
+     launch_session->id = ++session_id_counter;
+@@ -510,8 +567,9 @@ namespace nvhttp {
+       launch_session->rtsp_iv_counter = 0;
+     }
+     launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
+-    launch_session->client_cert = last_verified_client_cert;
+-    launch_session->client_name = last_verified_client_name;
++    launch_session->client_cert = std::move(client.certificate);
++    launch_session->client_name = std::move(client.name);
++    launch_session->client_authorization = std::move(client.authorization);
+
+     // Generate the unique identifiers for this connection that we will send later during RTSP handshake
+     unsigned char raw_payload[8];
+@@ -1325,10 +1383,11 @@ namespace nvhttp {
+    * @brief Launch the requested application for a GameStream session.
+    *
+    * @param host_audio Host audio.
++   * @param app_owner Certificate of the client that launched the application.
+    * @param response HTTP response object to populate.
+    * @param request HTTP request data from the client.
+    */
+-  void launch(bool &host_audio, resp_https_t response, req_https_t request) {
++  void launch(bool &host_audio, std::string &app_owner, resp_https_t response, req_https_t request) {
+     print_req<SunshineHTTPS>(request);
+
+     pt::ptree tree;
+@@ -1349,6 +1408,18 @@ namespace nvhttp {
+       }
+     });
+
++    auto client = verified_stream_client(request);
++    if (!client) {
++      tree.put("root.gamesession", 0);
++      tree.put("root.<xmlattr>.status_code", 401);
++      return;
++    }
++    if (rtsp_stream::has_pending_session()) {
++      tree.put("root.gamesession", 0);
++      tree.put("root.<xmlattr>.status_code", 503);
++      return;
++    }
++
+     auto args = request->parse_query_string();
+     if (
+       args.find("rikey"s) == std::end(args) ||
+@@ -1375,7 +1446,7 @@ namespace nvhttp {
+     }
+
+     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
+-    auto launch_session = make_launch_session(host_audio, args);
++    auto launch_session = make_launch_session(host_audio, args, std::move(*client));
+
+     if (rtsp_stream::session_count() == 0) {
+       // The display should be restored in case something fails as there are no other sessions.
+@@ -1421,6 +1492,17 @@ namespace nvhttp {
+       }
+     }
+
++    if (!rtsp_stream::launch_session_raise(launch_session)) {
++      if (appid > 0) {
++        proc::proc.terminate();
++      }
++      tree.put("root.gamesession", 0);
++      tree.put("root.<xmlattr>.status_code", launch_session->authorized() ? 503 : 401);
++      return;
++    }
++    if (appid > 0) {
++      app_owner = launch_session->client_cert;
++    }
+     tree.put("root.<xmlattr>.status_code", 200);
+     tree.put(
+       "root.sessionUrl0",
+@@ -1433,8 +1515,6 @@ namespace nvhttp {
+     );
+     tree.put("root.gamesession", 1);
+
+-    rtsp_stream::launch_session_raise(launch_session);
+-
+     // Stream was started successfully, we will revert the config when the app or session terminates
+     revert_display_configuration = false;
+   }
+@@ -1462,6 +1542,18 @@ namespace nvhttp {
+       response->close_connection_after_response = true;
+     });
+
++    auto client = verified_stream_client(request);
++    if (!client) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 401);
++      return;
++    }
++    if (rtsp_stream::has_pending_session()) {
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", 503);
++      return;
++    }
++
+     auto current_appid = proc::proc.running();
+     if (current_appid == 0) {
+       tree.put("root.resume", 0);
+@@ -1490,7 +1582,7 @@ namespace nvhttp {
+     if (no_active_sessions && args.find("localAudioPlayMode"s) != std::end(args)) {
+       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
+     }
+-    const auto launch_session = make_launch_session(host_audio, args);
++    const auto launch_session = make_launch_session(host_audio, args, std::move(*client));
+
+     if (no_active_sessions) {
+       // We want to prepare display only if there are no active sessions at
+@@ -1522,6 +1614,14 @@ namespace nvhttp {
+       return;
+     }
+
++    if (!rtsp_stream::launch_session_raise(launch_session)) {
++      if (no_active_sessions) {
++        display_device::revert_configuration();
++      }
++      tree.put("root.resume", 0);
++      tree.put("root.<xmlattr>.status_code", launch_session->authorized() ? 503 : 401);
++      return;
++    }
+     tree.put("root.<xmlattr>.status_code", 200);
+     tree.put(
+       "root.sessionUrl0",
+@@ -1533,17 +1633,16 @@ namespace nvhttp {
+       )
+     );
+     tree.put("root.resume", 1);
+-
+-    rtsp_stream::launch_session_raise(launch_session);
+   }
+
+   /**
+-   * @brief Check whether cel.
++   * @brief Cancel streams owned by the authenticated caller.
++   * @param app_owner Certificate of the client that launched the application.
+    *
+    * @param response HTTP response object to populate.
+    * @param request HTTP request data from the client.
+    */
+-  void cancel(resp_https_t response, req_https_t request) {
++  void cancel(std::string &app_owner, resp_https_t response, req_https_t request) {
+     print_req<SunshineHTTPS>(request);
+
+     pt::ptree tree;
+@@ -1555,17 +1654,27 @@ namespace nvhttp {
+       response->close_connection_after_response = true;
+     });
+
+-    tree.put("root.cancel", 1);
+-    tree.put("root.<xmlattr>.status_code", 200);
+-
+-    rtsp_stream::terminate_sessions();
++    const auto client = verified_stream_client(request);
++    if (!client) {
++      tree.put("root.cancel", 0);
++      tree.put("root.<xmlattr>.status_code", 401);
++      return;
++    }
+
+-    if (proc::proc.running() > 0) {
+-      proc::proc.terminate();
++    const auto stopped = rtsp_stream::terminate_sessions_by_cert(client->certificate);
++    if (!rtsp_stream::has_sessions()) {
++      const bool terminate_app = app_owner == client->certificate && proc::proc.running() > 0;
++      if (terminate_app) {
++        proc::proc.terminate();
++        app_owner.clear();
++      }
++      if (stopped || terminate_app) {
++        display_device::revert_configuration();
++      }
+     }
+
+-    // The config needs to be reverted regardless of whether "proc::proc.terminate()" was called or not.
+-    display_device::revert_configuration();
++    tree.put("root.cancel", 1);
++    tree.put("root.<xmlattr>.status_code", 200);
+   }
+
+   /**
+@@ -1592,15 +1701,6 @@ namespace nvhttp {
+     conf_intern.servercert = cert;
+   }
+
+-  /**
+-   * @brief Check whether a paired client certificate is allowed to connect and retrieve its friendly name.
+-   *
+-   * @param cert_pem PEM-encoded client certificate to look up.
+-   * @return Pair of (bool enabled, string name) where "enabled" is True when the client certificate belongs to an
+-             enabled device and "name" is the friendly client name set during pairing.
+-   */
+-  std::pair<bool, std::string> get_client_status(const std::string_view cert_pem);
+-
+   void start() {
+     platf::set_thread_name("nvhttp");
+     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
+@@ -1622,55 +1722,14 @@ namespace nvhttp {
+     // resume doesn't always get the parameter "localAudioPlayMode"
+     // launch will store it in host_audio
+     bool host_audio {};
++    std::string app_owner;
+
+     https_server_t https_server {config::nvhttp.cert, config::nvhttp.pkey};
+     http_server_t http_server;
+
+     // Verify certificates after establishing connection
+     https_server.verify = [](SSL *ssl) {
+-      crypto::x509_t x509 {
+-#if OPENSSL_VERSION_MAJOR >= 3
+-        SSL_get1_peer_certificate(ssl)
+-#else
+-        SSL_get_peer_certificate(ssl)
+-#endif
+-      };
+-      if (!x509) {
+-        BOOST_LOG(info) << "unknown -- denied"sv;
+-        return 0;
+-      }
+-
+-      int verified = 0;
+-
+-      auto fg = util::fail_guard([&]() {
+-        char subject_name[256];
+-
+-        X509_NAME_oneline(X509_get_subject_name(x509.get()), subject_name, sizeof(subject_name));
+-
+-        BOOST_LOG(debug) << subject_name << " -- "sv << (verified ? "verified"sv : "denied"sv);
+-      });
+-
+-      std::lock_guard lock {client_auth_mutex()};
+-      auto err_str = verify_client_certificate(x509.get());
+-      if (err_str) {
+-        BOOST_LOG(warning) << "SSL Verification error :: "sv << err_str;
+-
+-        return verified;
+-      }
+-
+-      // Check if this client is enabled
+-      auto pem = crypto::pem(x509);
+-      auto [enabled, client_name] = get_client_status(pem);
+-      if (!enabled) {
+-        BOOST_LOG(info) << "Client is disabled -- denied"sv;
+-        return verified;
+-      }
+-
+-      last_verified_client_cert = pem;
+-      last_verified_client_name = client_name;
+-      verified = 1;
+-
+-      return verified;
++      return verified_stream_client(ssl).has_value();
+     };
+
+     https_server.on_verify_failed = [](resp_https_t resp, req_https_t req) {
+@@ -1695,13 +1754,15 @@ namespace nvhttp {
+     };
+     https_server.resource["^/applist$"]["GET"] = applist;
+     https_server.resource["^/appasset$"]["GET"] = appasset;
+-    https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
+-      launch(host_audio, resp, req);
++    https_server.resource["^/launch$"]["GET"] = [&host_audio, &app_owner](auto resp, auto req) {
++      launch(host_audio, app_owner, resp, req);
+     };
+     https_server.resource["^/resume$"]["GET"] = [&host_audio](auto resp, auto req) {
+       resume(host_audio, resp, req);
+     };
+-    https_server.resource["^/cancel$"]["GET"] = cancel;
++    https_server.resource["^/cancel$"]["GET"] = [&app_owner](auto resp, auto req) {
++      cancel(app_owner, resp, req);
++    };
+
+     https_server.config.reuse_address = true;
+     https_server.config.address = net::get_bind_address(address_family);
+@@ -1748,6 +1809,9 @@ namespace nvhttp {
+
+   void erase_all_clients() {
+     std::lock_guard lock {client_auth_mutex()};
++    for (auto &entry : client_root.named_devices) {
++      entry.revoke_streams();
++    }
+     client_root = {};
+     cert_chain.clear();
+     save_state();
+@@ -1758,6 +1822,7 @@ namespace nvhttp {
+     bool removed = false;
+     for (auto it = client_root.named_devices.begin(); it != client_root.named_devices.end();) {
+       if ((*it).uuid == uuid) {
++        it->revoke_streams();
+         it = client_root.named_devices.erase(it);
+         removed = true;
+       } else {
+@@ -1774,6 +1839,9 @@ namespace nvhttp {
+     std::lock_guard lock {client_auth_mutex()};
+     for (auto &named_cert : client_root.named_devices) {
+       if (named_cert.uuid == uuid) {
++        if (!enabled) {
++          named_cert.revoke_streams();
++        }
+         named_cert.enabled = enabled;
+         rebuild_client_cert_chain();
+         save_state();
+@@ -1796,19 +1864,6 @@ namespace nvhttp {
+     return {};
+   }
+
+-  /**
+-   * @brief Check whether a paired client certificate is allowed to connect and return its friendly name.
+-   */
+-  std::pair<bool, std::string> get_client_status(const std::string_view cert_pem) {
+-    const client_t &client = client_root;
+-    for (const auto &named_cert : client.named_devices) {
+-      if (named_cert.cert == cert_pem) {
+-        return {named_cert.enabled, named_cert.name};
+-      }
+-    }
+-    return {true, {}};
+-  }
+-
+ #ifdef SUNSHINE_TESTS
+   namespace test_support {
+     void pair_http(
+@@ -1842,6 +1897,11 @@ namespace nvhttp {
+       return verify_client_certificate(certificate.get()) == nullptr;
+     }
+
++    std::shared_ptr<const rtsp_stream::client_authorization_t> stream_authorization(std::string_view cert) {
++      const auto client = verified_stream_client(crypto::x509(cert));
++      return client ? client->authorization : nullptr;
++    }
++
+     bool complete_pairing(const std::string_view pairing_id, const bool success) {
+       std::scoped_lock lock {map_id_sess_mutex()};
+       const auto sess_it = std::ranges::find_if(map_id_sess, [&](const auto &entry) {
+diff --git a/src/nvhttp.h b/src/nvhttp.h
+index fe7e2c670ed29c775a082bbfba8d56877b4e540d..a754bff0d91f5220177031843ba54e9ba57b0deb 100644
+--- a/src/nvhttp.h
++++ b/src/nvhttp.h
+@@ -24,6 +24,10 @@
+ // local includes
+ #include "crypto.h"
+
++namespace rtsp_stream {
++  class client_authorization_t;
++}
++
+ /**
+  * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
+  */
+@@ -401,6 +405,9 @@ namespace nvhttp {
+      */
+     bool authorize_client_certificate(std::string_view cert);
+
++    /// Capture the pairing generation used to authorize a GameStream launch.
++    std::shared_ptr<const rtsp_stream::client_authorization_t> stream_authorization(std::string_view cert);
++
+     /**
+      * @brief Complete and remove a pairing session without running the protocol phases.
+      *
+diff --git a/src/rtsp.cpp b/src/rtsp.cpp
+index c7135ddf096bd8e8d76d08f9d8035d1acf0e5f4e..6f1246088e87a8e5119e4223ed3704c898128000 100644
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -13,6 +13,7 @@ extern "C" {
+ #include <array>
+ #include <cctype>
+ #include <format>
++#include <mutex>
+ #include <set>
+ #include <unordered_map>
+ #include <utility>
+@@ -527,7 +528,9 @@ namespace rtsp_stream {
+      */
+     void handle_msg(tcp::socket &sock, launch_session_t &session, msg_t &&req) {
+       auto func = _map_cmd_cb.find(req->message.request.command);
+-      if (func != std::end(_map_cmd_cb)) {
++      if (!session.authorized()) {
++        respond(sock, session, nullptr, 403, "Forbidden", req->sequenceNumber, {});
++      } else if (func != std::end(_map_cmd_cb)) {
+         func->second(this, sock, session, std::move(req));
+       } else {
+         cmd_not_found(sock, session, std::move(req));
+@@ -553,7 +556,7 @@ namespace rtsp_stream {
+
+       auto socket = std::move(next_socket);
+
+-      auto launch_session {launch_event.view(0s)};
++      auto launch_session = pending_session();
+       if (launch_session) {
+         // Associate the current RTSP session with this socket and start reading
+         socket->session = launch_session;
+@@ -592,25 +595,26 @@ namespace rtsp_stream {
+      *       the session will be discarded.
+      * @param launch_session Streaming session information.
+      */
+-    void session_raise(std::shared_ptr<launch_session_t> launch_session) {
++    bool session_raise(std::shared_ptr<launch_session_t> launch_session) {
++      std::lock_guard lock {launch_mutex};
+       // If a launch event is still pending, don't overwrite it.
+-      if (launch_event.view(0s)) {
+-        return;
++      const auto pending = launch_event.view(0s);
++      if (!launch_session->authorized() || (pending && pending->authorized())) {
++        return false;
+       }
+
+       // Raise the new launch session to prepare for the RTSP handshake
++      const auto id = launch_session->id;
+       launch_event.raise(std::move(launch_session));
+
+       // Arm the timer to expire this launch session if the client times out
+       raised_timer.expires_after(config::stream.ping_timeout);
+-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
++      raised_timer.async_wait([this, id](const boost::system::error_code &ec) {
+         if (!ec) {
+-          auto discarded = launch_event.pop(0s);
+-          if (discarded) {
+-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+-          }
++          session_clear(id);
+         }
+       });
++      return true;
+     }
+
+     /**
+@@ -618,19 +622,19 @@ namespace rtsp_stream {
+      * @param launch_session_id The ID of the session to clear.
+      */
+     void session_clear(uint32_t launch_session_id) {
+-      // We currently only support a single pending RTSP session,
+-      // so the ID should always match the one for that session.
+-      auto launch_session = launch_event.view(0s);
+-      if (launch_session) {
+-        if (launch_session->id != launch_session_id) {
+-          BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
+-        } else {
+-          raised_timer.cancel();
+-          launch_event.pop();
+-        }
++      std::lock_guard lock {launch_mutex};
++      if (const auto pending = launch_event.view(0s); pending && pending->id == launch_session_id) {
++        raised_timer.cancel();
++        launch_event.try_pop();
+       }
+     }
+
++    std::shared_ptr<launch_session_t> pending_session() {
++      std::lock_guard lock {launch_mutex};
++      const auto pending = launch_event.view(0s);
++      return pending && pending->authorized() ? pending : nullptr;
++    }
++
+     /**
+      * @brief Get the number of active sessions.
+      * @return Count of active sessions.
+@@ -640,7 +644,10 @@ namespace rtsp_stream {
+       return (int) _session_slots->size();
+     }
+
+-    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
++    bool has_sessions() {
++      auto lg = _session_slots.lock();
++      return !_session_slots->empty() || pending_session() != nullptr;
++    }
+
+     /**
+      * @brief Clear launch sessions.
+@@ -670,37 +677,50 @@ namespace rtsp_stream {
+      *
+      * @param cert Certificate data or object used by the operation.
+      */
+-    void clear_by_cert(std::string_view cert) {
++    bool clear_by_cert(std::string_view cert) {
+       auto lg = _session_slots.lock();
++      bool stopped = false;
++      {
++        std::lock_guard lock {launch_mutex};
++        if (const auto pending = launch_event.view(0s); pending && pending->client_cert == cert) {
++          raised_timer.cancel();
++          launch_event.try_pop();
++          stopped = true;
++        }
++      }
+       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
+         auto &slot = *(*i);
+         if (stream::session::client_cert(slot) == cert) {
+           stream::session::stop(slot);
+           stream::session::join(slot);
+           i = _session_slots->erase(i);
++          stopped = true;
+         } else {
+           i++;
+         }
+       }
++      return stopped;
+     }
+
+-    /**
+-     * @brief Removes the provided session from the set of sessions.
+-     * @param session The session to remove.
+-     */
+-    void remove(const std::shared_ptr<stream::session_t> &session) {
+-      auto lg = _session_slots.lock();
+-      _session_slots->erase(session);
+-    }
++    enum class start_result {started, unauthorized, failed};
+
+-    /**
+-     * @brief Inserts the provided session into the set of sessions.
+-     * @param session The session to insert.
+-     */
+-    void insert(const std::shared_ptr<stream::session_t> &session) {
++    /// Serialize starting the stream with certificate-scoped cancellation.
++    start_result start_session(launch_session_t &launch, const std::shared_ptr<stream::session_t> &session, const std::string &address) {
+       auto lg = _session_slots.lock();
++      const auto pending = pending_session();
++      if (!pending || pending.get() != &launch) {
++        return start_result::unauthorized;
++      }
++      const auto activation_lock = launch.client_authorization->lock_activation();
++      if (!launch.authorized()) {
++        return start_result::unauthorized;
++      }
++      if (stream::session::start(*session, address)) {
++        return start_result::failed;
++      }
+       _session_slots->emplace(session);
+       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
++      return start_result::started;
+     }
+
+     /**
+@@ -732,6 +752,8 @@ namespace rtsp_stream {
+
+     boost::asio::io_context io_context;
+     tcp::acceptor acceptor {io_context};
++    std::mutex launch_mutex;
++    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;
+     boost::asio::steady_timer raised_timer {io_context};
+
+     std::shared_ptr<socket_t> next_socket;
+@@ -742,8 +764,16 @@ namespace rtsp_stream {
+   /**
+    * @brief Queue a launch session until the RTSP client connects.
+    */
+-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
+-    server.session_raise(std::move(launch_session));
++  bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
++    return server.session_raise(std::move(launch_session));
++  }
++
++  bool has_pending_session() {
++    return server.pending_session() != nullptr;
++  }
++
++  bool has_sessions() {
++    return server.has_sessions();
+   }
+
+   void launch_session_clear(uint32_t launch_session_id) {
+@@ -763,11 +793,12 @@ namespace rtsp_stream {
+   }
+
+   /**
+-   * @brief Terminate active sessions associated with a client certificate.
++   * @brief Terminate active and pending sessions associated with a client certificate.
+    */
+-  void terminate_sessions_by_cert(std::string_view cert) {
+-    server.clear_by_cert(cert);
++  bool terminate_sessions_by_cert(std::string_view cert) {
++    const auto stopped = server.clear_by_cert(cert);
+     input::terminate_gamepads(cert);
++    return stopped;
+   }
+
+   /**
+@@ -1300,14 +1331,16 @@ namespace rtsp_stream {
+     }
+
+     auto stream_session = stream::session::alloc(config, session);
+-    server->insert(stream_session);
+-
+-    if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
+-      BOOST_LOG(error) << "Failed to start a streaming session"sv;
+-
+-      server->remove(stream_session);
+-      respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
+-      return;
++    switch (server->start_session(session, stream_session, sock.remote_endpoint().address().to_string())) {
++      case rtsp_server_t::start_result::unauthorized:
++        respond(sock, session, &option, 403, "Forbidden", req->sequenceNumber, {});
++        return;
++      case rtsp_server_t::start_result::failed:
++        BOOST_LOG(error) << "Failed to start a streaming session"sv;
++        respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
++        return;
++      case rtsp_server_t::start_result::started:
++        break;
+     }
+
+     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+diff --git a/src/rtsp.h b/src/rtsp.h
+index 8fa8dd6f5d824e93bd054015156ccbc6f0cb0346..8c7af5bc9cba1168401c72d1d362e6b49f782459 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -6,6 +6,7 @@
+
+ // standard includes
+ #include <atomic>
++#include <mutex>
+
+ // local includes
+ #include "crypto.h"
+@@ -14,6 +15,27 @@
+ namespace rtsp_stream {
+   constexpr auto RTSP_SETUP_PORT = 21;  ///< GameStream base-port offset used for the RTSP setup listener.
+
++  /// One enabled pairing generation shared by the launch and its owner.
++  class client_authorization_t {
++  public:
++    bool valid() const {
++      return enabled.load(std::memory_order_acquire);
++    }
++
++    std::unique_lock<std::mutex> lock_activation() const {
++      return std::unique_lock {activation_mutex};
++    }
++
++    void revoke() {
++      const auto lock = lock_activation();
++      enabled.store(false, std::memory_order_release);
++    }
++
++  private:
++    mutable std::mutex activation_mutex;
++    std::atomic_bool enabled {true};
++  };
++
+   /**
+    * @brief RTSP launch session state shared with stream setup.
+    */
+@@ -44,14 +66,20 @@ namespace rtsp_stream {
+     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
+     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
+     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
++    std::shared_ptr<const client_authorization_t> client_authorization;  ///< Pairing that authorized this launch.
++
++    bool authorized() const {
++      return client_authorization && client_authorization->valid();
++    }
+   };
+
+   /**
+    * @brief Queue a launch session until the RTSP client connects.
+    *
+    * @param launch_session Session state prepared by the GameStream launch handler.
++   * @return Whether the authorized launch was queued.
+    */
+-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
++  bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
+
+   /**
+    * @brief Clear state for the specified launch session.
+@@ -65,16 +93,23 @@ namespace rtsp_stream {
+    */
+   int session_count();
+
++  /// Whether an authorized launch is waiting for its RTSP connection.
++  bool has_pending_session();
++
++  /// Whether any active or pending sessions still use the application's display.
++  bool has_sessions();
++
+   /**
+    * @brief Terminates all running streaming sessions.
+    */
+   void terminate_sessions();
+   /**
+-   * @brief Terminate active sessions associated with a client certificate.
++   * @brief Terminate active and pending sessions associated with a client certificate.
+    *
+    * @param cert Certificate data or object used by the operation.
++   * @return Whether any sessions belonged to that certificate.
+    */
+-  void terminate_sessions_by_cert(std::string_view cert);
++  bool terminate_sessions_by_cert(std::string_view cert);
+
+   /**
+    * @brief Runs the RTSP server loop.
+diff --git a/tests/unit/test_nvhttp_client_auth.cpp b/tests/unit/test_nvhttp_client_auth.cpp
+index eddaf2069a8a5f56009b95e93e3e32f92cf8883b..3397b6f57ffc069ad481f9980523589992ee0a0e 100644
+--- a/tests/unit/test_nvhttp_client_auth.cpp
++++ b/tests/unit/test_nvhttp_client_auth.cpp
+@@ -15,6 +15,7 @@
+ // local includes
+ #include <src/config.h>
+ #include <src/nvhttp.h>
++#include <src/rtsp.h>
+
+ namespace fs = std::filesystem;
+
+@@ -139,6 +140,36 @@ TEST_F(ClientAuthorizationTest, DuplicateCertificateIdentityFailsClosed) {
+   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+ }
+
++TEST_F(ClientAuthorizationTest, RevokedPendingLaunchCannotBeRevivedByReenablingTheClient) {
++  const auto first = test_utils::certificates::generate_ca_credentials("first client");
++  const auto second = test_utils::certificates::generate_ca_credentials("second client");
++  const auto first_uuid = nvhttp::test_support::add_client("first", first.x509, true);
++  ASSERT_FALSE(first_uuid.empty());
++  ASSERT_FALSE(nvhttp::test_support::add_client("second", second.x509, true).empty());
++
++  auto pending = std::make_shared<rtsp_stream::launch_session_t>();
++  pending->id = 1;
++  pending->client_cert = first.x509;
++  pending->client_authorization = nvhttp::test_support::stream_authorization(first.x509);
++  ASSERT_TRUE(rtsp_stream::launch_session_raise(pending));
++  ASSERT_TRUE(nvhttp::set_client_enabled(first_uuid, false));
++  EXPECT_FALSE(pending->authorized());
++  ASSERT_TRUE(nvhttp::set_client_enabled(first_uuid, true));
++  EXPECT_FALSE(pending->authorized());
++  EXPECT_FALSE(rtsp_stream::launch_session_raise(pending));
++  EXPECT_NE(nvhttp::test_support::stream_authorization(first.x509), pending->client_authorization);
++
++  auto other = std::make_shared<rtsp_stream::launch_session_t>();
++  other->id = 2;
++  other->client_cert = second.x509;
++  other->client_authorization = nvhttp::test_support::stream_authorization(second.x509);
++  ASSERT_TRUE(rtsp_stream::launch_session_raise(other));
++  EXPECT_FALSE(rtsp_stream::terminate_sessions_by_cert(first.x509));
++  EXPECT_TRUE(rtsp_stream::has_sessions());
++  EXPECT_TRUE(rtsp_stream::terminate_sessions_by_cert(second.x509));
++  EXPECT_FALSE(rtsp_stream::has_sessions());
++}
++
+ TEST_F(ClientAuthorizationTest, ConcurrentStateChangesRemainConsistent) {
+   const auto credentials = test_utils::certificates::generate_ca_credentials();
+   const auto uuid = nvhttp::test_support::add_client("concurrent", credentials.x509, true);

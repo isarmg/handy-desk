@@ -1,0 +1,17 @@
+# Sunshine 原生串流补丁
+
+补丁基于 Sunshine `v2026.914.233613` 的 `63d35f702ee9e362e43263742981836ec0710384`，以及该提交锁定的 Simple-Web-Server `546895a93a29062bb178367b46c7afb72da9881e`。上游源文件及许可证随上游仓库取得。 [Sunshine](https://github.com/SunshineStream/Sunshine/tree/63d35f702ee9e362e43263742981836ec0710384) · [Simple-Web-Server](https://github.com/LizardByte-infrastructure/Simple-Web-Server/tree/546895a93a29062bb178367b46c7afb72da9881e)
+
+在 XSCC 根目录运行以下命令。将 `sunshine` 参数设为检出到固定提交的源码目录。
+
+```sh
+sunshine=/path/to/sunshine
+git -C "$sunshine" checkout --detach 63d35f702ee9e362e43263742981836ec0710384
+git -C "$sunshine" submodule update --init third-party/Simple-Web-Server
+git -C "$sunshine/third-party/Simple-Web-Server" apply --whitespace=error-all "$PWD/patches/sunshine/0001-simple-web-server-request-socket.patch"
+git -C "$sunshine" apply --whitespace=error-all "$PWD/patches/sunshine/0002-bind-streams-to-verified-tls-peer.patch"
+```
+
+首个补丁允许请求读取所属连接。第二个补丁将 GameStream 启动、恢复和取消绑定到该连接经验证的客户证书。待激活会话保留配对状态引用。禁用或解除配对时，旧配对状态随即失效，已经排队的会话也会被清理。回归用例覆盖重新启用客户端后旧请求仍然失效，以及单个证书取消时保留其他证书的待激活会话。
+
+当前补丁的校验对象是 Sunshine 配对关系。XSCC 还需把现有认证连接的设备授权接入 Sunshine 配对和会话生命周期，才能切换原生应用的默认串流后端。 [原生串流接入](../../docs/architecture/streaming.md)

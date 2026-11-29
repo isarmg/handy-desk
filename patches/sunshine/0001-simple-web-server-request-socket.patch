@@ -1,0 +1,18 @@
+diff --git a/server_http.hpp b/server_http.hpp
+index baace86b48ad5721af9dc4b2b595dd0cbe2f1817..95bdc69f9f2ae22ec9a1729698af2e9acdfcc8fe 100644
+--- a/server_http.hpp
++++ b/server_http.hpp
+@@ -251,6 +251,13 @@ namespace SimpleWeb {
+       /// The time point when the request header was fully read.
+       std::chrono::system_clock::time_point header_read_time;
+
++      /// Retain the connection while inspecting the transport of this request.
++      std::shared_ptr<socket_type> connection_socket() const noexcept {
++        if(auto owner = connection.lock())
++          return std::shared_ptr<socket_type>(owner, owner->socket.get());
++        return {};
++      }
++
+       asio::ip::tcp::endpoint remote_endpoint() const noexcept {
+         try {
+           if(auto connection = this->connection.lock())
