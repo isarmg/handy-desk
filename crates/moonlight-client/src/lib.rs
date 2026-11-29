@@ -1,4 +1,11 @@
 //! An opt-in native bridge to the pinned Moonlight Common C engine.
+mod audio;
+mod input;
+
+pub use audio::{AudioBufferError, AudioPacket, MAX_OPUS_PACKET_BYTES, OpusFormat};
+pub use input::{InputError, InputEvent, KeyModifiers, PointerButton, ScrollAxis};
+
+use audio::{AudioQueue, NativeAudioSink};
 use std::{
     error::Error,
     ffi::{CStr, c_char, c_int},
@@ -30,7 +37,7 @@ unsafe extern "C" {
     fn get_launch_url_query_parameters() -> *const c_char;
     #[link_name = "LiStopConnection"]
     fn stop_connection();
-    fn xscc_moonlight_start(launch: *const NativeLaunch) -> c_int;
+    fn xscc_moonlight_start(launch: *const NativeLaunch, audio: *const NativeAudioSink) -> c_int;
     fn xscc_moonlight_poll_video(
         buffer: *mut u8,
         capacity: usize,
@@ -89,6 +96,7 @@ impl Error for StartError {}
 /// The only active Moonlight connection in this process. Keep it on its owning worker.
 pub struct Connection {
     _exclusive: MutexGuard<'static, ()>,
+    audio: Box<AudioQueue>,
 }
 
 /// One H.264 Annex B decode unit copied into the caller's buffer.
@@ -149,14 +157,17 @@ impl Connection {
             TryLockError::WouldBlock => StartError::EngineInUse,
             TryLockError::Poisoned(_) => StartError::EnginePoisoned,
         })?;
-        // Startup consumes borrowed strings synchronously and owns its copies of the stream config.
-        // The guard serializes calls into the engine's process-wide connection state.
-        let result = unsafe { xscc_moonlight_start(&native) };
+        let audio = Box::new(AudioQueue::new());
+        let sink = audio.sink();
+        // Startup copies the callback table. The boxed audio context stays alive until
+        // the engine has stopped on either failure or Connection::drop.
+        let result = unsafe { xscc_moonlight_start(&native, &sink) };
         if result != 0 {
             return Err(StartError::Engine(result));
         }
         Ok(Self {
             _exclusive: exclusive,
+            audio,
         })
     }
 
@@ -184,6 +195,24 @@ impl Connection {
             })),
             _ => Err(VideoFrameError),
         }
+    }
+
+    /// Opus multistream parameters negotiated by Sunshine and Moonlight.
+    pub fn audio_format(&self) -> Option<OpusFormat> {
+        self.audio.format()
+    }
+
+    /// Copy the next Opus packet, preserving the engine's packet-loss indicator.
+    pub fn poll_audio<'a>(
+        &mut self,
+        buffer: &'a mut [u8],
+    ) -> Result<Option<AudioPacket<'a>>, AudioBufferError> {
+        self.audio.poll(buffer)
+    }
+
+    /// Queue input on the same worker that owns this connection.
+    pub fn send_input(&mut self, event: InputEvent) -> Result<(), InputError> {
+        input::send(event)
     }
 }
 
@@ -220,7 +249,7 @@ mod tests {
             input_iv: [0; 16],
         };
         // Moonlight rejects an empty capability mask before starting its network stack.
-        assert_ne!(unsafe { xscc_moonlight_start(&native) }, 0);
+        assert_ne!(unsafe { xscc_moonlight_start(&native, ptr::null()) }, 0);
     }
 
     #[test]
