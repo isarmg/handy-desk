@@ -194,7 +194,7 @@ impl AccessPolicy {
             }
             super::validate_text(&peer.name, 128)?;
             validate_addresses(&peer.addresses)?;
-            peer.session_key.bytes()?;
+            crate::validate_revision(peer.session_key.as_hex())?;
         }
         if serde_json::to_vec(self).map_err(|_| InvalidTask)?.len() > MAX_MESSAGE_BYTES - 1024 {
             return Err(InvalidTask);

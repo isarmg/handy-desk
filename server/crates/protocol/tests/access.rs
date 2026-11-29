@@ -146,6 +146,13 @@ fn policy_binds_identity_direction_and_message_bounds() {
     })
     .unwrap();
     assert!(frame.len() < MAX_MESSAGE_BYTES);
+    let session_key = policy.peers[0].session_key.clone();
+    for malformed in ["A".repeat(64), "g".repeat(64), "a".repeat(63)] {
+        policy.peers[0].session_key =
+            serde_json::from_value(serde_json::Value::String(malformed)).unwrap();
+        assert!(policy.validate(&binding).is_err());
+    }
+    policy.peers[0].session_key = session_key;
     policy.peers[0].role = InstanceRole::Controller;
     assert!(policy.validate(&binding).is_err());
     policy.peers.clear();
