@@ -1,6 +1,6 @@
 //! Native desktop session adapter. The UI never owns a second management identity.
 use crate::{
-    client::{io_loop::Remote, Data, QualityStatus},
+    client::{Data, QualityStatus},
     ui_session_interface::{InvokeUiSession, Session},
 };
 use base::message_proto::*;
@@ -8,6 +8,21 @@ use crossbeam_queue::ArrayQueue;
 use hbb_common::{bail, rendezvous_proto::ConnType, tokio, ResultType};
 #[cfg(all(target_os = "android", feature = "mediacodec"))]
 pub use scrap::{android::initialize_android_decoders, mediacodec::VideoSurface};
+mod connection;
+pub use connection::{connect, connect_direct};
+#[cfg(all(
+    any(target_os = "ios", target_os = "android"),
+    feature = "gpui-mobile-session"
+))]
+pub use connection::{connect_direct_mobile, connect_interactive, connect_touch};
+#[cfg(feature = "test-lan-direct")]
+pub use connection::connect_test_lan;
+#[cfg(all(
+    feature = "test-lan-direct",
+    any(target_os = "ios", target_os = "android"),
+    feature = "gpui-mobile-session"
+))]
+pub use connection::connect_test_lan_mobile;
 mod controls;
 mod virtual_display;
 pub use virtual_display::{VirtualDisplayConfiguration, VirtualDisplayMode, VirtualDisplayResult, VirtualDisplayScreen, VirtualDisplayState};
@@ -32,8 +47,6 @@ use std::sync::{
     Arc, Mutex, RwLock,
 };
 use std::time::{Duration, Instant};
-use device_management::protocol::HostAddress;
-use xscc_native_management::manager::Request;
 
 pub struct Frame {
     pub display: usize,
@@ -760,190 +773,6 @@ impl Drop for SessionHandle {
     }
 }
 
-pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, false, false).await
-}
-
-pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<SessionHandle> {
-    connect_mode(
-        device_id,
-        Some(parse_direct_address(endpoint)?),
-        false,
-        false,
-    )
-    .await
-}
-
-#[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, false).await
-}
-
-#[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-pub async fn connect_interactive(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, true).await
-}
-
-#[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-pub async fn connect_direct_mobile(
-    device_id: &str,
-    endpoint: &str,
-    interactive: bool,
-) -> ResultType<SessionHandle> {
-    connect_mode(
-        device_id,
-        Some(parse_direct_address(endpoint)?),
-        interactive,
-        interactive,
-    )
-    .await
-}
-
-async fn connect_mode(
-    device_id: &str,
-    direct_address: Option<HostAddress>,
-    _touch_enabled: bool,
-    _keyboard_enabled: bool,
-) -> ResultType<SessionHandle> {
-    let device_id = uuid::Uuid::parse_str(device_id)?;
-    // The transport checks current authorization again before dialing.
-    crate::management::rpc(Request::Target {
-        device_id,
-        direct: direct_address.is_some(),
-    })
-    .await?;
-    let handler = Handler::default();
-    handler.0.virtual_requests.lock().unwrap().runtime = Some(tokio::runtime::Handle::current());
-    handler.event(SessionEvent::Connecting);
-    let session = Session {
-        ui_handler: handler.clone(),
-        direct_address,
-        server_keyboard_enabled: Arc::new(RwLock::new(true)),
-        server_clipboard_enabled: Arc::new(RwLock::new(false)),
-        ..Default::default()
-    };
-    session.lc.write().unwrap().initialize(
-        format!("managed:{device_id}"),
-        ConnType::DEFAULT_CONN,
-        None,
-        None,
-        None,
-    );
-    #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-    {
-        let mut config = session.lc.write().unwrap();
-        config.mobile_touch_enabled = _touch_enabled;
-        config.mobile_keyboard_enabled = _keyboard_enabled;
-        config.mobile_audio_allowed = true;
-        let mailbox = Arc::downgrade(&handler.0);
-        match crate::client::mobile_audio::MobileAudio::new(move || {
-            if let Some(mailbox) = mailbox.upgrade() {
-                mailbox.updates.notify_one();
-            }
-        }) {
-            Ok(audio) => {
-                audio.set_enabled(true);
-                config.mobile_audio = Some(audio);
-            }
-            Err(error) => handler.event(SessionEvent::Error(format!(
-                "Audio playback unavailable: {error}"
-            ))),
-        }
-    }
-    let round = session.connection_round_state.lock().unwrap().new_round();
-    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-    *session.sender.write().unwrap() = Some(sender.clone());
-    let running = session.clone();
-    tokio::spawn(async move {
-        #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-        let audio = running.lc.read().unwrap().mobile_audio.clone();
-        let mut remote = Remote::new(running, receiver, sender);
-        remote.io_loop(round).await;
-        #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-        if let Some(audio) = audio {
-            audio.stop();
-        }
-        handler.0.closed.store(true, Ordering::Release);
-        handler.0.connected.store(false, Ordering::Release);
-        handler.0.clear_frames();
-        handler.event(SessionEvent::Disconnected);
-        handler.0.updates.notify_one();
-    });
-    Ok(SessionHandle { session })
-}
-
-#[cfg(feature = "test-lan-direct")]
-pub async fn connect_test_lan(endpoint: &str) -> ResultType<SessionHandle> {
-    connect_test_lan_mode(endpoint, false).await
-}
-
-#[cfg(all(feature = "test-lan-direct", any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-pub async fn connect_test_lan_mobile(endpoint: &str, interactive: bool) -> ResultType<SessionHandle> {
-    connect_test_lan_mode(endpoint, interactive).await
-}
-
-#[cfg(feature = "test-lan-direct")]
-async fn connect_test_lan_mode(endpoint: &str, _interactive: bool) -> ResultType<SessionHandle> {
-    let endpoint = crate::test_lan::target(endpoint)?;
-    let handler = Handler::default();
-    handler.0.virtual_requests.lock().unwrap().runtime = Some(tokio::runtime::Handle::current());
-    handler.event(SessionEvent::Connecting);
-    let session = Session {
-        ui_handler: handler.clone(),
-        server_keyboard_enabled: Arc::new(RwLock::new(true)),
-        server_clipboard_enabled: Arc::new(RwLock::new(false)),
-        ..Default::default()
-    };
-    session.lc.write().unwrap().initialize(
-        format!("{}{}", crate::test_lan::PREFIX, endpoint),
-        ConnType::DEFAULT_CONN,
-        None,
-        None,
-        None,
-    );
-    #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-    {
-        let mut config = session.lc.write().unwrap();
-        config.mobile_touch_enabled = _interactive;
-        config.mobile_keyboard_enabled = _interactive;
-        config.mobile_audio_allowed = true;
-        let mailbox = Arc::downgrade(&handler.0);
-        match crate::client::mobile_audio::MobileAudio::new(move || {
-            if let Some(mailbox) = mailbox.upgrade() {
-                mailbox.updates.notify_one();
-            }
-        }) {
-            Ok(audio) => {
-                audio.set_enabled(true);
-                config.mobile_audio = Some(audio);
-            }
-            Err(error) => handler.event(SessionEvent::Error(format!(
-                "Audio playback unavailable: {error}"
-            ))),
-        }
-    }
-    let round = session.connection_round_state.lock().unwrap().new_round();
-    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-    *session.sender.write().unwrap() = Some(sender.clone());
-    let running = session.clone();
-    tokio::spawn(async move {
-        #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-        let audio = running.lc.read().unwrap().mobile_audio.clone();
-        let mut remote = Remote::new(running, receiver, sender);
-        remote.io_loop(round).await;
-        #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
-        if let Some(audio) = audio {
-            audio.stop();
-        }
-        handler.0.closed.store(true, Ordering::Release);
-        handler.0.connected.store(false, Ordering::Release);
-        handler.0.clear_frames();
-        handler.event(SessionEvent::Disconnected);
-        handler.0.updates.notify_one();
-    });
-    Ok(SessionHandle { session })
-}
-
 impl InvokeUiSession for Handler {
     fn on_video_received(&self, display: usize, frames: usize) {
         let monitors = self.0.monitors.read().unwrap();
@@ -1327,8 +1156,8 @@ fn take_frame(display: usize, image: &mut scrap::ImageRgb, mailbox: &Mailbox) ->
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "test-lan-direct")]
-    #[tokio::test]
-    async fn test_ip_view_and_interactive_modes_reject_malformed_targets() {
+    #[test]
+    fn test_ip_view_and_interactive_modes_reject_malformed_targets() {
         for interactive in [false, true] {
             for endpoint in [
                 "",
@@ -1337,9 +1166,7 @@ mod tests {
                 "[::1]:invalid",
                 "192.168.1.2:0",
             ] {
-                assert!(super::connect_test_lan_mode(endpoint, interactive)
-                    .await
-                    .is_err());
+                assert!(super::connection::connect_test_lan_mode(endpoint, interactive).is_err());
             }
         }
     }
