@@ -258,45 +258,45 @@ pub async fn policy(
     authenticated: &Device,
     session: Option<&str>,
 ) -> AppResult<AccessPolicy> {
-    let mut tx = pool.begin().await?;
-    let own: PolicyDevice = sqlx::query_as("SELECT device_id,name,role,installation_id,credential_hash,revoked_at_micros,session_id,last_seen_at_micros,addresses_json,addresses_at_micros FROM devices WHERE device_id=?")
-        .bind(&authenticated.device_id)
-        .fetch_optional(&mut *tx)
-        .await?
+    let installation_id = authenticated
+        .installation_id
+        .as_deref()
         .ok_or(AppError::Unauthorized)?;
-    let own_credential = own
+    let own_credential = authenticated
         .credential_hash
         .as_deref()
         .ok_or(AppError::Unauthorized)?;
-    if own.revoked_at_micros.is_some()
-        || own.installation_id.is_none()
-        || own.installation_id != authenticated.installation_id
-        || own.credential_hash != authenticated.credential_hash
-        || session.is_some_and(|s| own.session_id.as_deref() != Some(s))
-    {
-        return Err(AppError::Unauthorized);
-    }
+    let mut tx = pool.begin().await?;
+    let (own_role, managed_by_account): (String, bool) = sqlx::query_as(
+        "SELECT d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) \
+         FROM devices d WHERE d.device_id=?1 AND d.installation_id=?2 AND d.credential_hash=?3 \
+         AND d.revoked_at_micros IS NULL AND (?4 IS NULL OR d.session_id=?4)",
+    )
+    .bind(&authenticated.device_id)
+    .bind(installation_id)
+    .bind(own_credential)
+    .bind(session)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
     let manager_id: String =
         sqlx::query_scalar("SELECT manager_id FROM manager_identity WHERE singleton=1")
             .fetch_one(&mut *tx)
             .await?;
     let manager_id =
         uuid::Uuid::parse_str(&manager_id).map_err(|e| AppError::Internal(e.into()))?;
-    let binding_of = |device: &PolicyDevice| -> AppResult<Binding> {
+    let binding_of = |device_id: &str, installation_id: &str| -> AppResult<Binding> {
         Ok(Binding {
             manager_id,
-            device_id: uuid::Uuid::parse_str(&device.device_id)
+            device_id: uuid::Uuid::parse_str(device_id)
                 .map_err(|e| AppError::Internal(e.into()))?,
-            installation_id: uuid::Uuid::parse_str(device.installation_id.as_deref().ok_or_else(
-                || AppError::Internal(anyhow::anyhow!("policy row lost installation id")),
-            )?)
-            .map_err(|e| AppError::Internal(e.into()))?,
+            installation_id: uuid::Uuid::parse_str(installation_id)
+                .map_err(|e| AppError::Internal(e.into()))?,
         })
     };
     let now = db::now_micros()?;
-    let own_binding = binding_of(&own)?;
-    let own_role = stored_role(&own.role)?;
-    let managed_by_account = account_owned(&mut tx, &own.device_id).await?;
+    let own_binding = binding_of(&authenticated.device_id, installation_id)?;
+    let own_role = stored_role(&own_role)?;
     let rows: Vec<PolicyDevice> = sqlx::query_as(account_access_sql!(
         "SELECT d.device_id,d.name,d.role,d.installation_id,d.credential_hash,d.revoked_at_micros, \
          d.session_id,d.last_seen_at_micros,d.addresses_json,d.addresses_at_micros FROM devices d \
@@ -307,14 +307,17 @@ pub async fn policy(
              UNION ALL SELECT controller_id FROM account_device_access WHERE ?2 AND NOT ?3 AND controlled_id=?1 \
          ) AND (?2 OR NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id)) ORDER BY d.device_id"
     ))
-    .bind(&own.device_id)
+    .bind(&authenticated.device_id)
     .bind(managed_by_account)
     .bind(own_role == InstanceRole::Controller)
     .fetch_all(&mut *tx)
     .await?;
     let mut peers = Vec::with_capacity(rows.len());
     for device in rows {
-        let peer_binding = binding_of(&device)?;
+        let peer_installation = device.installation_id.as_deref().ok_or_else(|| {
+            AppError::Internal(anyhow::anyhow!("policy row lost installation id"))
+        })?;
+        let peer_binding = binding_of(&device.device_id, peer_installation)?;
         let peer_credential = device.credential_hash.as_deref().ok_or_else(|| {
             AppError::Internal(anyhow::anyhow!("policy row lost peer credential"))
         })?;
