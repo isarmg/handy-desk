@@ -149,6 +149,35 @@ async fn unsuccessful_updates_are_reported_and_malformed_tokens_prevent_requests
 }
 
 #[tokio::test]
+async fn validates_sets_and_revokes_admission_leases() {
+    let fixture = Fixture::start(vec![
+        Exchange::get("/api/config", configuration()),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::post(
+            "/api/xscc/lease",
+            json!({"uuid": ID, "lease_ms": 5000}),
+            true,
+        ),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::post("/api/xscc/lease", json!({"uuid": ID, "lease_ms": 0}), true),
+        Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
+        Exchange::post("/api/xscc/lease", json!({"uuid": ID, "lease_ms": 1}), false),
+    ])
+    .await;
+    let mut admin = connect(fixture.address, fixture.certificate.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        admin.set_lease(ID, 5001).await,
+        Err(Error::LeaseDuration)
+    ));
+    admin.set_lease(ID, 5000).await.unwrap();
+    admin.set_lease(ID, 0).await.unwrap();
+    assert!(matches!(admin.set_lease(ID, 1).await, Err(Error::Rejected)));
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn redirects_and_oversized_responses_are_rejected() {
     let mut redirect = Exchange::get("/api/config", Value::Null);
     redirect.response = "HTTP/1.1 302 Found\r\nLocation: /welcome\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".into();
@@ -208,9 +237,17 @@ impl Exchange {
     }
 
     fn disable(status: bool) -> Self {
+        Self::post(
+            "/api/clients/update",
+            json!({ "uuid": ID, "enabled": false }),
+            status,
+        )
+    }
+
+    fn post(path: &'static str, request: Value, status: bool) -> Self {
         Self {
-            path: "/api/clients/update",
-            request: Some(json!({ "uuid": ID, "enabled": false })),
+            path,
+            request: Some(request),
             response: Self::response(json!({ "status": status })),
         }
     }
@@ -249,6 +286,7 @@ impl Fixture {
                 assert_eq!(line, format!("{method} {} HTTP/1.1\r\n", exchange.path));
                 let mut authorized = false;
                 let mut has_csrf = false;
+                let mut has_json_content_type = false;
                 let mut content_length = 0;
                 loop {
                     line.clear();
@@ -263,6 +301,9 @@ impl Fixture {
                                 value.trim() == "Basic Zml4dHVyZS1hZG1pbjpmaXh0dXJlLXBhc3N3b3Jk"
                         }
                         "x-csrf-token" => has_csrf = value.trim() == TOKEN,
+                        "content-type" => {
+                            has_json_content_type = value.trim() == "application/json"
+                        }
                         "content-length" => content_length = value.trim().parse().unwrap(),
                         _ => {}
                     }
@@ -270,6 +311,7 @@ impl Fixture {
                 assert!(authorized, "fixture did not receive its Basic credentials");
                 if let Some(expected) = exchange.request {
                     assert!(has_csrf, "mutation did not receive a Sunshine CSRF token");
+                    assert!(has_json_content_type, "mutation did not declare JSON");
                     let mut body = vec![0; content_length];
                     stream.read_exact(&mut body).await.unwrap();
                     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);

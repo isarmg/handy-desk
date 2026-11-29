@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 pub const SUNSHINE_VERSION: &str = "2026.914.233613";
 pub const MAX_PASSWORD_BYTES: usize = 4096;
+pub const MAX_LEASE_MS: u32 = 5_000;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +51,8 @@ pub enum Error {
     UpnpPolicy,
     #[error("Sunshine returned an invalid CSRF token")]
     Csrf,
+    #[error("Sunshine lease duration must be at most {MAX_LEASE_MS} ms")]
+    LeaseDuration,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -140,6 +143,26 @@ impl Admin {
 
     /// Disable this pairing. Sunshine also terminates active sessions for its certificate.
     pub async fn disable_client(&mut self, uuid: Uuid) -> Result<(), Error> {
+        self.post(
+            "/api/clients/update",
+            &DisableClient {
+                uuid,
+                enabled: false,
+            },
+        )
+        .await
+    }
+
+    /// Set an admission lease on patched Sunshine. A zero duration revokes the lease.
+    pub async fn set_lease(&mut self, uuid: Uuid, lease_ms: u32) -> Result<(), Error> {
+        if lease_ms > MAX_LEASE_MS {
+            return Err(Error::LeaseDuration);
+        }
+        self.post("/api/xscc/lease", &SetLease { uuid, lease_ms })
+            .await
+    }
+
+    async fn post<T: Serialize>(&mut self, path: &'static str, body: &T) -> Result<(), Error> {
         // Sunshine stores one CSRF token per username. Keep refresh and use serial per client.
         let token: CsrfToken = json(self.request(Method::GET, "/api/csrf-token")).await?;
         if token.csrf_token.len() != 32
@@ -153,12 +176,9 @@ impl Admin {
         let mut header = HeaderValue::from_str(&token.csrf_token).map_err(|_| Error::Csrf)?;
         header.set_sensitive(true);
         let status: Status = json(
-            self.request(Method::POST, "/api/clients/update")
+            self.request(Method::POST, path)
                 .header("X-CSRF-Token", header)
-                .json(&DisableClient {
-                    uuid,
-                    enabled: false,
-                }),
+                .json(body),
         )
         .await?;
         check_status(status.status)
@@ -205,6 +225,12 @@ struct CsrfToken {
 struct DisableClient {
     uuid: Uuid,
     enabled: bool,
+}
+
+#[derive(Serialize)]
+struct SetLease {
+    uuid: Uuid,
+    lease_ms: u32,
 }
 
 async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, Error> {

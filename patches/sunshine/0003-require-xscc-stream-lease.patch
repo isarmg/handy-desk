@@ -1,0 +1,438 @@
+diff --git a/src/confighttp.cpp b/src/confighttp.cpp
+index fb38d6f34fca71599484599d9d7b33d89c095c48..3918d71ec0072f1eb526d940c9a3977f75c178bc 100644
+--- a/src/confighttp.cpp
++++ b/src/confighttp.cpp
+@@ -1327,6 +1327,47 @@
+   }
+
+   /**
++   * @brief Update the managed stream lease for one paired client.
++   *
++   * @api_examples{/api/xscc/lease| POST| {"uuid":"<uuid>","lease_ms":5000}}
++   */
++  void setXsccLease(const resp_https_t &response, const req_https_t &request) {
++    if (!net::normalize_address(request->remote_endpoint().address()).is_loopback()) {
++      response->write(SimpleWeb::StatusCode::client_error_forbidden);
++      return;
++    }
++    if (!check_content_type(response, request, "application/json") ||
++        !authenticate(response, request) ||
++        !validate_csrf_token(response, request, get_client_id(request))) {
++      return;
++    }
++
++    try {
++      const auto body = nlohmann::json::parse(request->content);
++      const auto &uuid = body.at("uuid");
++      const auto &lease = body.at("lease_ms");
++      if (!uuid.is_string() || !lease.is_number_integer() ||
++          lease.get<std::uint64_t>() > static_cast<std::uint64_t>(nvhttp::MAX_XSCC_LEASE.count())) {
++        bad_request(response, request, "Expected a client UUID and an integer lease_ms from 0 to 5000");
++        return;
++      }
++
++      const auto &client = uuid.get_ref<const std::string &>();
++      const auto lifetime = std::chrono::milliseconds {lease.get<std::int64_t>()};
++      const bool updated = nvhttp::set_stream_lease(client, lifetime);
++      if (updated && lifetime == std::chrono::milliseconds::zero()) {
++        const auto cert = nvhttp::get_cert_by_uuid(client);
++        if (!cert.empty()) {
++          rtsp_stream::terminate_sessions_by_cert(cert);
++        }
++      }
++      send_response(response, nlohmann::json {{"status", updated}});
++    } catch (const nlohmann::json::exception &) {
++      bad_request(response, request, "Invalid XSCC stream lease");
++    }
++  }
++
++  /**
+    * @brief Unpair a client.
+    * @param response The HTTP response object.
+    * @param request The HTTP request object.
+@@ -2365,6 +2406,7 @@
+     server.resource["^/api/clients/unpair$"]["POST"] = unpair;
+     server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
+     server.resource["^/api/clients/update$"]["POST"] = updateClient;
++    server.resource["^/api/xscc/lease$"]["POST"] = setXsccLease;
+     server.resource["^/api/config$"]["GET"] = getConfig;
+     server.resource["^/api/config$"]["POST"] = saveConfig;
+     server.resource["^/api/configLocale$"]["GET"] = getLocale;
+diff --git a/src/confighttp.h b/src/confighttp.h
+index 49c703987a19ffcb03c2dc86fbdb6dc7be435612..0c8fd78c0c0021a64e7653ba03116fc88968f819 100644
+--- a/src/confighttp.h
++++ b/src/confighttp.h
+@@ -77,6 +77,9 @@
+   void browseDirectory(const resp_https_t &response, const req_https_t &request);
+   void getLocale(const resp_https_t &response, const req_https_t &request);
+   void getCSRFToken(const resp_https_t &response, const req_https_t &request);
++
++  /// Update a paired client's managed streaming lease over loopback HTTPS.
++  void setXsccLease(const resp_https_t &response, const req_https_t &request);
+
+   /**
+    * @brief List authenticated pairing requests awaiting operator approval.
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 5e349f9ca69665170b54f46f4dd67c8679812e86..08188cb7accc07aab25c8db0bd711b55716f11b7 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -368,6 +368,10 @@
+     std::string certificate;
+     std::string name;
+     std::shared_ptr<const rtsp_stream::client_authorization_t> authorization;
++
++    bool authorized() const {
++      return authorization && authorization->valid();
++    }
+   };
+
+   std::optional<stream_client_t> verified_stream_client(crypto::x509_t certificate) {
+@@ -385,9 +389,6 @@
+     const auto client = std::ranges::find(client_root.named_devices, pem, &named_cert_t::cert);
+     if (client == client_root.named_devices.end()) {
+       return {};
+-    }
+-    if (!client->stream_authorization) {
+-      client->stream_authorization = std::make_shared<rtsp_stream::client_authorization_t>();
+     }
+     return stream_client_t {std::move(pem), client->name, client->stream_authorization};
+   }
+@@ -1409,7 +1410,7 @@
+     });
+
+     auto client = verified_stream_client(request);
+-    if (!client) {
++    if (!client || !client->authorized()) {
+       tree.put("root.gamesession", 0);
+       tree.put("root.<xmlattr>.status_code", 401);
+       return;
+@@ -1543,7 +1544,7 @@
+     });
+
+     auto client = verified_stream_client(request);
+-    if (!client) {
++    if (!client || !client->authorized()) {
+       tree.put("root.resume", 0);
+       tree.put("root.<xmlattr>.status_code", 401);
+       return;
+@@ -1851,6 +1852,30 @@
+     return false;
+   }
+
++  bool set_stream_lease(const std::string_view uuid, std::chrono::milliseconds lifetime) {
++    if (lifetime < 0ms || lifetime > MAX_XSCC_LEASE) {
++      return false;
++    }
++
++    std::lock_guard lock {client_auth_mutex()};
++    const auto client = std::ranges::find(client_root.named_devices, uuid, &named_cert_t::uuid);
++    if (client == client_root.named_devices.end()) {
++      return false;
++    }
++    if (lifetime == 0ms) {
++      client->revoke_streams();
++      return true;
++    }
++    auto certificate = crypto::x509(client->cert);
++    if (!certificate || verify_client_certificate(certificate.get())) {
++      return false;
++    }
++    if (!client->stream_authorization || !client->stream_authorization->renew(lifetime)) {
++      client->stream_authorization = std::make_shared<rtsp_stream::client_authorization_t>(lifetime);
++    }
++    return true;
++  }
++
+   /**
+    * @brief Get cert by UUID.
+    */
+diff --git a/src/nvhttp.h b/src/nvhttp.h
+index a754bff0d91f5220177031843ba54e9ba57b0deb..cd8e4bb67dfff5bac9b3dc795f33f844b32903be 100644
+--- a/src/nvhttp.h
++++ b/src/nvhttp.h
+@@ -74,6 +74,8 @@
+    * @brief Lifetime of an incomplete pairing session.
+    */
+   constexpr auto PAIRING_SESSION_TIMEOUT = std::chrono::minutes {5};
++
++  constexpr auto MAX_XSCC_LEASE = std::chrono::milliseconds {5000};
+
+   /**
+    * @brief Start the nvhttp server.
+@@ -341,6 +343,9 @@
+    * @return true if the client was found and updated.
+    */
+   bool set_client_enabled(std::string_view uuid, bool enabled);
++
++  /// Update a paired client's in-memory XSCC stream lease. Zero revokes it.
++  bool set_stream_lease(std::string_view uuid, std::chrono::milliseconds lifetime);
+   /**
+    * @brief Get cert by UUID.
+    *
+diff --git a/src/rtsp.cpp b/src/rtsp.cpp
+index 6f1246088e87a8e5119e4223ed3704c898128000..c6b15f1277357beae315255fcbf1c582dbc9d042 100644
+--- a/src/rtsp.cpp
++++ b/src/rtsp.cpp
+@@ -13,8 +13,8 @@
+ #include <array>
+ #include <cctype>
+ #include <format>
++#include <map>
+ #include <mutex>
+-#include <set>
+ #include <unordered_map>
+ #include <utility>
+
+@@ -651,7 +651,7 @@
+
+     /**
+      * @brief Clear launch sessions.
+-     * @param all If true, clear all sessions. Otherwise, only clear timed out and stopped sessions.
++   * @param all If true, clear all sessions. Otherwise, clear expired and stopped sessions.
+      * @examples
+      * clear(false);
+      * @examples_end
+@@ -660,11 +660,14 @@
+       auto lg = _session_slots.lock();
+
+       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
+-        auto &slot = *(*i);
+-        if (all || stream::session::state(slot) == stream::session::state_e::STOPPING) {
++        auto &slot = *i->first;
++        const bool expired = !i->second->lock_activation().owns_lock();
++        if (all || expired || stream::session::state(slot) == stream::session::state_e::STOPPING) {
+           stream::session::stop(slot);
+           stream::session::join(slot);
+-
++          if (expired) {
++            input::terminate_gamepads(stream::session::client_cert(slot));
++          }
+           i = _session_slots->erase(i);
+         } else {
+           i++;
+@@ -689,7 +692,7 @@
+         }
+       }
+       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
+-        auto &slot = *(*i);
++        auto &slot = *i->first;
+         if (stream::session::client_cert(slot) == cert) {
+           stream::session::stop(slot);
+           stream::session::join(slot);
+@@ -712,13 +715,19 @@
+         return start_result::unauthorized;
+       }
+       const auto activation_lock = launch.client_authorization->lock_activation();
+-      if (!launch.authorized()) {
++      if (!activation_lock.owns_lock()) {
+         return start_result::unauthorized;
+       }
+       if (stream::session::start(*session, address)) {
+         return start_result::failed;
+       }
+-      _session_slots->emplace(session);
++      if (!launch.authorized()) {
++        stream::session::stop(*session);
++        stream::session::join(*session);
++        input::terminate_gamepads(launch.client_cert);
++        return start_result::unauthorized;
++      }
++      _session_slots->emplace(session, launch.client_authorization);
+       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
+       return start_result::started;
+     }
+@@ -748,7 +757,7 @@
+   private:
+     std::unordered_map<std::string_view, cmd_func_t> _map_cmd_cb;
+
+-    sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
++    sync_util::sync_t<std::map<std::shared_ptr<stream::session_t>, std::shared_ptr<const client_authorization_t>>> _session_slots;
+
+     boost::asio::io_context io_context;
+     tcp::acceptor acceptor {io_context};
+diff --git a/src/rtsp.h b/src/rtsp.h
+index 8c7af5bc9cba1168401c72d1d362e6b49f782459..574d35a36ac68ea066a3f54f890496e5e04399c9 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -6,6 +6,7 @@
+
+ // standard includes
+ #include <atomic>
++#include <chrono>
+ #include <mutex>
+
+ // local includes
+@@ -15,25 +16,46 @@
+ namespace rtsp_stream {
+   constexpr auto RTSP_SETUP_PORT = 21;  ///< GameStream base-port offset used for the RTSP setup listener.
+
+-  /// One enabled pairing generation shared by the launch and its owner.
++  /// One XSCC lease generation shared by the launch and its owner.
+   class client_authorization_t {
++    using clock = std::chrono::steady_clock;
++    using ticks = clock::duration::rep;
++
+   public:
++    explicit client_authorization_t(std::chrono::milliseconds lifetime):
++        expires_at((clock::now() + lifetime).time_since_epoch().count()) {}
++
+     bool valid() const {
+-      return enabled.load(std::memory_order_acquire);
++      const auto deadline = expires_at.load(std::memory_order_acquire);
++      return clock::now().time_since_epoch().count() < deadline;
+     }
+
+     std::unique_lock<std::mutex> lock_activation() const {
+-      return std::unique_lock {activation_mutex};
++      std::unique_lock lock {activation_mutex};
++      if (!valid()) {
++        lock.unlock();
++      }
++      return lock;
++    }
++
++    bool renew(std::chrono::milliseconds lifetime) {
++      std::lock_guard lock {activation_mutex};
++      const auto now = clock::now();
++      if (now.time_since_epoch().count() >= expires_at.load(std::memory_order_relaxed)) {
++        return false;
++      }
++      expires_at.store((now + lifetime).time_since_epoch().count(), std::memory_order_release);
++      return true;
+     }
+
+     void revoke() {
+-      const auto lock = lock_activation();
+-      enabled.store(false, std::memory_order_release);
++      std::lock_guard lock {activation_mutex};
++      expires_at.store(clock::time_point::min().time_since_epoch().count(), std::memory_order_release);
+     }
+
+   private:
+     mutable std::mutex activation_mutex;
+-    std::atomic_bool enabled {true};
++    std::atomic<ticks> expires_at;
+   };
+
+   /**
+diff --git a/tests/unit/test_confighttp.cpp b/tests/unit/test_confighttp.cpp
+index 29e5529aba4e278c3a795714d980d1d0b02e2f16..d2a47d6b03acec31fd341de81bab2b8c3e81fecf 100644
+--- a/tests/unit/test_confighttp.cpp
++++ b/tests/unit/test_confighttp.cpp
+@@ -331,6 +331,7 @@
+     server->resource["^/pairing-test$"]["DELETE"] = confighttp::cancelPairing;
+     server->resource["^/pairing-test$"]["GET"] = confighttp::getPendingPairings;
+     server->resource["^/pairing-test$"]["POST"] = confighttp::savePin;
++    server->resource["^/api/xscc/lease$"]["POST"] = confighttp::setXsccLease;
+     server->resource["^/portal-token-reset-test$"]["POST"] = confighttp::resetPortalToken;
+
+     // Start server
+@@ -571,6 +572,27 @@
+     headers
+   );
+   EXPECT_EQ(delete_response->status_code, "401 Unauthorized");
++}
++
++TEST_F(ConfigHttpTest, XsccLeaseRequiresAuthenticatedRequestsAndBoundedIntegerLifetime) {
++  const auto path = "/api/xscc/lease";
++  const auto valid = R"({"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":5000})";
++  SimpleWeb::CaseInsensitiveMultimap headers;
++  headers.emplace("Content-Type", "application/json");
++  EXPECT_EQ(client->request("POST", path, valid, headers)->status_code, "401 Unauthorized");
++
++  headers.emplace("Authorization", create_auth_header("testuser", "testpass"));
++  headers.emplace("Origin", "https://example.invalid");
++  EXPECT_EQ(client->request("POST", path, valid, headers)->status_code, "400 Bad Request");
++  headers.erase("Origin");
++  for (const auto duration : {"-1", "5001", "1.5", "true", "18446744073709551615"}) {
++    const auto body = std::format(R"({{"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":{}}})", duration);
++    EXPECT_EQ(client->request("POST", path, body, headers)->status_code, "400 Bad Request");
++  }
++
++  const auto response = client->request("POST", path, valid, headers);
++  ASSERT_EQ(response->status_code, "200 OK");
++  EXPECT_FALSE(nlohmann::json::parse(response->content.string()).at("status").get<bool>());
+ }
+
+ TEST_F(ConfigHttpTest, PairingMutationsRejectCrossOriginRestRequestsWithoutCsrfToken) {
+diff --git a/tests/unit/test_nvhttp_client_auth.cpp b/tests/unit/test_nvhttp_client_auth.cpp
+index 3397b6f57ffc069ad481f9980523589992ee0a0e..a32e7f4316ea62d4dbe67d5fad5b311fb1323cc4 100644
+--- a/tests/unit/test_nvhttp_client_auth.cpp
++++ b/tests/unit/test_nvhttp_client_auth.cpp
+@@ -8,6 +8,7 @@
+
+ // standard includes
+ #include <atomic>
++#include <chrono>
+ #include <filesystem>
+ #include <thread>
+ #include <vector>
+@@ -18,6 +19,7 @@
+ #include <src/rtsp.h>
+
+ namespace fs = std::filesystem;
++using namespace std::chrono_literals;
+
+ /**
+  * @brief Isolate paired-client authorization tests from the user's Sunshine state.
+@@ -144,8 +146,11 @@
+   const auto first = test_utils::certificates::generate_ca_credentials("first client");
+   const auto second = test_utils::certificates::generate_ca_credentials("second client");
+   const auto first_uuid = nvhttp::test_support::add_client("first", first.x509, true);
++  const auto second_uuid = nvhttp::test_support::add_client("second", second.x509, true);
+   ASSERT_FALSE(first_uuid.empty());
+-  ASSERT_FALSE(nvhttp::test_support::add_client("second", second.x509, true).empty());
++  ASSERT_FALSE(second_uuid.empty());
++  ASSERT_TRUE(nvhttp::set_stream_lease(first_uuid, 5000ms));
++  ASSERT_TRUE(nvhttp::set_stream_lease(second_uuid, 5000ms));
+
+   auto pending = std::make_shared<rtsp_stream::launch_session_t>();
+   pending->id = 1;
+@@ -154,9 +159,12 @@
+   ASSERT_TRUE(rtsp_stream::launch_session_raise(pending));
+   ASSERT_TRUE(nvhttp::set_client_enabled(first_uuid, false));
+   EXPECT_FALSE(pending->authorized());
++  EXPECT_FALSE(nvhttp::set_stream_lease(first_uuid, 5000ms));
+   ASSERT_TRUE(nvhttp::set_client_enabled(first_uuid, true));
+   EXPECT_FALSE(pending->authorized());
+   EXPECT_FALSE(rtsp_stream::launch_session_raise(pending));
++  EXPECT_FALSE(nvhttp::test_support::stream_authorization(first.x509));
++  ASSERT_TRUE(nvhttp::set_stream_lease(first_uuid, 5000ms));
+   EXPECT_NE(nvhttp::test_support::stream_authorization(first.x509), pending->client_authorization);
+
+   auto other = std::make_shared<rtsp_stream::launch_session_t>();
+@@ -168,6 +176,34 @@
+   EXPECT_TRUE(rtsp_stream::has_sessions());
+   EXPECT_TRUE(rtsp_stream::terminate_sessions_by_cert(second.x509));
+   EXPECT_FALSE(rtsp_stream::has_sessions());
++}
++
++TEST_F(ClientAuthorizationTest, XsccLeaseExpiresWithoutRestoringAuthorityFromPairing) {
++  const auto client = test_utils::certificates::generate_ca_credentials();
++  const auto uuid = nvhttp::test_support::add_client("managed client", client.x509, true);
++  ASSERT_FALSE(uuid.empty());
++  ASSERT_TRUE(nvhttp::test_support::authorize_client_certificate(client.x509));
++  EXPECT_FALSE(nvhttp::test_support::stream_authorization(client.x509));
++
++  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, 1ms));
++  const auto expired = nvhttp::test_support::stream_authorization(client.x509);
++  ASSERT_TRUE(expired);
++  std::this_thread::sleep_for(10ms);
++  EXPECT_FALSE(expired->valid());
++  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, 5000ms));
++  const auto renewed = nvhttp::test_support::stream_authorization(client.x509);
++  ASSERT_TRUE(renewed);
++  EXPECT_TRUE(renewed->valid());
++  EXPECT_NE(renewed, expired);
++  EXPECT_FALSE(expired->valid());
++
++  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, 0ms));
++  EXPECT_FALSE(renewed->valid());
++  EXPECT_FALSE(nvhttp::test_support::stream_authorization(client.x509));
++  ASSERT_TRUE(nvhttp::set_stream_lease(uuid, 5000ms));
++  nvhttp::test_support::reload_client_state();
++  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(client.x509));
++  EXPECT_FALSE(nvhttp::test_support::stream_authorization(client.x509));
+ }
+
+ TEST_F(ClientAuthorizationTest, ConcurrentStateChangesRemainConsistent) {

@@ -70,5 +70,6 @@ jobs:
           test "$(git -C "$sunshine" rev-parse HEAD)" = '63d35f702ee9e362e43263742981836ec0710384'
           test "$(git -C "$simple_web" rev-parse HEAD)" = '546895a93a29062bb178367b46c7afb72da9881e'
           test "$(git -C "$sunshine" rev-parse HEAD:third-party/Simple-Web-Server)" = "$(git -C "$simple_web" rev-parse HEAD)"
-          git -C "$simple_web" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0001-simple-web-server-request-socket.patch"
-          git -C "$sunshine" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0002-bind-streams-to-verified-tls-peer.patch"
+          git -C "$simple_web" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0001-simple-web-server-request-socket.patch"
+          git -C "$sunshine" apply --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0002-bind-streams-to-verified-tls-peer.patch"
+          git -C "$sunshine" apply --check --whitespace=error-all "$GITHUB_WORKSPACE/patches/sunshine/0003-require-xscc-stream-lease.patch"
