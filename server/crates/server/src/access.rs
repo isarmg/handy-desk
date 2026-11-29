@@ -179,35 +179,6 @@ async fn account_owned(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<
     )
 }
 
-/// A report can affect only the authenticated, still-current controlled session.
-pub async fn report_addresses(
-    pool: &SqlitePool,
-    binding: &Binding,
-    session: &str,
-    addresses: &[HostAddress],
-) -> AppResult<()> {
-    validate_addresses(addresses).map_err(|_| {
-        AppError::BadRequest("主机地址必须是有效的 IP/域名和非零端口，最多四个且不能重复".into())
-    })?;
-    let role: String = sqlx::query_scalar("SELECT role FROM devices WHERE device_id=?")
-        .bind(binding.device_id.to_string())
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
-    if stored_role(&role)? == InstanceRole::Controller {
-        if !addresses.is_empty() {
-            return Err(AppError::BadRequest("控制端不能上报被控地址".into()));
-        }
-        return Ok(());
-    }
-    let changed = sqlx::query("UPDATE devices SET addresses_json=?,addresses_at_micros=? WHERE device_id=? AND installation_id=? AND session_id=? AND revoked_at_micros IS NULL")
-        .bind(serde_json::to_string(addresses).map_err(|e| AppError::Internal(e.into()))?).bind(db::now_micros()?).bind(binding.device_id.to_string()).bind(binding.installation_id.to_string()).bind(session).execute(pool).await?.rows_affected();
-    if changed != 1 {
-        return Err(AppError::Unauthorized);
-    }
-    Ok(())
-}
-
 /// Persist one validated heartbeat atomically, fencing superseded or revoked sessions.
 /// The role and backend were checked against immutable instance fields at Hello.
 pub(crate) async fn record_heartbeat(

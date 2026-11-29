@@ -351,11 +351,16 @@ async fn serve_client(
             }
             _=async {tokio::select!{_=poll.tick()=>{},_=wake.notified()=>{}}}=>{
                 if last_seen.elapsed()>Duration::from_micros(db::SESSION_FRESH_WINDOW_MICROS as u64)||(pending.is_some()&&dispatched.elapsed()>Duration::from_secs(110)){return Err(AppError::Unauthorized);}
-                if !db::current_session(&state.pool, binding, session).await? {
-                    let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
-                    return Err(AppError::Unauthorized);
-                }
-                send(&mut socket,ManagerMessage::AccessPolicy{policy:Box::new(crate::access::policy(&state.pool, &state.secrets,&policy_identity,Some(session)).await?)}).await?;
+                let policy = match crate::access::policy(
+                    &state.pool, &state.secrets, &policy_identity, Some(session),
+                ).await {
+                    Err(AppError::Unauthorized) => {
+                        let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
+                        return Err(AppError::Unauthorized);
+                    }
+                    result => result?,
+                };
+                send(&mut socket, ManagerMessage::AccessPolicy { policy: Box::new(policy) }).await?;
                 if pending.is_none(){
                     let (operation,mode)=if let Some(unknown)=state.operations.uncertain(&id, &binding.installation_id).await?{
                         if inspected.insert(unknown.operation.operation_id.clone()) {

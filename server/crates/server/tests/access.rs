@@ -269,14 +269,6 @@ async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
         .unwrap();
     let host_device = db::get_device(&pool, &host).await.unwrap();
     let binding = db::binding(&pool, &host_device).await.unwrap();
-    sqlx::query(
-        "UPDATE devices SET session_id='host-session',last_seen_at_micros=? WHERE device_id=?",
-    )
-    .bind(db::now_micros().unwrap())
-    .bind(&host)
-    .execute(&pool)
-    .await
-    .unwrap();
     let addresses = vec![
         HostAddress {
             host: "host.example.com".into(),
@@ -287,30 +279,22 @@ async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
             port: 21118,
         },
     ];
-    assert!(
-        access::report_addresses(&pool, &binding, "superseded", &addresses)
-            .await
-            .is_err()
-    );
-    access::report_addresses(&pool, &binding, "host-session", &addresses)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE devices SET session_id='host-session',last_seen_at_micros=?1, \
+         addresses_at_micros=?1,addresses_json=?2 WHERE device_id=?3",
+    )
+    .bind(db::now_micros().unwrap())
+    .bind(serde_json::to_string(&addresses).unwrap())
+    .bind(&host)
+    .execute(&pool)
+    .await
+    .unwrap();
     let policy = access::policy(&pool, &SecretBox::new("test", [7; 32]).unwrap(), &own, None)
         .await
         .unwrap();
     assert_eq!(policy.peers.len(), 1);
     assert_eq!(policy.peers[0].binding, binding);
     assert_eq!(policy.peers[0].addresses, addresses);
-    assert!(
-        access::report_addresses(
-            &pool,
-            &db::binding(&pool, &own).await.unwrap(),
-            "controller-session",
-            &addresses
-        )
-        .await
-        .is_err()
-    );
     let host_policy = access::policy(
         &pool,
         &SecretBox::new("test", [7; 32]).unwrap(),
@@ -336,18 +320,6 @@ async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
             .await
             .unwrap()
             .peers[0]
-            .addresses
-            .is_empty()
-    );
-    access::report_addresses(&pool, &binding, "host-session", &[])
-        .await
-        .unwrap();
-    assert!(
-        db::get_device(&pool, &host)
-            .await
-            .unwrap()
-            .view(db::now_micros().unwrap())
-            .unwrap()
             .addresses
             .is_empty()
     );

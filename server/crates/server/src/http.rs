@@ -1515,14 +1515,19 @@ mod tests {
                     }
                 }
             }
+            db::revoke(&pool, &controller.device.id, "admin").await.unwrap();
+            sockets[0].send(Frame::Ping(b"revoked".to_vec().into())).await.unwrap();
             db::revoke(&pool, &host.device.id, "admin").await.unwrap();
-            sockets[1].send(Frame::Ping(b"revoked".to_vec().into())).await.unwrap();
-            loop {
-                if let Frame::Text(text) = sockets[1].next().await.unwrap().unwrap()
-                    && matches!(serde_json::from_str::<ManagerMessage>(&text).unwrap(), ManagerMessage::Revoked {}) {
-                    break;
+            timeout(Duration::from_secs(6), async {
+                for socket in &mut sockets {
+                    loop {
+                        if let Frame::Text(text) = socket.next().await.unwrap().unwrap()
+                            && matches!(serde_json::from_str::<ManagerMessage>(&text).unwrap(), ManagerMessage::Revoked {}) {
+                            break;
+                        }
+                    }
                 }
-            }
+            }).await.expect("an idle revoked host must be notified on the next refresh");
             server.abort();
             let _ = server.await;
         })
