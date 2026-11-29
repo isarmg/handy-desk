@@ -3,7 +3,7 @@ use base::direct_transport::udp_media::{
 };
 use std::{
     collections::{BTreeMap, VecDeque},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const MAX_TRACKED_FRAGMENTS: usize = 128;
@@ -107,6 +107,7 @@ mod tests {
         AuthenticatedPacket, DatagramReceiver, DatagramSender, Direction, MediaKind, Reassembler,
         SessionId, DEFAULT_MTU,
     };
+    use std::time::Duration;
 
     #[test]
     fn retransmitting_the_missing_delta_fragment_completes_the_original_frame() {

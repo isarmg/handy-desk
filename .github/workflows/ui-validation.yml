@@ -35,7 +35,7 @@ jobs:
       - name: Formatting
         run: cargo fmt --manifest-path apps/desktop/Cargo.toml -- --check
       - name: Compile and lint actual prototype
-        run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --no-default-features --all-targets -- -D warnings
       - name: Shared native UI tests
         run: cargo test --locked -p xscc-native-ui
       - name: Wayland frame lifecycle unit regressions
@@ -46,9 +46,9 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'Wayland frame and client regressions did not run' >&2; exit 1; }
       - name: Wire input tests
-        run: cargo test --locked --manifest-path apps/desktop/Cargo.toml
+        run: cargo test --locked --manifest-path apps/desktop/Cargo.toml --no-default-features
       - name: Build executable
-        run: cargo build --locked --manifest-path apps/desktop/Cargo.toml
+        run: cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features
       - name: Set up repository native codec build
         if: runner.os == 'Linux'
         env:
@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-no-default-features --x-install-root="$VCPKG_ROOT/installed"
-          cargo build --locked --manifest-path apps/desktop/Cargo.toml --features xscc-codec
+          cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features --features xscc-codec
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.framework }}-${{ matrix.os }}

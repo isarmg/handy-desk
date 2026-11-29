@@ -12,12 +12,12 @@ mod video_send_queue;
 use crate::client::PendingAssociation;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::delta_repair::DeltaRepairs;
-#[cfg(debug_assertions)]
-use crate::video_receive_metrics::VideoReceiveMetrics;
 #[cfg(test)]
 use crate::host as udp_host;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::host::{HostSession, PathStatus};
+#[cfg(debug_assertions)]
+use crate::video_receive_metrics::VideoReceiveMetrics;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use base::direct_transport::udp_media::{KeyframeCache, Pacer, SendDecision};
 use base::{
@@ -213,7 +213,10 @@ impl SessionTransport {
     pub async fn offer_host(&mut self) -> ResultType<Option<UdpMediaOffer>> {
         self.offer_host_with_fec(false).await
     }
-    pub async fn offer_host_with_fec(&mut self, video_fec: bool) -> ResultType<Option<UdpMediaOffer>> {
+    pub async fn offer_host_with_fec(
+        &mut self,
+        video_fec: bool,
+    ) -> ResultType<Option<UdpMediaOffer>> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = video_fec;
@@ -1109,7 +1112,11 @@ impl HybridTransport {
         loop {
             self.check()?;
             let now = Instant::now();
-            let reorder_due = self.receiving.values().filter_map(|stream| stream.reorder_due(now)).min();
+            let reorder_due = self
+                .receiving
+                .values()
+                .filter_map(|stream| stream.reorder_due(now))
+                .min();
             tokio::select! {
                 biased;
                 changed = self.failure.changed() => { changed.context("UDP session workers stopped")?; self.check()?; }
@@ -1173,7 +1180,8 @@ impl HybridTransport {
         let Some(state) = self.receiving.get(&key) else {
             return Ok(None);
         };
-        if metadata.epoch != state.epoch || state.last.is_some_and(|(id, _)| metadata.frame_id <= id)
+        if metadata.epoch != state.epoch
+            || state.last.is_some_and(|(id, _)| metadata.frame_id <= id)
         {
             #[cfg(debug_assertions)]
             if metadata.kind == MediaKind::Video {
@@ -1200,7 +1208,10 @@ impl HybridTransport {
             return Ok(None);
         }
         let hold = gap && self.has_reorder_space(frame.payload.len());
-        let state = self.receiving.get_mut(&key).expect("invariant: receiving stream");
+        let state = self
+            .receiving
+            .get_mut(&key)
+            .expect("invariant: receiving stream");
         if hold {
             state.held.insert(metadata.frame_id, (frame, now));
             return Ok(None);
@@ -1224,7 +1235,9 @@ impl HybridTransport {
                         Duration::from_secs(1),
                         info,
                         "client_udp_video_reference_ready display={} epoch={} frame={}",
-                        metadata.display_id, metadata.epoch, metadata.frame_id
+                        metadata.display_id,
+                        metadata.epoch,
+                        metadata.frame_id
                     );
                 }
                 state.needs_keyframe = false;
@@ -1239,7 +1252,9 @@ impl HybridTransport {
                     Duration::from_secs(1),
                     info,
                     "client_udp_video_gap_recovered display={} epoch={} frame={}",
-                    metadata.display_id, metadata.epoch, metadata.frame_id
+                    metadata.display_id,
+                    metadata.epoch,
+                    metadata.frame_id
                 );
             }
             state.recovery_requested = false;
@@ -1256,10 +1271,13 @@ impl HybridTransport {
     }
 
     fn has_reorder_space(&self, size: usize) -> bool {
-        let (frames, bytes) = self.receiving.values().flat_map(|state| state.held.values()).fold(
-            (0, size),
-            |(count, bytes), (frame, _)| (count + 1, bytes + frame.payload.len()),
-        );
+        let (frames, bytes) = self
+            .receiving
+            .values()
+            .flat_map(|state| state.held.values())
+            .fold((0, size), |(count, bytes), (frame, _)| {
+                (count + 1, bytes + frame.payload.len())
+            });
         frames < VIDEO_REORDER_FRAMES && bytes <= media::MAX_VIDEO_FRAME
     }
 
@@ -1284,12 +1302,16 @@ impl HybridTransport {
                 return Ok(Some(bytes));
             }
         }
-        let Some(stream) = self.receiving.values_mut().find(|stream| {
-            stream.reorder_due(now).is_some_and(|due| due <= now)
-        }) else {
+        let Some(stream) = self
+            .receiving
+            .values_mut()
+            .find(|stream| stream.reorder_due(now).is_some_and(|due| due <= now))
+        else {
             return Ok(None);
         };
-        let started = stream.gap_started().expect("invariant: reordered frame due");
+        let started = stream
+            .gap_started()
+            .expect("invariant: reordered frame due");
         let (_, (frame, _)) = stream
             .held
             .first_key_value()
@@ -1299,7 +1321,9 @@ impl HybridTransport {
             // Keep the chain while an in-flight repair can finish.
             stream.recovery_requested = true;
             let missing = FrameMetadata {
-                frame_id: stream.expected().expect("invariant: delta gap has a reference"),
+                frame_id: stream
+                    .expected()
+                    .expect("invariant: delta gap has a reference"),
                 ..first
             };
             #[cfg(debug_assertions)]
@@ -1321,7 +1345,10 @@ impl HybridTransport {
             "client_udp_video_order_gap reason=reorder_timeout display={} epoch={} expected={:?} next={} discarded={}",
             first.display_id, first.epoch, stream.expected(), first.frame_id, stream.held.len()
         );
-        let gap = stream.held.last_key_value().map_or(first, |(_, (latest, _))| latest.metadata);
+        let gap = stream
+            .held
+            .last_key_value()
+            .map_or(first, |(_, (latest, _))| latest.metadata);
         stream.held.clear();
         stream.needs_keyframe = true;
         self.request_gap_recovery(gap, now)?;
@@ -1329,7 +1356,12 @@ impl HybridTransport {
     }
 
     fn request_gap_recovery(&self, metadata: FrameMetadata, now: Instant) -> ResultType<()> {
-        if self.video_recovery.lock().unwrap().request(metadata, false, now) {
+        if self
+            .video_recovery
+            .lock()
+            .unwrap()
+            .request(metadata, false, now)
+        {
             request_refresh(&self.writer, metadata.display_id)?;
         }
         Ok(())
@@ -1436,13 +1468,11 @@ mod tests {
             match bind(listener.local_addr().unwrap().port()) {
                 Ok(media) => return (client, host, listener, media),
                 Err(error)
-                    if error
-                        .downcast_ref::<io::Error>()
-                        .is_some_and(|error| {
-                            error.kind() == io::ErrorKind::AddrInUse
+                    if error.downcast_ref::<io::Error>().is_some_and(|error| {
+                        error.kind() == io::ErrorKind::AddrInUse
                                 // Windows may exclude a port for UDP alone and report WSAEACCES.
                                 || (cfg!(windows) && error.raw_os_error() == Some(10013))
-                        }) => {}
+                    }) => {}
                 Err(error) => panic!("cannot reserve TCP/UDP test endpoints: {error:#}"),
             }
         }
@@ -1695,7 +1725,9 @@ mod tests {
 
         let mut second_display = video(true, 128);
         second_display.mut_video_frame().display = 1;
-        producer.send_video(Arc::new(second_display.clone())).unwrap();
+        producer
+            .send_video(Arc::new(second_display.clone()))
+            .unwrap();
         let mut second_delta = video(false, 64);
         second_delta.mut_video_frame().display = 1;
         let second_delta = Arc::new(second_delta);
@@ -2241,16 +2273,28 @@ mod tests {
         let delta = timeout(Duration::from_secs(5), async {
             loop {
                 let bytes = pending.socket.recv(&mut packet).await.unwrap();
-                match pending.receiver.open(&packet[..bytes], Instant::now()).unwrap() {
+                match pending
+                    .receiver
+                    .open(&packet[..bytes], Instant::now())
+                    .unwrap()
+                {
                     AuthenticatedPacket::Fragment(fragment) => break fragment,
-                    AuthenticatedPacket::Probe { kind: ProbeKind::Challenge, token } => {
-                        let response = pending.sender.seal_probe(ProbeKind::Response, token).unwrap();
+                    AuthenticatedPacket::Probe {
+                        kind: ProbeKind::Challenge,
+                        token,
+                    } => {
+                        let response = pending
+                            .sender
+                            .seal_probe(ProbeKind::Response, token)
+                            .unwrap();
                         pending.socket.send(&response.bytes).await.unwrap();
                     }
                     _ => {}
                 }
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert!(!delta.descriptor.metadata.keyframe);
         assert_eq!(delta.index, 0);
         let nack = KeyframeNack {
@@ -2378,8 +2422,9 @@ mod tests {
                 .unwrap();
             let stale = session.writer();
             let mut status = session.ready();
-            let mut host =
-                SessionTransport::Hybrid(Box::new(HybridTransport::host(host, session, false).unwrap()));
+            let mut host = SessionTransport::Hybrid(Box::new(
+                HybridTransport::host(host, session, false).unwrap(),
+            ));
             if mode == 1 {
                 host.revoke_media();
             }
@@ -2783,7 +2828,8 @@ async fn recovery(
     #[cfg(debug_assertions)]
     {
         video_metrics.window.expired_video_assemblies += outcome.expired_video.assemblies;
-        video_metrics.window.expired_missing_video_fragments += outcome.expired_video.missing_fragments;
+        video_metrics.window.expired_missing_video_fragments +=
+            outcome.expired_video.missing_fragments;
         video_metrics.window.expired_video_sent_notices += outcome.expired_video.sent_notices;
         video_metrics.window.fec_recovered_fragments += outcome.fec_recovered_fragments;
     }
@@ -3217,7 +3263,9 @@ impl VideoSendMetrics {
         self.feedback_reports += 1;
         self.congestion_reductions += u32::from(window_reduced);
         if let Some(previous) = self.last_feedback.replace(now) {
-            self.max_feedback_gap = self.max_feedback_gap.max(now.saturating_duration_since(previous));
+            self.max_feedback_gap = self
+                .max_feedback_gap
+                .max(now.saturating_duration_since(previous));
         }
     }
 

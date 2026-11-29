@@ -1,4 +1,8 @@
 //! XSCS owns instance identities and ACLs; browser credentials stay in this process.
+use device_management::{
+    host::{HostError, RustDeskHost},
+    protocol::{Backend, DiagnosticSnapshot, ExecutionMode, IntegrationState},
+};
 use rand::{TryRng, rngs::SysRng};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -15,10 +19,6 @@ use subtle::ConstantTimeEq;
 use tokio::{
     sync::{Mutex, watch},
     task::JoinHandle,
-};
-use device_management::{
-    host::{HostError, RustDeskHost},
-    protocol::{Backend, DiagnosticSnapshot, ExecutionMode, IntegrationState},
 };
 use xscc_native_management::{
     enrollment::{EnrollmentClient, EnrollmentError},

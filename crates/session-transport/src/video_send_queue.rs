@@ -15,7 +15,10 @@ impl Pending {
             .iter()
             .filter(|frame| !discard(frame))
             .fold((0, 0), |(count, bytes), frame| {
-                (count + 1, bytes + frame.plan.descriptor().total_size as usize)
+                (
+                    count + 1,
+                    bytes + frame.plan.descriptor().total_size as usize,
+                )
             })
     }
 }
@@ -67,10 +70,11 @@ impl VideoSendQueue {
         } else {
             (VIDEO_QUEUE - 1, VIDEO_QUEUE_BYTES - MAX_VIDEO_FRAME)
         };
-        let fits = |(count, bytes): (usize, usize)| count < count_limit && bytes + size <= byte_limit;
+        let fits =
+            |(count, bytes): (usize, usize)| count < count_limit && bytes + size <= byte_limit;
         let superseded = |item: &QueuedFrame| supersedes(metadata, item.plan.descriptor().metadata);
         let mut usage = if metadata.keyframe {
-            pending.usage_excluding(&superseded)
+            pending.usage_excluding(superseded)
         } else {
             (pending.frames.len(), pending.bytes)
         };
