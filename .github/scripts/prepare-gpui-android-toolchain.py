@@ -3,9 +3,11 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
+import time
 
 from pinned_asset_download import DownloadError, download_asset
 
@@ -17,6 +19,20 @@ REPOSITORIES = {
 CHECKOUT = Path(__file__).resolve().parents[2]
 ANDROID_PACKAGE = CHECKOUT / 'packaging/gpui-android'
 MANIFEST = ANDROID_PACKAGE / 'toolchain-maven.sha256'
+RATE_LIMIT_BACKOFF = (2, 8, 30)
+
+
+def retry_delay(header, fallback):
+    if not header:
+        return fallback
+    try:
+        seconds = int(header)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(header).timestamp() - time.time()
+        except (ValueError, OverflowError):
+            return fallback
+    return max(fallback, min(seconds, 60))
 
 
 def prepare(destination):
@@ -42,10 +58,14 @@ def prepare(destination):
             with path.open('rb') as cached:
                 if hashlib.file_digest(cached, 'sha256').hexdigest() == digest:
                     return
-        try:
-            download_asset(url, path, digest, algorithm='sha256')
-        except DownloadError as error:
-            raise ValueError(f'{relative} could not be staged. {error}') from error
+        for delay in (*RATE_LIMIT_BACKOFF, None):
+            try:
+                download_asset(url, path, digest, algorithm='sha256')
+                return
+            except DownloadError as error:
+                if error.http_status != 429 or delay is None:
+                    raise ValueError(f'{relative} could not be staged. {error}') from error
+                time.sleep(retry_delay(error.retry_after, delay))
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         for _ in pool.map(stage, artifacts):

@@ -20,7 +20,10 @@ CHUNK_SIZE = 1024 * 1024
 
 
 class DownloadError(Exception):
-    pass
+    def __init__(self, message, *, http_status=None, retry_after=None):
+        super().__init__(message)
+        self.http_status = http_status
+        self.retry_after = retry_after
 
 
 def _https_url(url):
@@ -198,7 +201,8 @@ def download_asset(url, destination, expected_digest, algorithm='sha512', expect
         temporary = None
         return destination
     except error.HTTPError as exc:
-        raise DownloadError(f'{phase} failed (HTTP {exc.code})') from None
+        raise DownloadError(f'{phase} failed (HTTP {exc.code})', http_status=exc.code,
+                            retry_after=exc.headers.get('Retry-After')) from None
     except (error.URLError, TimeoutError) as exc:
         raise DownloadError(f'{phase} failed ({type(exc).__name__})') from None
     finally:
