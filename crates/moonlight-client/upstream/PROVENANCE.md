@@ -8,6 +8,8 @@
 
 ENet 和 nanors 提交来自 Moonlight Common C 固定提交的子模块记录。导入保留原始字节，范围包括 Moonlight 的 `src`、CMake 源文件和许可证，ENet 的 CMake、编译输入与许可证，以及 Moonlight CMake 直接编译或包含的 nanors 文件与许可证。
 
+XSCC 增加 `LiWasConnectionTerminated`，由拥有会话的工作线程轮询。未设置终止回调时，核心无需启动额外线程。
+
 | 来源归档 | SHA-256 |
 | --- | --- |
 | [Moonlight Common C](https://codeload.github.com/moonlight-stream/moonlight-common-c/tar.gz/b618ef257573b49d779ed8bf47ff1f46deca7154) | `fc32098cbffec8a5c8b01c13a434692ef563d177c647e8ca2dd02de39b833ca4` |

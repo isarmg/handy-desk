@@ -65,6 +65,10 @@ void LiInterruptConnection(void) {
     ConnectionInterrupted = true;
 }
 
+bool LiWasConnectionTerminated(void) {
+    return atomic_load_explicit(&alreadyTerminated, memory_order_acquire);
+}
+
 // Stop the connection by undoing the step at the current stage and those before it
 void LiStopConnection(void) {
     // Disable termination callbacks now
@@ -165,7 +169,7 @@ static void ClInternalConnectionTerminated(int errorCode)
     }
 
     // If the connection is being stopped, no callback is needed
-    if (ConnectionInterrupted) {
+    if (ConnectionInterrupted || originalTerminationCallback == NULL) {
         return;
     }
 
@@ -244,6 +248,9 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
         goto Cleanup;
     }
 
+    // Preserve optional termination callbacks before substituting placeholders.
+    // XSCC polls the termination flag and does not need a detached callback.
+    originalTerminationCallback = clCallbacks != NULL ? clCallbacks->connectionTerminated : NULL;
     // Replace missing callbacks with placeholders
     fixupMissingCallbacks(&drCallbacks, &arCallbacks, &clCallbacks);
     memcpy(&VideoCallbacks, drCallbacks, sizeof(VideoCallbacks));
@@ -258,7 +265,6 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     // after LiStopConnection() is called.
     //
     // Initialize ListenerCallbacks before anything that could call Limelog().
-    originalTerminationCallback = clCallbacks->connectionTerminated;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
 

@@ -37,6 +37,8 @@ unsafe extern "C" {
     fn get_launch_url_query_parameters() -> *const c_char;
     #[link_name = "LiStopConnection"]
     fn stop_connection();
+    #[link_name = "LiWasConnectionTerminated"]
+    fn was_connection_terminated() -> bool;
     fn xscc_moonlight_start(launch: *const NativeLaunch, audio: *const NativeAudioSink) -> c_int;
     fn xscc_moonlight_poll_video(
         buffer: *mut u8,
@@ -200,6 +202,12 @@ impl Connection {
     /// Opus multistream parameters negotiated by Sunshine and Moonlight.
     pub fn audio_format(&self) -> Option<OpusFormat> {
         self.audio.format()
+    }
+
+    /// The peer or a network failure ended this session. Drop it on the owning worker.
+    pub fn is_terminated(&self) -> bool {
+        // The engine publishes the flag atomically and session ownership is exclusive.
+        unsafe { was_connection_terminated() }
     }
 
     /// Copy the next Opus packet, preserving the engine's packet-loss indicator.
