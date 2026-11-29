@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { ADMIN_DEVICES, isAccess, isAuthorization, isDevice, isOperation, isOperations, request } from './api.js';
-import { AddressList, DeviceStatus, Failure, dateFromMicros, dateLabel, deviceBackend, deviceRole, useAction, useResource } from './controls.jsx';
+import { useEffect, useState } from 'react';
+import { isAccess, isAuthorization } from '../api/contracts.js';
+import { useAction, useResource } from '../api/hooks.js';
+import { request } from '../api/request.js';
+import { Failure } from '../components/Failure.jsx';
 
 function newCode() {
   const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -14,47 +16,13 @@ function newCode() {
   throw new Error('Secure random enrollment code is unavailable');
 }
 
-function BasicInfo({ device, path, session, onExpired, refresh }) {
-  const [draft, setDraft] = useState(null);
-  const { run, busy, error } = useAction(onExpired);
-  const name = draft ?? device.name;
-  useEffect(() => {
-    setDraft(current => current === device.name ? null : current);
-  }, [device.name]);
-  return <section className="card stack" aria-labelledby="basic-title">
-    <div className="section-heading"><h2 id="basic-title">基本信息</h2><DeviceStatus device={device} /></div>
-    <Failure error={error} />
-    <form className="inline-form" onSubmit={event => {
-      event.preventDefault();
-      void run(async () => {
-        const saved = await request(path, { method: 'PATCH', session, body: { name: name.trim() }, valid: isDevice });
-        setDraft(saved.name);
-        refresh();
-      });
-    }}>
-      <label>实例名称<input required maxLength={32} disabled={busy || device.revoked} value={name} onChange={event => setDraft(event.target.value)} /></label>
-      <button className="primary" disabled={busy || device.revoked || !name.trim() || name.trim() === device.name}>保存名称</button>
-    </form>
-    <dl>
-      <dt>实例 ID</dt><dd><code>{device.id}</code></dd>
-      <dt>角色</dt><dd>{deviceRole(device)}</dd>
-      <dt>类型</dt><dd>{deviceBackend(device)}</dd>
-      <dt>引擎版本</dt><dd>{device.diagnostics?.rustdesk_version || device.diagnostics?.one_kvm_version || '—'}</dd>
-      {device.role === 'controlled' && <>
-        <dt>被控端上报地址</dt><dd><AddressList device={device} /></dd>
-        <dt>最近上报</dt><dd>{dateFromMicros(device.addresses_at_micros)}</dd>
-      </>}
-    </dl>
-  </section>;
-}
-
 const confirmationLabels = {
   reset: ['重置会使旧密码和旧客户端凭据失效。', '确认重置实例密码'],
   revoke: ['撤销会使当前实例永久失效。', '确认撤销凭据'],
   cancel: ['取消绑定码会使当前绑定码失效。', '确认取消绑定码'],
 };
 
-function Enrollment({ device, path, session, onExpired, refresh }) {
+export function Enrollment({ device, path, session, onExpired, refresh }) {
   const [authorization, setAuthorization] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [notice, setNotice] = useState('');
@@ -123,7 +91,7 @@ function Enrollment({ device, path, session, onExpired, refresh }) {
   </section>;
 }
 
-function AccessEditor({ device, devices, path, session, onExpired }) {
+export function AccessEditor({ device, devices, path, session, onExpired }) {
   const [revision, setRevision] = useState(0);
   const { data, error: loadError, loading } = useResource(`${path}/access`, session, isAccess, revision, onExpired);
   const [draft, setDraft] = useState(null);
@@ -168,56 +136,4 @@ function AccessEditor({ device, devices, path, session, onExpired }) {
       }}>重新读取授权</button>
     </div>
   </section>;
-}
-
-const operationLabels = {
-  pending: '排队中', running: '执行中', succeeded: '成功', failed: '失败',
-  unknown: '等待核对', dead_letter: '需要处理', resolved: '已核对',
-};
-
-function Diagnostics({ device, path, session, onExpired }) {
-  const [revision, setRevision] = useState(0);
-  const data = useResource(`${path}/tasks?recent=50`, session, isOperations, revision, onExpired, 5000);
-  const { run, busy, error } = useAction(onExpired);
-  const pendingKey = useRef(null);
-  const supported = device.role === 'controlled' && device.client_online && device.registered && !device.revoked
-    && device.diagnostics?.integration_state === 'ready';
-  return <section className="card stack" aria-labelledby="diagnostics-title">
-    <div className="section-heading"><h2 id="diagnostics-title">诊断任务与结果</h2>
-      <button type="button" disabled={busy || !supported} onClick={() => void run(async () => {
-        pendingKey.current ??= `diagnostics-${Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')}`;
-        await request(`${path}/tasks`, { session, method: 'POST', valid: isOperation,
-          idempotencyKey: pendingKey.current, body: { kind: 'read_diagnostics' } });
-        pendingKey.current = null;
-        setRevision(value => value + 1);
-      })}>读取主机诊断</button></div>
-    <Failure error={error || data.error} />
-    {!supported && <p className="muted">被控端完成接入并上线后，可以读取主机诊断。</p>}
-    {data.data === null ? <p className="muted" role="status">正在读取任务…</p> : !data.data.length ? <p className="muted">暂无诊断任务。</p> :
-      <div className="table-scroll"><table aria-label="最近 50 条任务记录">
-        <thead><tr><th>时间</th><th>操作</th><th>状态</th><th>结果</th></tr></thead>
-        <tbody>{data.data.map(operation => {
-          const report = operation.reconciliation || operation.result;
-          return <tr key={operation.operation_id}><td>{dateLabel(operation.created_at_server)}</td>
-            <td>{operation.action.includes('diagnostics') ? '读取主机诊断' : operation.action}</td>
-            <td>{operationLabels[operation.state]}</td>
-            <td>{report ? <details><summary>{report.reason || report.snapshot.integration_state}</summary><pre>{JSON.stringify(report, null, 2)}</pre></details> : '尚无结果'}</td>
-          </tr>;
-        })}</tbody>
-      </table></div>}
-  </section>;
-}
-
-export default function DeviceDetails({ device, devices, session, onExpired, refresh }) {
-  const path = `${ADMIN_DEVICES}/${encodeURIComponent(device.id)}`;
-  const common = { device, path, session, onExpired };
-  return <div className="stack">
-    <a href="#instances">返回实例列表</a>
-    <div className="details-grid">
-      <BasicInfo {...common} refresh={refresh} />
-      <Enrollment {...common} refresh={refresh} />
-    </div>
-    {device.account_managed === false && <AccessEditor {...common} devices={devices} />}
-    <Diagnostics {...common} />
-  </div>;
 }

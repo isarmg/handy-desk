@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ADMIN_DEVICES, isDeviceList, isEnrollment, request } from './api.js';
-import { DeviceStatus, Failure, dateFromMicros, deviceBackend, deviceRole, useAction, useResource } from './controls.jsx';
+import { isDeviceList, isEnrollment } from '../api/contracts.js';
+import { useAction, useResource } from '../api/hooks.js';
+import { ADMIN_DEVICES, request } from '../api/request.js';
+import { DeviceStatus, dateFromMicros, deviceBackend, deviceRole } from '../components/DeviceFields.jsx';
+import { Failure } from '../components/Failure.jsx';
 import DeviceDetails from './DeviceDetails.jsx';
 
 function route() {
