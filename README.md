@@ -42,7 +42,7 @@ cargo run --locked -p xscc-desktop
 - 外部依赖按 Cargo 和 npm 锁文件解析。原生离线构建可使用 [本地 Cargo 仓库](vendor/cargo-registry/README.md)。有平台行为差异的补丁及其来源记录见 [vendor/platform](vendor/platform/README.md)。
 - 原生库的源码和构建配方位于 `res/vcpkg` 和 One-KVM 的 [native-sources](one-kvm/build/native-sources/)。Rust 1.99、Cargo、平台 SDK 和构建工具由开发机或 CI 提供。
 - Windows 虚拟显示控制位于 `libs/windows-display-control`，Rust 间接显示驱动位于 [drivers/virtual-display](drivers/virtual-display/NOTICE.md)。
-- `flutter/` 和旧 Rust 前端适配仍有历史源码与回归夹具，保留源码不代表产品入口继续支持它们。GPUI 应用直接使用 Rust 核心，不需要 Flutter SDK、Dart 或 Flutter bridge 生成。旧 `build.py --flutter` 不是 GPUI 产品构建命令。
+- `flutter/` 存放历史源码和回归夹具。当前桌面和移动应用直接使用 GPUI 和 Rust 核心，打包入口在 `packaging/`。
 
 [开发验证](docs/development.md) · [原生工具链](docs/BUILD-TOOLCHAIN.md) · [管理接入](docs/native-management.md) · [验收条件](docs/readiness.md) · [性能优化记录](docs/performance-2026-10-24.txt) · [源码来源](docs/rustdesk-source.md)
 

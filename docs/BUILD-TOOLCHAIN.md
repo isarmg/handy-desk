@@ -24,7 +24,7 @@ Official version sources:
 
 ## Build targets
 
-Applications are deployed natively on physical devices. Docker, Compose and Kubernetes deployment are not supported. Containers in the CI workflows and the AppImage helper are build/packaging environments only; they do not run the deployed application.
+Applications run natively on physical devices. CI uses containers to build packages for some targets.
 
 - Windows 11, native x86_64. Startup and installation require workstation build 22000 or newer; Windows 11 uses the Windows 10/11 compatibility GUID.
 - Linux x86_64, Wayland. Standard Portal/PipeWire and the optional unattended DRM variant share the same architecture.
@@ -34,7 +34,7 @@ Applications are deployed natively on physical devices. Docker, Compose and Kube
 
 Browser clients and other architectures are not build targets. CPU/GPU suitability is determined by the capture, codec and rendering path, not hardware release dates.
 
-Linux Deb packaging measures GLIBC requirements from all staged ELF files and records the highest requirement in the libc6 dependency. RPM uses its automatic ELF dependencies. AppImage recipes use Ubuntu 26.04 libraries.
+The Linux desktop build produces a `.tar.gz` archive. One-KVM provides its own [Debian packaging procedure](../one-kvm/docs/managed-kvm-operations.md).
 
 ## Repository-owned support
 

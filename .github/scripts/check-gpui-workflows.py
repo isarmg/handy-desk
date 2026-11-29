@@ -4,8 +4,6 @@ from pathlib import Path
 import json
 import re
 import tomllib
-import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / '.github/workflows'
@@ -18,6 +16,7 @@ RETIRED = (
     'bridge.yml', 'flutter-build.yml', 'flutter-ci.yml', 'flutter-nightly.yml',
     'flutter-tag.yml', 'mobile-beta.yml', 'ios-beta.yml', 'playground.yml', 'fdroid.yml',
 )
+RETIRED_ENTRYPOINTS = ('build.py', 'res/osx-dist.sh', 'res/bump.sh')
 SDK = re.compile(
     r'flutter-action|flutter_rust_bridge_codegen|(?-i:flutter/)|'
     r'\bflutter\s+(?:pub|build|test|analyze)\b|--flutter\b', re.I,
@@ -81,14 +80,9 @@ def check():
         raise ValueError('Cargo defaults must select the native GPUI session')
     if 'udp-media' not in enabled or 'experimental-quic' in enabled:
         raise ValueError('Product defaults must use TCP control and UDP media without QUIC')
-    legacy = subprocess.run(
-        [sys.executable, str(ROOT / 'build.py'), '--flutter', '--dry-run'],
-        cwd=ROOT, capture_output=True, text=True, timeout=10, check=False,
-    )
-    if legacy.returncode == 0 or 'retired' not in legacy.stderr or 'GPUI' not in legacy.stderr:
-        raise ValueError('Legacy build.py must reject packaging and direct users to GPUI')
-    if 'apps/desktop/Cargo.toml' not in legacy.stderr:
-        raise ValueError('Legacy build.py must identify the native GPUI build manifest')
+    for entrypoint in RETIRED_ENTRYPOINTS:
+        if (ROOT / entrypoint).exists():
+            raise ValueError(f'Retired build entrypoint is present: {entrypoint}')
     for name in REQUIRED:
         if not (WORKFLOWS / name).is_file():
             raise ValueError(f'Missing native product workflow: {name}')
