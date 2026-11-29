@@ -13,6 +13,7 @@ const jsonError = (status, code) => ({ status, json: { code, message: code } });
 
 async function accountScenario(page, url) {
   let grants = [], session = false, registrationCount = 0;
+  let anotherGrant = false;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -31,7 +32,9 @@ async function accountScenario(page, url) {
     assert.equal(request.headers().authorization, `Bearer ${account.token}`);
     assert.equal(request.headers()['x-csrf-token'], undefined);
     if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller] });
-    if (path.endsWith('/grants')) return route.fulfill({ json: grants });
+    if (path.endsWith('/grants')) return route.fulfill({
+      json: anotherGrant ? [...grants, { username: 'carol', device_ids: [secondHost.id] }] : grants,
+    });
     if (path.endsWith('/grants/bob')) {
       assert.equal(request.method(), 'PUT');
       const { device_ids } = request.postDataJSON();
@@ -68,7 +71,12 @@ async function accountScenario(page, url) {
   await expect(grant).toBeVisible();
   await grant.click();
   await expect(page.getByRole('checkbox', { name: /备用电脑/ })).not.toBeChecked();
-  await page.getByRole('checkbox', { name: /办公室电脑/ }).uncheck();
+  const hostAccess = page.getByRole('checkbox', { name: /办公室电脑/ });
+  await hostAccess.uncheck();
+  anotherGrant = true;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('button', { name: '编辑 carol 的授权' })).toBeVisible();
+  await expect(hostAccess).not.toBeChecked();
   await page.getByRole('button', { name: '保存授权' }).click();
   await expect(grant).toHaveCount(0);
   await page.getByRole('button', { name: '退出登录' }).click();

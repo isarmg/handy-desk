@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ACCOUNT, isDeviceList, isGrants, isUsername, request } from './api.js';
 import { AddressList, DeviceStatus, Failure, dateFromMicros, deviceRole, useAction, useResource } from './controls.jsx';
 
@@ -18,7 +18,7 @@ function Sharing({ session, devices, onExpired, refresh }) {
   const [revision, setRevision] = useState(0);
   const grants = useResource(`${ACCOUNT}/grants`, session, isGrants, revision + refresh, onExpired);
   const [recipient, setRecipient] = useState('');
-  const [selected, setSelected] = useState([]);
+  const [draft, setDraft] = useState(null);
   const [notice, setNotice] = useState('');
   const { run, busy, error } = useAction(onExpired);
   const editingBlocked = busy || grants.loading || !!grants.error;
@@ -26,10 +26,7 @@ function Sharing({ session, devices, onExpired, refresh }) {
   const existing = grants.data?.find(grant => grant.username === username);
   const hosts = devices.filter(device => device.role === 'controlled' && !device.revoked);
   const hostNames = new Map(hosts.map(host => [host.id, host.name]));
-  const checkedHosts = selected.filter(id => hostNames.has(id));
-  useEffect(() => {
-    setSelected(existing?.device_ids ?? []);
-  }, [existing, username]);
+  const checkedHosts = (draft ?? existing?.device_ids ?? []).filter(id => hostNames.has(id));
 
   function save(event) {
     event.preventDefault();
@@ -38,6 +35,7 @@ function Sharing({ session, devices, onExpired, refresh }) {
       await request(`${ACCOUNT}/grants/${encodeURIComponent(username)}`, {
         method: 'PUT', session, body: { device_ids: checkedHosts },
       });
+      setDraft(null);
       setNotice(checkedHosts.length ? '访问授权已保存。' : '访问授权已移除。');
       setRevision(value => value + 1);
     });
@@ -48,12 +46,17 @@ function Sharing({ session, devices, onExpired, refresh }) {
     <Failure error={grants.error || error} />
     <form className="stack" onSubmit={save}>
       <label>对方账号<input name="recipient" autoComplete="off" spellCheck="false" required maxLength={64} disabled={busy}
-        value={recipient} onChange={event => { setRecipient(event.target.value); setNotice(''); }} /></label>
+        value={recipient} onChange={event => {
+          const value = event.target.value;
+          if (value.trim().toLowerCase() !== username) setDraft(null);
+          setRecipient(value);
+          setNotice('');
+        }} /></label>
       {hosts.length ? <fieldset disabled={editingBlocked} className="checkbox-list">
         <legend>允许访问的设备</legend>
         {hosts.map(host => <label key={host.id}><input type="checkbox" checked={checkedHosts.includes(host.id)}
           disabled={!checkedHosts.includes(host.id) && checkedHosts.length >= 32}
-          onChange={event => setSelected(items => event.target.checked ? [...items, host.id] : items.filter(id => id !== host.id))} />
+          onChange={event => setDraft(event.target.checked ? [...checkedHosts, host.id] : checkedHosts.filter(id => id !== host.id))} />
           <span>{host.name} <small className="mono">{host.id}</small></span>
         </label>)}
       </fieldset> : <p className="muted">此账号下暂无可授权的被控设备。</p>}
@@ -67,7 +70,7 @@ function Sharing({ session, devices, onExpired, refresh }) {
         <span><strong>{grant.username}</strong><small>{grant.device_ids.map(id => hostNames.get(id) || id).join('、')}</small></span>
         <button type="button" disabled={editingBlocked} aria-label={`编辑 ${grant.username} 的授权`} onClick={() => {
           setRecipient(grant.username);
-          setSelected(grant.device_ids);
+          setDraft(null);
           setNotice('');
         }}>编辑</button>
       </li>)}</ul>}
