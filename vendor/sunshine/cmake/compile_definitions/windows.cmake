@@ -71,6 +71,7 @@ set(OPENSSL_LIBRARIES
 
 list(PREPEND PLATFORM_LIBRARIES
         avrt
+        crypt32
         d3d11
         D3DCompiler
         dwmapi
