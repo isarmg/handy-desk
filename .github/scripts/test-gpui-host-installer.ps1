@@ -118,7 +118,7 @@ try {
     if ($command -ine ('"' + $exe + '" --service')) { throw 'Service executable path/arguments differ from the installed host' }
     $owner = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Process -Filter "ProcessId=$($service.ProcessId)") -MethodName GetOwnerSid
     if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne 'S-1-5-18') { throw 'SCM process is not owned by SYSTEM' }
-    Add-Type -Namespace Xscc -Name HostInstallerSession -MemberDefinition @'
+    Add-Type -Namespace HandyDesk -Name HostInstallerSession -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll")]
 public static extern uint WTSGetActiveConsoleSessionId();
 '@
