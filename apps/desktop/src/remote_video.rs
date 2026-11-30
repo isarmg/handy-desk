@@ -378,7 +378,15 @@ impl RemoteVideo {
                 SessionEvent::Connected => {
                     self.connected = true;
                     self.notice = "已连接；点击画面后发送键鼠。切换窗口会释放已按下的键。".into();
-                    self.set_target_fps(self.target_fps);
+                    if let Some(target) = self
+                        .session
+                        .as_ref()
+                        .and_then(SessionHandle::fixed_target_fps)
+                    {
+                        self.target_fps = target;
+                    } else {
+                        self.set_target_fps(self.target_fps);
+                    }
                     if let Some(session) = &self.session
                         && let Err(error) = session.subscribe_remote_cursor()
                     {

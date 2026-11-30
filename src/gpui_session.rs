@@ -668,13 +668,22 @@ impl SessionHandle {
         self.set_android_video_surface(None);
         Ok(())
     }
+    /// The startup target of a fixed-mode backend, not a measured playback rate.
+    pub fn fixed_target_fps(&self) -> Option<TargetFps> {
+        self.session
+            .ui_handler
+            .0
+            .moonlight
+            .then_some(TargetFps::FPS_60)
+    }
+
     pub fn set_target_fps(&self, target: TargetFps) -> ResultType<()> {
         let mailbox = &self.session.ui_handler.0;
         if !mailbox.connected.load(Ordering::Acquire) || mailbox.closed.load(Ordering::Acquire) {
             bail!("Session is not connected");
         }
-        if mailbox.moonlight {
-            if target != TargetFps::FPS_60 {
+        if let Some(fixed) = self.fixed_target_fps() {
+            if target != fixed {
                 bail!("This stream runs at 60 FPS");
             }
             return Ok(());
@@ -1779,10 +1788,39 @@ mod tests {
             .is_err());
     }
     #[test]
+    fn fixed_moonlight_target_does_not_enqueue_a_live_fps_request() {
+        let handle = SessionHandle {
+            session: Session {
+                ui_handler: Handler(Arc::new(Mailbox {
+                    moonlight: true,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        };
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        *handle.session.sender.write().unwrap() = Some(sender);
+        handle
+            .session
+            .ui_handler
+            .0
+            .connected
+            .store(true, Ordering::Release);
+
+        assert_eq!(handle.fixed_target_fps(), Some(TargetFps::FPS_60));
+        assert!(handle.set_target_fps(TargetFps::FPS_30).is_err());
+        handle.set_target_fps(TargetFps::FPS_60).unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
+    #[test]
     fn target_fps_requires_connected_session_and_sends_only_requested_option() {
         let handle = SessionHandle {
             session: Session::default(),
         };
+        assert!(handle.fixed_target_fps().is_none());
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         *handle.session.sender.write().unwrap() = Some(sender);
         assert!(handle.set_target_fps(TargetFps::FPS_60).is_err());
