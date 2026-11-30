@@ -171,18 +171,7 @@ impl VentoyImage {
 
     /// Add a file to the data partition (root directory)
     pub fn add_file(&mut self, src_path: &Path) -> Result<()> {
-        let name = src_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| VentoyError::FilesystemError("Invalid filename".to_string()))?;
-
-        let mut fs = ExfatFs::open(&self.path, &self.layout)?;
-
-        // Use streaming write for efficiency
-        let mut src_file = File::open(src_path)?;
-        let size = src_file.metadata()?.len();
-
-        fs.write_file_from_reader(name, &mut src_file, size)
+        self.add_file_overwrite(src_path, false)
     }
 
     /// Add a file to the data partition with overwrite option

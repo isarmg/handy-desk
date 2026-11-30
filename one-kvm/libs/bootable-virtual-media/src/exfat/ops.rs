@@ -1948,8 +1948,7 @@ impl<'a> ExfatFileWriter<'a> {
     ///
     /// The total_size must be known in advance to allocate clusters.
     pub fn create(fs: &'a mut ExfatFs, name: &str, total_size: u64) -> Result<Self> {
-        let root = fs.root_directory();
-        Self::create_in_directory(fs, root, name, total_size, false)
+        Self::create_overwrite(fs, name, total_size, false)
     }
 
     /// Create a new file writer with overwrite option
@@ -2346,13 +2345,7 @@ impl ExfatFs {
         reader: &mut R,
         size: u64,
     ) -> Result<()> {
-        let was_dirty = self.begin_write_transaction()?;
-        let result = (|| {
-            let mut writer = ExfatFileWriter::create(self, name, size)?;
-            Self::do_stream_write(&mut writer, reader)?;
-            writer.finish()
-        })();
-        self.finish_write_transaction(was_dirty, result)
+        self.write_file_from_reader_overwrite(name, reader, size, false)
     }
 
     /// Write a file from a reader with overwrite option
@@ -2683,6 +2676,19 @@ mod tests {
             root_chain.len()
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn root_streaming_write_requires_explicit_overwrite() -> Result<()> {
+        let (image, layout) = format_test_image(64 * 1024 * 1024);
+        let mut fs = ExfatFs::open(image.path(), &layout)?;
+        fs.write_file_from_reader("note.txt", &mut Cursor::new(b"old"), 3)?;
+        let result = fs.write_file_from_reader("note.txt", &mut Cursor::new(b"new"), 3);
+        assert!(matches!(result, Err(VentoyError::FilesystemError(_))));
+        assert_eq!(fs.read_file("note.txt")?, b"old");
+        fs.write_file_from_reader_overwrite("note.txt", &mut Cursor::new(b"new"), 3, true)?;
+        assert_eq!(fs.read_file("note.txt")?, b"new");
         Ok(())
     }
 

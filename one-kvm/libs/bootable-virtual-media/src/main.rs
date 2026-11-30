@@ -180,12 +180,7 @@ fn cmd_add(
             println!("Added {} -> {}", file.display(), dest_path);
         }
         None => {
-            // Add to root
-            if force {
-                img.add_file_overwrite(file, true)?;
-            } else {
-                img.add_file(file)?;
-            }
+            img.add_file_overwrite(file, force)?;
             println!("Added {}", file.display());
         }
     }
