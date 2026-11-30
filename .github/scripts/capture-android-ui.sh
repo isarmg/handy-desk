@@ -11,6 +11,8 @@ ACTIVITY=org.xscc.gpui.smoke.SmokeActivity
 SYSTEM_IMAGE=${ANDROID_SYSTEM_IMAGE:-system-images;android-35;google_apis;x86_64}
 SERIAL=emulator-5554
 mkdir -p "$OUT"
+ANDROID_AVD_HOME=$(mktemp -d "${RUNNER_TEMP:-/tmp}/xscc-android-avd.XXXXXXXX")
+export ANDROID_AVD_HOME
 emulator_pid=
 
 run_adb() {
@@ -33,6 +35,7 @@ finish() {
   if [[ "$result" != 0 && -f "$OUT/emulator.txt" ]]; then
     tail -n 30 "$OUT/emulator.txt" >&2
   fi
+  rm -rf -- "$ANDROID_AVD_HOME"
   exit "$result"
 }
 trap finish EXIT
@@ -47,7 +50,10 @@ trap finish EXIT
   timeout --kill-after=3s 20s "$EMULATOR" -version
 } > "$OUT/ENVIRONMENT.txt" 2>&1
 printf 'no\n' | timeout --kill-after=3s 60s "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
-  --force --name xscc-ui-capture --package "$SYSTEM_IMAGE" --device pixel_5
+  --force --name xscc-ui-capture --package "$SYSTEM_IMAGE" --device pixel_5 \
+  --path "$ANDROID_AVD_HOME/xscc-ui-capture.avd"
+timeout --kill-after=3s 20s "$EMULATOR" -list-avds > "$OUT/avds.txt"
+grep -Fxq xscc-ui-capture "$OUT/avds.txt" || { echo 'The SDK tools did not create the expected AVD' >&2; exit 1; }
 timeout --kill-after=3s 20s "$ADB" start-server
 "$EMULATOR" -avd xscc-ui-capture -port 5554 -no-window -no-audio \
   -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -accel on \
