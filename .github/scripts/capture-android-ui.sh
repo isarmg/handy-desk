@@ -12,16 +12,26 @@ SYSTEM_IMAGE=${ANDROID_SYSTEM_IMAGE:-system-images;android-35;google_apis;x86_64
 SERIAL=emulator-5554
 mkdir -p "$OUT"
 emulator_pid=
+
+run_adb() {
+  local seconds=$1
+  shift
+  timeout --kill-after=3s "${seconds}s" "$ADB" -s "$SERIAL" "$@"
+}
+
 finish() {
   result=$?
-  "$ADB" -s "$SERIAL" logcat -d > "$OUT/logcat.txt" 2>&1 || true
-  "$ADB" -s "$SERIAL" shell dumpsys activity activities > "$OUT/activities.txt" 2>&1 || true
-  "$ADB" -s "$SERIAL" shell dumpsys window windows > "$OUT/windows.txt" 2>&1 || true
+  run_adb 15 logcat -d > "$OUT/logcat.txt" 2>&1 || true
+  run_adb 10 shell dumpsys activity activities > "$OUT/activities.txt" 2>&1 || true
+  run_adb 10 shell dumpsys window windows > "$OUT/windows.txt" 2>&1 || true
   printf 'script_exit=%s\nvisual_review=required\n' "$result" > "$OUT/RESULT.txt"
-  "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+  run_adb 5 emu kill >/dev/null 2>&1 || true
   if [[ -n "$emulator_pid" ]]; then
-    kill "$emulator_pid" 2>/dev/null || true
+    kill -KILL "$emulator_pid" 2>/dev/null || true
     wait "$emulator_pid" || true
+  fi
+  if [[ "$result" != 0 && -f "$OUT/emulator.txt" ]]; then
+    tail -n 30 "$OUT/emulator.txt" >&2
   fi
   exit "$result"
 }
@@ -34,52 +44,55 @@ trap finish EXIT
   printf 'service_enrollment=none\nhost_fixtures=none\nphysical_device=false\n'
   sha256sum "$APK"
   uname -a
-  "$EMULATOR" -version
+  timeout --kill-after=3s 20s "$EMULATOR" -version
 } > "$OUT/ENVIRONMENT.txt" 2>&1
-printf 'no\n' | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+printf 'no\n' | timeout --kill-after=3s 60s "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
   --force --name xscc-ui-capture --package "$SYSTEM_IMAGE" --device pixel_5
+timeout --kill-after=3s 20s "$ADB" start-server
 "$EMULATOR" -avd xscc-ui-capture -port 5554 -no-window -no-audio \
   -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -accel on \
   > "$OUT/emulator.txt" 2>&1 &
 emulator_pid=$!
 booted=false
-for _ in $(seq 1 120); do
+boot_deadline=$((SECONDS + 360))
+echo 'Waiting for Android to boot'
+while (( SECONDS < boot_deadline )); do
   kill -0 "$emulator_pid" || { echo 'Emulator exited before boot' >&2; exit 1; }
-  if [[ $("$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
+  if ready=$(run_adb 4 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') && [[ "$ready" == 1 ]]; then
     booted=true
     break
   fi
   sleep 3
 done
 [[ "$booted" == true ]] || { echo 'Emulator did not finish booting within six minutes' >&2; exit 1; }
-"$ADB" -s "$SERIAL" shell getprop > "$OUT/device-properties.txt"
-abis=$("$ADB" -s "$SERIAL" shell getprop ro.product.cpu.abilist | tr -d '\r')
-bridge=$("$ADB" -s "$SERIAL" shell getprop ro.dalvik.vm.native.bridge | tr -d '\r')
+run_adb 15 shell getprop > "$OUT/device-properties.txt"
+abis=$(run_adb 10 shell getprop ro.product.cpu.abilist | tr -d '\r')
+bridge=$(run_adb 10 shell getprop ro.dalvik.vm.native.bridge | tr -d '\r')
 [[ ",$abis," == *,arm64-v8a,* ]] || { echo "System image cannot execute ARM64 APK: $abis" >&2; exit 1; }
 [[ -n "$bridge" && "$bridge" != 0 ]] || { echo 'No active ARM native bridge; cannot claim ARM64 execution' >&2; exit 1; }
 printf 'reported_abis=%s\nnative_bridge=%s\n' "$abis" "$bridge" >> "$OUT/ENVIRONMENT.txt"
-"$ADB" -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP
-"$ADB" -s "$SERIAL" shell wm dismiss-keyguard
-"$ADB" -s "$SERIAL" install --abi arm64-v8a "$APK" | tee "$OUT/install.txt"
-"$ADB" -s "$SERIAL" shell dumpsys package "$APP" > "$OUT/package.txt"
+run_adb 10 shell input keyevent KEYCODE_WAKEUP
+run_adb 10 shell wm dismiss-keyguard
+run_adb 120 install --abi arm64-v8a "$APK" | tee "$OUT/install.txt"
+run_adb 15 shell dumpsys package "$APP" > "$OUT/package.txt"
 grep -q 'primaryCpuAbi=arm64-v8a' "$OUT/package.txt"
-"$ADB" -s "$SERIAL" logcat -c
-"$ADB" -s "$SERIAL" shell am start -W -n "$APP/$ACTIVITY" | tee "$OUT/launch.txt"
+run_adb 15 logcat -c
+run_adb 90 shell am start -W -n "$APP/$ACTIVITY" | tee "$OUT/launch.txt"
 grep -q 'Status: ok' "$OUT/launch.txt"
 elapsed=0
 for delay in 5 10 15; do
   sleep "$delay"
   elapsed=$((elapsed + delay))
-  pid=$("$ADB" -s "$SERIAL" shell pidof "$APP" | tr -d '\r')
+  pid=$(run_adb 10 shell pidof "$APP" | tr -d '\r')
   [[ "$pid" =~ ^[0-9]+$ ]] || { echo 'Application is not running' >&2; exit 1; }
-  "$ADB" -s "$SERIAL" shell dumpsys activity activities > "$OUT/activity-${elapsed}s.txt"
+  run_adb 15 shell dumpsys activity activities > "$OUT/activity-${elapsed}s.txt"
   grep -E 'mResumedActivity|topResumedActivity' "$OUT/activity-${elapsed}s.txt" | grep -F "$APP/"
-  "$ADB" -s "$SERIAL" logcat -d --pid="$pid" > "$OUT/app-${elapsed}s-logcat.txt"
+  run_adb 15 logcat -d --pid="$pid" > "$OUT/app-${elapsed}s-logcat.txt"
   if grep -Eiq 'FATAL EXCEPTION|Fatal signal|panicked at|Cannot start the management preview|Could not open the management preview|no suitable adapter' "$OUT/app-${elapsed}s-logcat.txt"; then
     echo 'Native application reported a startup/render failure' >&2
     exit 1
   fi
-  "$ADB" -s "$SERIAL" exec-out screencap -p > "$OUT/android-home-${elapsed}s.png"
+  run_adb 30 exec-out screencap -p > "$OUT/android-home-${elapsed}s.png"
   python3 - "$OUT/android-home-${elapsed}s.png" <<'PY'
 import struct, sys
 with open(sys.argv[1], 'rb') as f:

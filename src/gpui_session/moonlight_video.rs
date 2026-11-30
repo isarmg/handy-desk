@@ -1,7 +1,7 @@
 //! Decode Moonlight H.264 access units through the platform codecs used by GPUI.
 
 use super::Handler;
-use hbb_common::{ResultType, bail};
+use hbb_common::{bail, ResultType};
 
 cfg_if::cfg_if! {
     if #[cfg(any(
@@ -130,7 +130,7 @@ cfg_if::cfg_if! {
             }
         }
 
-        #[cfg(all(test, target_os = "linux"))]
+        #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
         mod tests {
             use super::*;
             use crate::gpui_session::SessionHandle;
@@ -141,9 +141,13 @@ cfg_if::cfg_if! {
 
             #[test]
             fn annex_b_decode_produces_a_native_render_frame() {
+                #[cfg(target_os = "linux")]
+                let (format, stride, bytes) = (ImageFormat::NV12, 1280, 1280 * 720 * 3 / 2);
+                #[cfg(not(target_os = "linux"))]
+                let (format, stride, bytes) = (ImageFormat::ARGB, 1280 * 4, 1280 * 720 * 4);
                 let mut decoder = H264FrameDecoder {
                     decoder: HwRamDecoder::new_software_h264().unwrap(),
-                    image: ImageRgb::new(ImageFormat::NV12, 1),
+                    image: ImageRgb::new(format, 1),
                     scratch: Vec::new(),
                 };
                 let handle = SessionHandle {
@@ -161,10 +165,11 @@ cfg_if::cfg_if! {
                     assert_eq!(decoder.extent(), Some((1280, 720)));
                     decoder.publish(&handle.session.ui_handler, 0);
                     let frame = handle.take_frame(0).unwrap();
+                    #[cfg(target_os = "linux")]
                     assert!(frame.is_nv12());
                     assert_eq!(frame.extent(), (1280, 720));
-                    assert_eq!(frame.stride(), 1280);
-                    assert_eq!(frame.as_ref().len(), 1280 * 720 * 3 / 2);
+                    assert_eq!(frame.stride(), stride);
+                    assert_eq!(frame.as_ref().len(), bytes);
                 }
                 assert!(!decoder.decode(&[], 32).unwrap());
                 assert!(!decoder.poll().unwrap());
