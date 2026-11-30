@@ -21,10 +21,11 @@ use tokio::{
     task::JoinHandle,
 };
 use xscc_moonlight_client::{
-    AudioPacket, Connection, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
+    AudioPacket, Connection, StartError, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
 };
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(750);
+const ENGINE_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const BITRATE_KBPS: u32 = 6_000;
 const MAX_H264_ACCESS_UNIT: usize = 8 * 1024 * 1024;
 
@@ -113,11 +114,12 @@ fn play(
     let mut extent = (u32::from(width), u32::from(height));
     let mut decoder = H264FrameDecoder::new(width, height, fps)?;
     let host = CString::new(prepared.host.to_string())?;
-    if stop.load(Ordering::Acquire) || handler.0.closed.load(Ordering::Acquire) {
-        return Ok(());
-    }
-    let mut connection = Connection::start(
-        StreamLaunch {
+    let retry_until = Instant::now() + ENGINE_SHUTDOWN_GRACE;
+    let mut connection = loop {
+        if stop.load(Ordering::Acquire) || handler.0.closed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let launch = StreamLaunch {
             host: &host,
             app_version: &prepared.app_version,
             gfe_version: Some(&prepared.gfe_version),
@@ -125,14 +127,21 @@ fn play(
             server_codec_modes: prepared.server_codec_modes,
             input_key: &prepared.input_key,
             input_iv: &prepared.input_iv,
-        },
-        StreamOptions {
+        };
+        let options = StreamOptions {
             width: mode.width,
             height: mode.height,
             fps: mode.fps,
             bitrate_kbps: NonZeroU32::new(BITRATE_KBPS).expect("invariant: bitrate is positive"),
-        },
-    )?;
+        };
+        match Connection::start(launch, options) {
+            Err(StartError::EngineInUse) if Instant::now() < retry_until => {
+                // Host lease release can finish before the previous ENet connection drains.
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => break result?,
+        }
+    };
     drop(prepared);
     if stop.load(Ordering::Acquire) || handler.0.closed.load(Ordering::Acquire) {
         return Ok(());
