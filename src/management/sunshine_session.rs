@@ -1,8 +1,11 @@
+mod admission;
+
 use super::{
     permits_host,
     sunshine_host::{self, Host},
-    SessionPermit,
+    transport, SessionPermit,
 };
+use admission::Admission;
 use hbb_common::{
     anyhow::Context,
     bail,
@@ -11,11 +14,7 @@ use hbb_common::{
 };
 use rustls_pki_types::{pem::PemObject, CertificateDer};
 use sha2::{Digest, Sha256};
-use std::{
-    net::SocketAddr,
-    sync::atomic::{AtomicI32, Ordering},
-    time::Duration,
-};
+use std::{net::SocketAddr, time::Duration};
 use xscc_native_management::session::WireMessage;
 
 const MAX_HANDSHAKE_PACKET: usize = 4096;
@@ -24,12 +23,12 @@ const MAX_CERTIFICATE_PEM: usize = 16 * 1024;
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(2500);
 const LEASE_REQUEST_TIMEOUT: Duration = Duration::from_millis(1800);
 static SESSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-static ADMISSION_ID: AtomicI32 = AtomicI32::new(i32::MIN);
+static ADMISSION: Admission = Admission::new();
 
 pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()> {
     let address = hbb_common::try_into_v4(peer);
-    let id = ADMISSION_ID.fetch_add(1, Ordering::Relaxed);
-    let pending = crate::server::admit_unauthorized(id, address.ip())
+    let pending = ADMISSION
+        .admit(address.ip())
         .context("Too many unauthenticated connections")?;
     stream.set_max_packet_length(MAX_HANDSHAKE_PACKET);
     stream.set_send_timeout(CONNECT_TIMEOUT);
@@ -43,7 +42,7 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
         bail!("Encrypted direct handshake is required");
     }
     let permit = tokio::select! {
-        result = super::accept(&mut stream, &public) => result?.context("Managed controller identity required")?,
+        result = transport::accept(&mut stream, &public) => result?,
         _ = pending.evicted() => bail!("Unauthenticated connection evicted"),
     };
     drop(pending);
@@ -135,4 +134,117 @@ async fn update_lease(host: &Host, device: uuid::Uuid, lease_ms: u32) -> ResultT
     .await
     .context("Sunshine lease request timed out")??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        admission::{ADDRESS_LIMIT, TOTAL_LIMIT},
+        serve, ADMISSION, MAX_HANDSHAKE_PACKET,
+    };
+    use hbb_common::{
+        tokio::{
+            self,
+            io::AsyncWriteExt,
+            net::{TcpListener, TcpStream},
+            sync::Mutex,
+            time::timeout,
+        },
+        Stream,
+    };
+    use std::{net::SocketAddr, time::Duration};
+
+    static TESTS: Mutex<()> = Mutex::const_new(());
+    const DEADLINE: Duration = Duration::from_secs(4);
+
+    async fn incoming(listener: &TcpListener) -> (Stream, TcpStream, SocketAddr) {
+        let controller = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (accepted, address) = listener.accept().await.unwrap();
+        let local = accepted.local_addr().unwrap();
+        (Stream::from(accepted, local), controller, address)
+    }
+
+    async fn wait_for_pending(count: usize) {
+        timeout(DEADLINE, async {
+            while ADMISSION.count() != count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("expected number of pending Sunshine handshakes");
+    }
+
+    #[tokio::test]
+    async fn admission_caps_pending_connections_and_evicts_only_the_oldest() {
+        let _serial = TESTS.lock().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut controllers = Vec::new();
+        let mut handshakes = Vec::new();
+        for index in 0..TOTAL_LIMIT {
+            let (stream, controller, observed) = incoming(&listener).await;
+            let address = if index < ADDRESS_LIMIT {
+                observed
+            } else {
+                // Exercise the global budget over loopback using distinct observed peer labels.
+                SocketAddr::from(([192, 0, 2, index as u8], observed.port()))
+            };
+            controllers.push(controller);
+            handshakes.push(tokio::spawn(serve(stream, address)));
+            wait_for_pending(index + 1).await;
+
+            if index + 1 == ADDRESS_LIMIT {
+                let (stream, _controller, address) = incoming(&listener).await;
+                let error = timeout(DEADLINE, serve(stream, address))
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "Too many unauthenticated connections");
+                assert_eq!(ADMISSION.count(), ADDRESS_LIMIT);
+                assert!(handshakes.iter().all(|task| !task.is_finished()));
+            }
+        }
+        let (stream, _controller, observed) = incoming(&listener).await;
+        let address = SocketAddr::from(([192, 0, 2, 200], observed.port()));
+        let error = timeout(DEADLINE, serve(stream, address))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Too many unauthenticated connections");
+        let error = timeout(DEADLINE, handshakes.remove(0))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Unauthenticated connection evicted");
+        assert_eq!(ADMISSION.count(), TOTAL_LIMIT - 1);
+        assert!(handshakes.iter().all(|task| !task.is_finished()));
+
+        drop(controllers);
+        for task in handshakes {
+            assert!(timeout(DEADLINE, task).await.unwrap().unwrap().is_err());
+        }
+        assert_eq!(ADMISSION.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn oversized_handshake_is_refused_from_its_header() {
+        let _serial = TESTS.lock().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stream, mut controller, address) = incoming(&listener).await;
+        let handshake = tokio::spawn(serve(stream, address));
+        let oversized = MAX_HANDSHAKE_PACKET as u16 + 1;
+        controller
+            .write_all(&((oversized << 2) | 1).to_le_bytes())
+            .await
+            .unwrap();
+        let error = timeout(DEADLINE, handshake)
+            .await
+            .expect("handshake should refuse the packet before reading its payload")
+            .unwrap()
+            .unwrap_err();
+        assert!(error.to_string().contains("Too big packet"), "{error}");
+        assert_eq!(ADMISSION.count(), 0);
+    }
 }

@@ -229,7 +229,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "XSCC_MANAGED_SUNSHINE_V1={}",
             u8::from(cfg!(all(
-                any(target_os = "windows", target_os = "linux", target_os = "macos"),
+                any(
+                    target_os = "windows",
+                    target_os = "linux",
+                    target_os = "macos"
+                ),
                 feature = "native-host"
             )))
         );

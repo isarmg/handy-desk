@@ -37,8 +37,6 @@ struct NativeLaunch {
 }
 
 unsafe extern "C" {
-    #[link_name = "LiGetLaunchUrlQueryParameters"]
-    fn get_launch_url_query_parameters() -> *const c_char;
     #[link_name = "LiStopConnection"]
     fn stop_connection();
     #[link_name = "LiWasConnectionTerminated"]
@@ -54,13 +52,7 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-/// Parameters the current engine appends to the Sunshine launch or resume request.
-pub fn launch_query_parameters() -> &'static CStr {
-    // The pinned engine returns a pointer to a NUL-terminated string literal.
-    unsafe { CStr::from_ptr(get_launch_url_query_parameters()) }
-}
-
-/// Values from the authorization-checked Sunshine server information and launch responses.
+/// Values from the authorization-checked XSCC launch response.
 pub struct StreamLaunch<'a> {
     pub host: &'a CStr,
     pub app_version: &'a CStr,
@@ -251,11 +243,6 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn uses_the_linked_engines_launch_parameters() {
-        assert_eq!(launch_query_parameters(), c"&corever=1");
-    }
 
     #[test]
     fn bridge_reaches_the_real_engine_validation() {

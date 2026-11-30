@@ -1,9 +1,9 @@
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-use super::{owner, MANAGER};
+#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+use super::owner;
 use super::{rpc, Request, SessionPermit};
 use crate::client::Interface;
 use device_management::protocol::HostAddress;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
 use device_management::protocol::InstanceRole;
 use hbb_common::{
     anyhow::{Context, Error},
@@ -71,27 +71,12 @@ async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
     Ok(serde_json::from_slice(&packet)?)
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) async fn accept(
-    stream: &mut Stream,
-    host_key: &[u8],
-) -> ResultType<Option<SessionPermit>> {
-    // Startup initializes the owner before opening the native listener. Unit tests and an
-    // application built without a configured binding retain the direct transport path.
-    if MANAGER.get().is_none() {
-        #[cfg(feature = "gpui-host")]
-        bail!("Host management owner is unavailable");
-        #[cfg(not(feature = "gpui-host"))]
-        return Ok(None);
-    }
+#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) async fn accept(stream: &mut Stream, host_key: &[u8]) -> ResultType<SessionPermit> {
     let manager = owner()?;
     if !manager.configured() {
-        #[cfg(feature = "gpui-host")]
         bail!("Bind XSCC Host before accepting connections");
-        #[cfg(not(feature = "gpui-host"))]
-        return Ok(None);
     }
-    stream.set_max_packet_length(4096);
     let WireMessage::Hello {
         permit,
         client_nonce,
@@ -128,7 +113,7 @@ pub(crate) async fn accept(
         },
     )
     .await?;
-    Ok(Some(transcript.permit))
+    Ok(transcript.permit)
 }
 
 pub(crate) async fn connect(

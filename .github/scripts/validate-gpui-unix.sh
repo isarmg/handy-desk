@@ -104,5 +104,10 @@ if [[ $target == x86_64-unknown-linux-gnu ]]; then
         grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing upload tests: $filter" >&2; exit 1; }
     done
 fi
+for filter in management::sunshine_session::tests gpui_session::connection::tests; do
+    output=$(cargo test --locked --lib --no-default-features --features "$core_features" --target "$target" "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
+    printf '%s\n' "$output"
+    grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing streaming tests: $filter" >&2; exit 1; }
+done
 cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin xscc-desktop --target "$target"
 python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/xscc-desktop"

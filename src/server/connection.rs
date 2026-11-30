@@ -25,7 +25,7 @@ use base::{
 };
 use cidr_utils::cidr::IpCidr;
 #[cfg(target_os = "android")]
-use hbb_common::protobuf::EnumOrUnknown;
+use hbb_common::protobuf::{EnumOrUnknown, Message as _};
 use hbb_common::{
     config::{
         self, decode_permanent_password_h1_from_storage, decode_preset_password_h1_from_storage,
@@ -35,10 +35,10 @@ use hbb_common::{
     get_time, get_version_number,
     password_security::{self as password, ApproveMode},
     sha2::{Digest, Sha256},
-    sleep, timeout,
+    sleep,
     tokio::{
         sync::mpsc,
-        time::{self, Duration, Instant},
+        time::{Duration, Instant},
     },
 };
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -46,10 +46,10 @@ use scrap::android::{call_main_service_key_event, call_main_service_pointer_inpu
 use serde_json::json;
 use std::{
     collections::HashSet,
-    net::{IpAddr, Ipv6Addr},
+    net::{Ipv6Addr, SocketAddr},
     str::FromStr,
     sync::{
-        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicI64, AtomicUsize, Ordering},
         mpsc as std_mpsc,
     },
 };
@@ -60,119 +60,13 @@ use system_shutdown;
 use crate::virtual_display_manager;
 pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
 const AUDIO_QUEUE_CAPACITY: usize = 16;
-const AUDIO_QUEUE_MAX_AGE: Duration = Duration::from_millis(150);
 
 const FAILURE_IDX_ID_WHITELIST: usize = 2;
 // How long a rejection counts, so also how long a blocked address stays blocked. Longer
 // throttles enumeration harder; shorter limits collateral on whitelisted neighbours.
 const ID_WHITELIST_FAILURE_DECAY_MINUTES: i32 = 10;
 
-/// A connection not authorized within this long of starting is closed, however alive it
-/// keeps itself: a wrong password, a pending 2FA or an accept prompt still unanswered.
-/// The controller reconnects on its own and the prompt
-/// comes back. A connection that says nothing at all goes at the 30 s idle timeout already.
-const LOGIN_GRACE: Duration = Duration::from_secs(180);
-/// Connections between accept and authorization, across every transport: the resource bound.
-/// At this many a further arrival is refused and the oldest is told to go, one at a time.
-const MAX_UNAUTHORIZED_CONNS: usize = 64;
-/// Of those, how many one address may hold at once: a quarter of the room. A fairness cap
-/// against the cheapest flood, one host with one address, not a security boundary: any pool
-/// of addresses passes it, and the bound above is what holds. Meaningful only while the
-/// address is the controller's directly connected source address.
-const MAX_UNAUTHORIZED_CONNS_PER_ADDR: usize = 16;
-/// The largest message a connection may send before it authorizes. Until then a peer sends only
-/// a public key, a login request, a test delay and a close reason, none of which carries an
-/// unbounded field - a server hands the login request's avatar out as a URL, and only a custom
-/// client that inlines an image into the avatar option instead reaches this. Sized to the read
-/// buffer tungstenite allocates per WebSocket connection regardless, so there the cap costs
-/// nothing beyond a floor already paid; with MAX_UNAUTHORIZED_CONNS it holds them to 8 MiB in
-/// all, against the 1 GiB a single one could make us hold before.
-pub const MAX_UNAUTHORIZED_MESSAGE: usize = 128 * 1024;
-
-/// A place among the unauthorized connections, taken before the identity handshake and given
-/// back on drop: at authorization, or when the connection ends first. The count of live
-/// guards is the bound; an evicted one is told to go and keeps its place until it has.
-pub struct UnauthorizedID {
-    id: i32,
-    shared: Arc<UnauthorizedShared>,
-}
-
-struct UnauthorizedShared {
-    evicted: AtomicBool,
-    notify: hbb_common::tokio::sync::Notify,
-}
-
-/// Admit a connection from `ip` among the unauthorized ones. `None` when that address already
-/// holds its share, or when the global limit is reached: then the oldest connection is told to
-/// go, unless one is on its way out already, and this one is refused rather than let in on a
-/// place that is still occupied. At most one connection is ever on its way out, so a burst of
-/// refused arrivals clears no more room than a single one. The controller retries on its own.
-pub fn admit_unauthorized(id: i32, ip: IpAddr) -> Option<UnauthorizedID> {
-    let mut conns = UNAUTHORIZED_CONNS.lock().unwrap();
-    if conns.iter().filter(|(_, held, _)| *held == ip).count() >= MAX_UNAUTHORIZED_CONNS_PER_ADDR {
-        return None;
-    }
-    if conns.len() >= MAX_UNAUTHORIZED_CONNS {
-        if let Some((_, _, oldest)) = conns.first() {
-            if !oldest.evicted.swap(true, Ordering::AcqRel) {
-                oldest.notify.notify_one();
-            }
-        }
-        return None;
-    }
-    let shared = Arc::new(UnauthorizedShared {
-        evicted: AtomicBool::new(false),
-        notify: hbb_common::tokio::sync::Notify::new(),
-    });
-    conns.push((id, ip, shared.clone()));
-    Some(UnauthorizedID { id, shared })
-}
-
-impl UnauthorizedID {
-    /// Whether this connection was told to go to make room for a newer one.
-    pub fn is_evicted(&self) -> bool {
-        self.shared.evicted.load(Ordering::Acquire)
-    }
-
-    /// Resolves once this connection is told to go; at once if it already was.
-    pub async fn evicted(&self) {
-        if self.is_evicted() {
-            return;
-        }
-        self.shared.notify.notified().await;
-    }
-}
-
-impl Drop for UnauthorizedID {
-    fn drop(&mut self) {
-        UNAUTHORIZED_CONNS
-            .lock()
-            .unwrap()
-            .retain(|(id, _, _)| *id != self.id);
-    }
-}
-
-/// Resolves when the connection holding `unauthorized` is evicted; never once it has
-/// authorized and given its place back.
-async fn unauthorized_evicted(unauthorized: &Option<UnauthorizedID>) {
-    match unauthorized {
-        Some(u) => u.evicted().await,
-        None => std::future::pending().await,
-    }
-}
-
-/// Resolves at the login deadline of a connection started at `started`; never once it has
-/// authorized.
-async fn login_deadline(authorized: bool, started: Instant) {
-    if authorized {
-        return std::future::pending().await;
-    }
-    time::sleep_until(started + LOGIN_GRACE).await
-}
-
 lazy_static::lazy_static! {
-    // Connections between accept and authorization, oldest first; see admit_unauthorized.
-    static ref UNAUTHORIZED_CONNS: Mutex<Vec<(i32, IpAddr, Arc<UnauthorizedShared>)>> = Default::default();
     // [0] password, [1] 2FA, [2] ID whitelist.
     // Bucket 2 is separate so its rejections do not touch the password / 2FA budgets. It is
     // decayed in `check_id_whitelist` and cleared on auth, never on a bare id match.
@@ -278,7 +172,6 @@ pub struct Connection {
     rx_video: mpsc::UnboundedReceiver<(Instant, Arc<Message>)>,
     server: super::ServerPtrWeak,
     hash: Hash,
-    timer: crate::RustDeskInterval,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
     #[cfg(all(
@@ -286,8 +179,6 @@ pub struct Connection {
         not(any(target_os = "android", target_os = "ios"))
     ))]
     managed_permit: Option<crate::management::SessionPermit>,
-    // The place among the unauthorized connections; given back at authorization.
-    unauthorized_id: Option<UnauthorizedID>,
     require_2fa: Option<totp_rs::TOTP>,
     awaiting_2fa: bool,
     keyboard: bool,
@@ -432,10 +323,6 @@ impl Subscriber for ConnInner {
     }
 }
 
-const TEST_DELAY_TIMEOUT: Duration = Duration::from_secs(1);
-const SEC30: Duration = Duration::from_secs(30);
-const H1: Duration = Duration::from_secs(3600);
-const MILLI1: Duration = Duration::from_millis(1);
 const SEND_TIMEOUT_VIDEO: u64 = 12_000;
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -464,535 +351,6 @@ impl Connection {
         writer.migrate_video(&mut self.rx_video)?;
         *published = Some(writer);
         Ok(())
-    }
-
-    pub async fn start(
-        addr: SocketAddr,
-        stream: crate::session_transport::SessionTransport,
-        id: i32,
-        server: super::ServerPtrWeak,
-        meta: super::ConnectionMeta,
-        unauthorized: UnauthorizedID,
-    ) {
-        let super::ConnectionMeta {
-            control_permissions,
-            ..
-        } = meta;
-        // Android is not supported yet, so we always set control_permissions to None.
-        #[cfg(target_os = "android")]
-        let control_permissions = None;
-        let _raii_id = raii::ConnectionID::new(id);
-        let _raii_control_permissions_id =
-            raii::ControlPermissionsID::new(id, &control_permissions);
-        let salt = Config::get_effective_permanent_password_salt();
-        let hash = Hash {
-            salt,
-            challenge: Config::get_auto_password(6),
-            ..Default::default()
-        };
-        let (tx_from_cm_holder, mut rx_from_cm) = mpsc::unbounded_channel::<ipc::Data>();
-        // holding tx_from_cm_holder to avoid cpu burning of rx_from_cm.recv when all sender closed
-        let tx_from_cm = tx_from_cm_holder.clone();
-        let (tx_to_cm, rx_to_cm) = mpsc::unbounded_channel::<ipc::Data>();
-        let (tx, mut rx) = mpsc::unbounded_channel::<(Instant, Arc<Message>)>();
-        let (tx_video, rx_video) = mpsc::unbounded_channel::<(Instant, Arc<Message>)>();
-        let (tx_input, _rx_input) = std_mpsc::channel();
-        let (tx_from_authed, mut rx_from_authed) = mpsc::unbounded_channel::<ipc::Data>();
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let tx_cloned = tx.clone();
-        let mut conn = Self {
-            inner: ConnInner::new(id, Some(tx), Some(tx_video)),
-            require_2fa: crate::auth_2fa::get_2fa(None),
-            awaiting_2fa: false,
-            // Defer display enumeration until login succeeds. Monitor login replaces this
-            // with the primary index returned with the refreshed display snapshot.
-            display_idx: 0,
-            stream,
-            rx_video,
-            server,
-            hash,
-            timer: crate::rustdesk_interval(time::interval(SEC30)),
-            tx_to_cm,
-            authorized: false,
-            #[cfg(all(
-                feature = "managed",
-                not(any(target_os = "android", target_os = "ios"))
-            ))]
-            managed_permit: meta.managed_permit,
-            unauthorized_id: Some(unauthorized),
-            keyboard: Self::permission(keys::OPTION_ENABLE_KEYBOARD, &control_permissions),
-            clipboard: Self::permission(keys::OPTION_ENABLE_CLIPBOARD, &control_permissions),
-            audio: Self::permission(keys::OPTION_ENABLE_AUDIO, &control_permissions),
-            // to-do: make sure is the option correct here
-            restart: Self::permission(keys::OPTION_ENABLE_REMOTE_RESTART, &control_permissions),
-            block_input: Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &control_permissions),
-            privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
-            control_permissions,
-            last_test_delay: None,
-            network_delay: 0,
-            lock_after_session_end: false,
-            show_remote_cursor: false,
-            follow_remote_cursor: false,
-            follow_remote_window: false,
-            multi_ui_session: false,
-            ip: "".to_owned(),
-            disable_audio: false,
-            disable_clipboard: false,
-            disable_keyboard: false,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            show_my_cursor: false,
-            tx_input,
-            video_ack_required: false,
-            lr: Default::default(),
-            login_scope: None,
-            peer_argb: 0u32,
-            session_last_recv_time: None,
-            #[cfg(windows)]
-            portable: Default::default(),
-            options_in_login: None,
-            #[cfg(target_os = "android")]
-            pressed_modifiers: Default::default(),
-            closed: false,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            start_cm_ipc_para: Some(StartCmIpcPara {
-                rx_to_cm,
-                tx_from_cm,
-            }),
-            auto_disconnect_timer: None,
-            authed_conn_id: None,
-            last_supported_encoding: None,
-            services_subed: false,
-            #[cfg(target_os = "macos")]
-            retina: Retina::default(),
-            tx_from_authed,
-            scope_violation_messages: HashSet::new(),
-        };
-        let addr = hbb_common::try_into_v4(addr);
-        if !conn.on_open(addr).await {
-            conn.closed = true;
-            // sleep to ensure msg got received.
-            sleep(1.).await;
-            return;
-        }
-        #[cfg(target_os = "android")]
-        start_channel(rx_to_cm, tx_from_cm);
-        #[cfg(target_os = "android")]
-        conn.send_permission(Permission::Keyboard, conn.keyboard)
-            .await;
-        #[cfg(not(target_os = "android"))]
-        if !conn.keyboard {
-            conn.send_permission(Permission::Keyboard, false).await;
-        }
-        if !conn.clipboard {
-            conn.send_permission(Permission::Clipboard, false).await;
-        }
-        if !conn.audio {
-            conn.send_permission(Permission::Audio, false).await;
-        }
-        if !conn.restart {
-            conn.send_permission(Permission::Restart, false).await;
-        }
-        if !conn.block_input {
-            conn.send_permission(Permission::BlockInput, false).await;
-        }
-        if !conn.privacy_mode {
-            conn.send_permission(Permission::PrivacyMode, false).await;
-        }
-        let mut test_delay_timer =
-            crate::rustdesk_interval(time::interval_at(Instant::now(), TEST_DELAY_TIMEOUT));
-        let mut last_recv_time = Instant::now();
-        let started = Instant::now();
-
-        conn.stream.set_send_timeout(SEND_TIMEOUT_VIDEO);
-
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        std::thread::spawn(move || Self::handle_input(_rx_input, tx_cloned));
-        let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
-        #[cfg(all(feature = "gpui-host", feature = "udp-media"))]
-        let mut congestion_timer =
-            crate::rustdesk_interval(time::interval(Duration::from_millis(250)));
-
-        loop {
-            tokio::select! {
-                // Both end an unauthorized connection at once, not on the next timer tick:
-                // told to go to make room, or past the grace for its authorization. Neither
-                // fires once the connection has authorized.
-                _ = unauthorized_evicted(&conn.unauthorized_id) => {
-                    conn.on_close("Timeout", true).await;
-                    break;
-                }
-                _ = login_deadline(conn.authorized, started) => {
-                    conn.on_close("Timeout", true).await;
-                    break;
-                }
-                Some(data) = rx_from_cm.recv() => {
-                    match data {
-                        ipc::Data::Authorize => {
-
-                            conn.require_2fa.take();
-                            if !conn.send_logon_response_and_keep_alive().await {
-                                break;
-                            }
-                        }
-                        ipc::Data::Close => {
-                            conn.send_close_reason_no_retry("").await;
-                            conn.on_close("connection manager", true).await;
-                            break;
-                        }
-                        // The connection manager's window went away rather than a person
-                        // disconnecting this peer. End the session exactly as above, but do not
-                        // send the manual close reason: it is the one thing that stops the peer
-                        // from retrying, and on a logout the retry is the whole point - it is
-                        // what puts the peer back on the login screen a moment later.
-                        #[cfg(target_os = "linux")]
-                        ipc::Data::CmWindowClosed => {
-                            conn.on_close("connection manager window closed", true).await;
-                            break;
-                        }
-                        ipc::Data::CmErr(e) => {
-                            if e != "expected" {
-                                // cm closed before connection
-                                conn.on_close(&format!("connection manager error: {}", e), false).await;
-                                break;
-                            }
-                        }
-                        ipc::Data::SwitchPermission{name, enabled} => {
-                            log::info!("Change permission {} -> {}", name, enabled);
-                            if &name == "keyboard" {
-                                conn.keyboard = enabled;
-                                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                                if !enabled {
-                                    #[cfg(windows)]
-                                    conn.tx_input.send(MessageInput::BlockOff).ok();
-                                    conn.release_mouse_buttons();
-                                    conn.release_pressed_modifiers();
-                                }
-                                conn.send_permission(Permission::Keyboard, enabled).await;
-                                if let Some(s) = conn.server.upgrade() {
-                                    s.write().unwrap().subscribe(
-                                        super::clipboard_service::NAME,
-                                        conn.inner.clone(), conn.can_sub_clipboard_service());
-                                    s.write().unwrap().subscribe(
-                                        NAME_CURSOR,
-                                        conn.inner.clone(), enabled || conn.show_remote_cursor);
-                                }
-                            } else if &name == "clipboard" {
-                                conn.clipboard = enabled;
-                                conn.send_permission(Permission::Clipboard, enabled).await;
-                                if let Some(s) = conn.server.upgrade() {
-                                    s.write().unwrap().subscribe(
-                                        super::clipboard_service::NAME,
-                                        conn.inner.clone(), conn.can_sub_clipboard_service());
-                                }
-                            } else if &name == "audio" {
-                                conn.audio = enabled;
-                                conn.send_permission(Permission::Audio, enabled).await;
-                                if conn.authorized {
-                                    if let Some(s) = conn.server.upgrade() {
-                                        s.write().unwrap().subscribe(
-                                            super::audio_service::NAME,
-                                            conn.inner.clone(), conn.audio_enabled());
-                                    }
-                                }
-                            } else if &name == "restart" {
-                                conn.restart = enabled;
-                                conn.send_permission(Permission::Restart, enabled).await;
-                            } else if &name == "block_input" {
-                                conn.block_input = enabled;
-                                #[cfg(windows)]
-                                if !enabled {
-                                    conn.tx_input.send(MessageInput::BlockOff).ok();
-                                }
-                                conn.send_permission(Permission::BlockInput, enabled).await;
-                            } else if &name == "privacy_mode" {
-                                // Keep permission state and runtime state consistent:
-                                // when revoking the permission, try to leave privacy mode first.
-                                // Otherwise we could end up in an inconsistent state where
-                                // permission looks disabled while privacy mode is still active.
-                                if !enabled && privacy_mode::is_in_privacy_mode() {
-                                    if let Some(conn_id) = privacy_mode::get_privacy_mode_conn_id() {
-                                        if conn_id == conn.inner.id() {
-                                            let impl_key =
-                                                privacy_mode::get_cur_impl_key().unwrap_or_default();
-                                            let turn_off_res =
-                                                privacy_mode::turn_off_privacy(conn_id, None);
-                                            match turn_off_res {
-                                                Some(Ok(_)) => {
-                                                    let msg_out = crate::common::make_privacy_mode_msg(
-                                                        back_notification::PrivacyModeState::PrvOffByPeer,
-                                                        impl_key.clone(),
-                                                    );
-                                                    conn.send(msg_out).await;
-                                                }
-                                                _ => {
-                                                    let msg_out = Self::turn_off_privacy_result_to_msg(
-                                                        turn_off_res,
-                                                        impl_key,
-                                                    );
-                                                    conn.send(msg_out).await;
-                                                    // Turn-off failed, so revert CM's optimistic toggle
-                                                    // and keep the previous permission value.
-                                                    conn.send_to_cm(ipc::Data::SwitchPermission {
-                                                        name: "privacy_mode".to_owned(),
-                                                        enabled: conn.privacy_mode,
-                                                    });
-                                                    continue;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                conn.privacy_mode = enabled;
-                                conn.send_permission(Permission::PrivacyMode, enabled).await;
-                            }
-                        }
-                        ipc::Data::RawMessage(bytes) => {
-                            allow_err!(conn.stream.send_raw(bytes).await);
-                        }
-                        ipc::Data::PrivacyModeState((_, state, impl_key)) => {
-                            let msg_out = match state {
-                                privacy_mode::PrivacyModeState::OffSucceeded => {
-                                    crate::common::make_privacy_mode_msg(
-                                        back_notification::PrivacyModeState::PrvOffSucceeded,
-                                        impl_key,
-                                    )
-                                }
-                                privacy_mode::PrivacyModeState::OffByPeer => {
-                                    crate::common::make_privacy_mode_msg(
-                                        back_notification::PrivacyModeState::PrvOffByPeer,
-                                        impl_key,
-                                    )
-                                }
-                                privacy_mode::PrivacyModeState::OffUnknown => {
-                                     crate::common::make_privacy_mode_msg(
-                                        back_notification::PrivacyModeState::PrvOffUnknown,
-                                        impl_key,
-                                    )
-                                }
-                            };
-                            conn.send(msg_out).await;
-                        }
-                        #[cfg(windows)]
-                        ipc::Data::DataPortableService(ipc::DataPortableService::RequestStart) => {
-                            if let Err(e) = portable_client::start_portable_service(portable_client::StartPara::Direct) {
-                                log::error!("Failed to start portable service from cm: {:?}", e);
-                            }
-                        }
-                        _ => {}
-                    }
-                },
-                res = conn.stream.next() => {
-                    if let Some(res) = res {
-                        match res {
-                            Err(err) => {
-                                conn.on_close(&err.to_string(), true).await;
-                                break;
-                            },
-                            Ok(bytes) => {
-                                last_recv_time = Instant::now();
-                                conn.session_last_recv_time.as_mut().map(|t| *t.lock().unwrap() = Instant::now());
-                                if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
-                                    if !conn.on_message(msg_in).await {
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        conn.on_close("Reset by the peer", true).await;
-                        break;
-                    }
-                },
-
-                Some((instant, value)) = conn.rx_video.recv() => {
-                    if !conn.video_ack_required {
-                        if let Some(message::Union::VideoFrame(vf)) = &value.union {
-                            video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
-                        }
-                    }
-                    if let Err(err) = conn.stream.send(&value as &Message).await {
-                        conn.on_close(&err.to_string(), false).await;
-                        break;
-                    }
-                },
-                Some((instant, value)) = rx.recv() => {
-                    #[allow(unused_mut)]
-                    let mut msg = value;
-
-                    if matches!(&msg.union, Some(message::Union::AudioFrame(_))) {
-                        conn.inner.release_audio_slot();
-                        if !conn.audio_enabled() || instant.elapsed() > AUDIO_QUEUE_MAX_AGE {
-                            continue;
-                        }
-                    }
-                    #[cfg(all(target_os = "macos", feature = "gpui-host"))]
-                    let mut display_change = None;
-                    match &msg.union {
-                        Some(message::Union::Misc(m)) => {
-                            // This is the typed internal service channel, not
-                            // untrusted peer input or a per-packet wire parser.
-                            #[cfg(feature = "udp-media")]
-                            if service_bitrate_auto_reset(m) {
-                                if let Err(error) = conn.stream.set_media_bitrate_limit(0) {
-                                    conn.on_close(&error.to_string(), false).await;
-                                    break;
-                                }
-                            }
-                            match &m.union {
-                                Some(misc::Union::AudioFormat(_)) if !conn.audio_enabled() => continue,
-                                Some(misc::Union::StopService(_)) => {
-                                    conn.send_close_reason_no_retry("").await;
-                                    conn.on_close("stop service", false).await;
-                                    break;
-                                }
-                                _ => {},
-                            }
-                        }
-                        Some(message::Union::PeerInfo(_pi)) => {
-                            conn.refresh_video_display(None);
-                            #[cfg(all(target_os = "macos", not(feature = "gpui-host")))]
-                            conn.retina.set_displays(&_pi.displays);
-                            #[cfg(all(target_os = "macos", feature = "gpui-host"))]
-                            {
-                                if crate::platform::macos_virtual_display::available()
-                                    && _pi.displays != display_service::get_sync_displays()
-                                {
-                                    continue;
-                                }
-                                display_change = conn.synchronize_macos_display_topology(&_pi.displays);
-                            }
-                        }
-                        Some(message::Union::CursorPosition(pos)) => {
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                            {
-                                if conn.follow_remote_cursor {
-                                    conn.handle_cursor_switch_display(pos.clone()).await;
-                                }
-                            }
-                            #[cfg(target_os = "macos")]
-                            if let Some(new_msg) = conn.retina.on_cursor_pos(&pos, conn.display_idx) {
-                                msg = Arc::new(new_msg);
-                            }
-                        }
-                        Some(message::Union::MultiClipboards(_multi_clipboards)) => {
-                            #[cfg(not(target_os = "ios"))]
-                            if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
-                                if let Err(err) = conn.stream.send(&msg_out).await {
-                                    conn.on_close(&err.to_string(), false).await;
-                                    break;
-                                }
-                                continue;
-                            }
-                        }
-                        _ => {}
-                    }
-
-                    let msg: &Message = &msg;
-                    if let Err(err) = conn.stream.send(msg).await {
-                        conn.on_close(&err.to_string(), false).await;
-                        break;
-                    }
-                    #[cfg(all(target_os = "macos", feature = "gpui-host"))]
-                    if let Some(display_change) = display_change {
-                        conn.send(display_change).await;
-                        conn.refresh_video_display(Some(conn.display_idx));
-                    }
-                },
-                Some(data) = rx_from_authed.recv() => {
-                    match data {
-                        ipc::Data::Close => {
-                            let notification = crate::common::make_privacy_mode_msg(
-                                back_notification::PrivacyModeState::PrvOnByOther,
-                                String::new(),
-                            );
-                            allow_err!(conn.stream.send_terminal(&notification).await);
-                            conn.on_close("privacy mode", false).await;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                _ = async {
-                    #[cfg(all(feature = "gpui-host", feature = "udp-media"))]
-                    congestion_timer.tick().await;
-                    #[cfg(not(all(feature = "gpui-host", feature = "udp-media")))]
-                    std::future::pending::<()>().await;
-                }, if conn.authorized => {
-                    // Pass a constrained path budget to the encoder within a fraction of a second.
-                    #[cfg(all(feature = "gpui-host", feature = "udp-media"))]
-                    if let Some(budget) = conn.stream.video_bitrate_budget() {
-                        video_service::VIDEO_QOS.lock().unwrap().user_transport_congestion(conn.inner.id(), budget);
-                    }
-                }
-                _ = second_timer.tick() => {
-                    #[cfg(all(feature = "gpui-host", feature = "udp-media"))]
-                    video_service::VIDEO_QOS.lock().unwrap().user_transport_bitrate(conn.inner.id(), conn.stream.video_bitrate_budget());
-                    #[cfg(all(feature = "managed", not(any(target_os = "android", target_os = "ios"))))]
-                    if !conn.session_authority_valid() {
-                        conn.send_close_reason_no_retry("Management authorization expired").await;
-                        conn.on_close("management authorization expired", true).await;
-                        break;
-                    }
-                    #[cfg(windows)]
-                    conn.portable_check();
-                    raii::AuthedConnID::check_wake_lock_on_setting_changed();
-                    if let Some((instant, minute)) = conn.auto_disconnect_timer.as_ref() {
-                        if instant.elapsed().as_secs() > minute * 60 {
-                            conn.send_close_reason_no_retry("Connection failed due to inactivity").await;
-                            conn.on_close("auto disconnect", true).await;
-                            break;
-                        }
-                    }
-                    #[cfg(feature = "hwcodec")]
-                    conn.update_supported_encoding();
-                }
-                _ = test_delay_timer.tick() => {
-                    if last_recv_time.elapsed() >= SEC30 {
-                        conn.on_close("Timeout", true).await;
-                        break;
-                    }
-                    // The control end will jump out of the loop after receiving LoginResponse and will not reply to the TestDelay
-                    if conn.last_test_delay.is_none() {
-                        conn.last_test_delay = Some(Instant::now());
-                        #[cfg(feature = "gpui-host")]
-                        let target_bitrate = {
-                            let name = video_service::get_service_name(conn.video_source(), conn.display_idx);
-                            video_service::VIDEO_QOS.lock().unwrap().bitrate_for_display(&name)
-                        };
-                        #[cfg(not(feature = "gpui-host"))]
-                        let target_bitrate = video_service::VIDEO_QOS.lock().unwrap().bitrate();
-                        let mut msg_out = Message::new();
-                        msg_out.set_test_delay(TestDelay{
-                            last_delay: conn.network_delay,
-                            target_bitrate,
-                            ..Default::default()
-                        });
-                        conn.send(msg_out.into()).await;
-                    }
-                    if conn.is_authed_remote_conn() {
-                        if let Some(last_test_delay) = conn.last_test_delay {
-                            video_service::VIDEO_QOS.lock().unwrap().user_delay_response_elapsed(id, last_test_delay.elapsed().as_millis());
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(video_privacy_conn_id) = privacy_mode::get_privacy_mode_conn_id() {
-            if video_privacy_conn_id == id {
-                let _ = Self::turn_off_privacy_to_msg(id, String::new());
-            }
-        }
-        video_service::notify_video_frame_fetched_by_conn_id(id, None);
-
-        if let Some(s) = conn.server.upgrade() {
-            let mut s = s.write().unwrap();
-            s.remove_connection(&conn.inner);
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            try_stop_record_cursor_pos();
-        }
-        conn.on_close("End", true).await;
-        log::info!("#{} connection loop exited", id);
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1264,7 +622,6 @@ impl Connection {
         self.awaiting_2fa = false;
         self.stream.set_max_packet_length(usize::MAX);
         self.authorized = true;
-        self.unauthorized_id = None;
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
         // session remembers, so they are not affected.
@@ -4508,10 +3865,6 @@ mod test {
         peer.release_audio_slot();
     }
 
-    // The registry is process-global and the harness runs tests in parallel threads, so every
-    // test that admits connections holds this first; a poisoned lock is still a lock.
-    static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[cfg(feature = "udp-media")]
     #[test]
     fn gpui_only_explicit_internal_auto_feedback_resets_the_wire_ceiling() {
@@ -4524,10 +3877,6 @@ mod test {
             });
             assert_eq!(service_bitrate_auto_reset(&misc), expected);
         }
-    }
-
-    fn unauthorized_count() -> usize {
-        UNAUTHORIZED_CONNS.lock().unwrap().len()
     }
 
     #[cfg(windows)]
@@ -4545,129 +3894,6 @@ mod test {
             replies.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
-    }
-
-    #[test]
-    fn test_unauthorized_admission_is_per_address() {
-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let a: IpAddr = "203.0.113.1".parse().unwrap();
-        let b: IpAddr = "203.0.113.2".parse().unwrap();
-        let held: Vec<_> = (0..MAX_UNAUTHORIZED_CONNS_PER_ADDR as i32)
-            .map(|i| admit_unauthorized(1_000_000 + i, a).unwrap())
-            .collect();
-        assert!(admit_unauthorized(1_000_100, a).is_none());
-        assert!(
-            held.iter().all(|u| !u.is_evicted()),
-            "a refusal evicts nobody"
-        );
-        let other = admit_unauthorized(1_000_101, b).unwrap();
-        assert!(!other.is_evicted());
-        drop(held);
-        assert!(admit_unauthorized(1_000_102, a).is_some());
-    }
-
-    /// A loopback TCP connection as create_tcp_connection sees it, and the controller's end,
-    /// which never speaks: the connection stalls in the identity handshake.
-    async fn stalled_incoming() -> (Stream, Stream, SocketAddr) {
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
-            .await
-            .unwrap();
-        let host = listener.local_addr().unwrap().to_string();
-        let controller = hbb_common::socket_client::connect_tcp(host, 3000)
-            .await
-            .unwrap();
-        let (accepted, addr) = listener.accept().await.unwrap();
-        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
-        (served, controller, addr)
-    }
-
-    // Live connections, not bookkeeping: with the limit reached by connections stalled in the
-    // handshake, one more arrival is refused and the oldest handshake is ended at once, not on
-    // a timer tick, so the live count never exceeds the limit and a place opens only then.
-    #[tokio::test]
-    async fn test_unauthorized_limit_bounds_live_handshakes() {
-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let server = crate::server::new_for_test();
-        let mut controllers = Vec::new();
-        let mut handshakes = Vec::new();
-        for i in 0..MAX_UNAUTHORIZED_CONNS {
-            let (served, controller, _) = stalled_incoming().await;
-            controllers.push(controller);
-            // Each from an address of its own, so only the global limit is in play.
-            let addr: SocketAddr = format!("192.0.2.{}:1", i + 1).parse().unwrap();
-            let server = server.clone();
-            handshakes.push(tokio::spawn(async move {
-                crate::server::create_tcp_connection(server, served, addr, Default::default()).await
-            }));
-        }
-        for _ in 0..200 {
-            if unauthorized_count() == MAX_UNAUTHORIZED_CONNS {
-                break;
-            }
-            hbb_common::sleep(0.02).await;
-        }
-        assert_eq!(unauthorized_count(), MAX_UNAUTHORIZED_CONNS);
-        assert!(handshakes.iter().all(|h| !h.is_finished()));
-
-        let (served, _controller, _) = stalled_incoming().await;
-        let addr: SocketAddr = "192.0.2.200:1".parse().unwrap();
-        let refused =
-            crate::server::create_tcp_connection(server.clone(), served, addr, Default::default())
-                .await;
-        assert!(refused.is_err());
-        let ended = hbb_common::timeout(2000, handshakes.remove(0)).await;
-        assert!(
-            matches!(ended, Ok(Ok(Err(_)))),
-            "the oldest handshake ends on eviction"
-        );
-        assert_eq!(unauthorized_count(), MAX_UNAUTHORIZED_CONNS - 1);
-        assert!(
-            handshakes.iter().all(|h| !h.is_finished()),
-            "only the oldest was ended"
-        );
-
-        drop(controllers);
-        for h in handshakes {
-            assert!(
-                matches!(hbb_common::timeout(3000, h).await, Ok(Ok(Err(_)))),
-                "a stalled handshake ends when its controller goes"
-            );
-        }
-        assert_eq!(unauthorized_count(), 0, "no handshake outlives the test");
-    }
-
-    // The cap is on before the identity handshake reads. A header declaring one byte over it,
-    // written to the wire as the codec would read it, ends the handshake on the header alone -
-    // the payload is neither waited for nor read - and releases the place the connection held.
-    #[tokio::test]
-    async fn test_unauthorized_frame_is_refused_on_its_header() {
-        use hbb_common::tokio::io::AsyncWriteExt;
-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let server = crate::server::new_for_test();
-        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
-            .await
-            .unwrap();
-        let (controller, accepted) = tokio::join!(
-            tokio::net::TcpStream::connect(listener.local_addr().unwrap()),
-            listener.accept()
-        );
-        let (mut controller, (accepted, addr)) = (controller.unwrap(), accepted.unwrap());
-        let served = Stream::Tcp(hbb_common::tcp::FramedStream::from(accepted, addr));
-        let handshake = tokio::spawn(async move {
-            crate::server::create_tcp_connection(server, served, addr, Default::default()).await
-        });
-        let n = MAX_UNAUTHORIZED_MESSAGE + 1;
-        controller
-            .write_all(&(((n << 2) | 0x3) as u32).to_le_bytes())
-            .await
-            .unwrap();
-        match hbb_common::timeout(2000, handshake).await {
-            Ok(Ok(Err(e))) => assert!(e.to_string().contains("Too big packet"), "{}", e),
-            Ok(Ok(Ok(_))) => panic!("a frame over the cap was accepted"),
-            Ok(Err(e)) => panic!("the handshake task panicked: {}", e),
-            Err(_) => panic!("the handshake waited for a payload the header should have refused"),
-        }
-        assert_eq!(unauthorized_count(), 0);
     }
 
     #[test]

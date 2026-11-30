@@ -288,7 +288,10 @@ jobs:
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::windows::tests"
       - name: Test encrypted management handshake and connection-close errors
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::transport::tests"
+        run: |
+          foreach ($filter in @('management::transport::tests', 'management::sunshine_session::tests')) {
+            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
+          }
       - name: Test framed transport wire compatibility and blocked-write isolation
         if: ${{ !inputs.build_only }}
         run: cargo test --locked -p hbb_common --lib --target x86_64-pc-windows-msvc tcp::tests
@@ -307,7 +310,7 @@ jobs:
           }
           cargo test --locked -p xscc-session-transport --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
-          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
+          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::connection::tests', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
             ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
           }
       - name: Test frame-rate-aware codec budget and timestamp duration

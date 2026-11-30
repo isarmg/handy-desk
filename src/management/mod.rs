@@ -13,8 +13,6 @@ pub use owner::{DisplayRequest, OwnerRequest};
 #[cfg(all(target_os = "android", feature = "gpui-mobile-session"))]
 mod gpui_android_owner;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub(crate) use transport::accept;
 pub(crate) use transport::{check_controller, connect};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile;
