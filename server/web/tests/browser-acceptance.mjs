@@ -197,6 +197,16 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('link', { name: host.name })).toHaveCount(0);
   omitOwnership = false;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  const rows = page.getByRole('table', { name: '远程控制实例' }).getByRole('rowheader');
+  const search = page.getByRole('searchbox', { name: '搜索实例' });
+  const role = page.getByLabel('筛选角色');
+  await search.fill('  ');
+  await expect(rows).toHaveText(devices.map(device => device.name));
+  await role.selectOption('controller');
+  await expect(rows).toHaveText([controller.name]);
+  await role.selectOption('all');
+  await search.fill('  AcCoUnT-HoSt  ');
+  await expect(rows).toHaveText([accountHost.name]);
   await page.getByRole('link', { name: accountHost.name }).click();
   await expect(page.getByRole('heading', { name: '账号设备凭据' })).toBeVisible();
   await expect(page.getByRole('button', { name: '撤销客户端凭据' })).toBeVisible();

@@ -50,8 +50,9 @@ function DeviceTable({ devices, session, onExpired, onRemoved }) {
   const [candidate, setCandidate] = useState(null);
   const { run, busy, error } = useAction(onExpired);
   const query = search.trim().toLowerCase();
-  const matches = devices.filter(device => (role === 'all' || device.role === role)
-    && [device.name, device.id, device.capabilities?.os].some(text => text?.toLowerCase().includes(query)));
+  const matches = !query && role === 'all' ? devices
+    : devices.filter(device => (role === 'all' || device.role === role)
+      && (!query || [device.name, device.id, device.capabilities?.os].some(text => text?.toLowerCase().includes(query))));
   return <section className="card stack" aria-label="实例列表">
     <div className="fields table-filters">
       <label>搜索实例<input type="search" placeholder="名称、实例 ID 或平台" value={search} onChange={event => setSearch(event.target.value)} /></label>
