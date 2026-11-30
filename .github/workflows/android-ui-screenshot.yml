@@ -71,12 +71,21 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'emulator' 'platform-tools' "$ANDROID_SYSTEM_IMAGE" </dev/null
-          { id; ls -l /dev/kvm || true; } > evidence/android-ui/kvm-access.txt 2>&1
-          if ! test -c /dev/kvm || ! test -r /dev/kvm || ! test -w /dev/kvm; then
-            echo 'Existing runner permissions do not allow KVM; no device permissions were changed.' | tee -a evidence/android-ui/kvm-access.txt
-            exit 1
-          fi
-          "$ANDROID_HOME/emulator/emulator" -accel-check | tee -a evidence/android-ui/kvm-access.txt
+          {
+            id
+            test -c /dev/kvm || { echo 'The runner does not have a KVM device'; exit 1; }
+            ls -l /dev/kvm
+            if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+              sudo chown "$(id -u)" /dev/kvm || exit 1
+              sudo chmod u+rw /dev/kvm || exit 1
+              ls -l /dev/kvm
+            fi
+            if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+              echo 'The runner cannot access its KVM device'
+              exit 1
+            fi
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          } 2>&1 | tee evidence/android-ui/kvm-access.txt
       - name: Run the unchanged ARM64 APK and capture the actual Android screen
         run: |
           bash .github/scripts/capture-android-ui.sh \
