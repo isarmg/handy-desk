@@ -53,8 +53,6 @@ namespace nvhttp {
   // The negative fourth version component selects Sunshine features in Moonlight.
   constexpr auto APP_VERSION = "7.1.431.-1";
   constexpr auto GFE_VERSION = "3.23.0.74";
-  constexpr auto desktop_app_id = 1;
-  constexpr auto stereo_surround_flags = (3 << 16) | 2;
   // The embedded client uses H.264. NVENC supports dimensions up to 4096 for H.264.
   constexpr std::int64_t max_h264_dimension = 4096;
   constexpr std::int64_t max_stream_fps = 120;
@@ -434,7 +432,6 @@ namespace nvhttp {
 
   struct stream_client_t {
     std::string certificate;
-    std::string name;
     std::shared_ptr<const rtsp_stream::client_authorization_t> authorization;
 
     bool authorized() const {
@@ -458,7 +455,7 @@ namespace nvhttp {
     if (client == client_root.named_devices.end()) {
       return {};
     }
-    return stream_client_t {std::move(pem), client->name, client->stream_authorization};
+    return stream_client_t {std::move(pem), client->stream_authorization};
   }
 
   std::optional<stream_client_t> verified_stream_client(SSL *ssl) {
@@ -643,16 +640,11 @@ namespace nvhttp {
     launch->width = request.width;
     launch->height = request.height;
     launch->fps = request.fps;
-    launch->appid = desktop_app_id;
-    launch->surround_info = stereo_surround_flags;
 
     const auto key = util::from_hex_vec(request.key_hex, true);
     std::copy(key.cbegin(), key.cend(), std::back_inserter(launch->gcm_key));
-    // The embedded Moonlight core negotiates encrypted RTSP.
     launch->rtsp_cipher = crypto::cipher::gcm_t {launch->gcm_key, false};
-    launch->rtsp_url_scheme = "rtspenc://";
     launch->client_cert = std::move(client.certificate);
-    launch->client_name = std::move(client.name);
     launch->client_authorization = std::move(client.authorization);
 
     unsigned char ping_payload[8];
@@ -767,8 +759,7 @@ namespace nvhttp {
     }
 
     const auto rtsp_url = std::format(
-      "{}{}:{}",
-      launch->rtsp_url_scheme,
+      "rtspenc://{}:{}",
       net::addr_to_url_escaped_string(request->local_endpoint().address()),
       net::map_port(rtsp_stream::RTSP_SETUP_PORT)
     );

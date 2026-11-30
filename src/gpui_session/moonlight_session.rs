@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 use sunshine_host::stream_control::{PreparedStream, VideoMode};
-use tokio::sync::mpsc::{error::TryRecvError, UnboundedReceiver};
+use tokio::{
+    sync::mpsc::{error::TryRecvError, UnboundedReceiver},
+    task::JoinHandle,
+};
 use xscc_moonlight_client::{
     AudioPacket, Connection, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
 };
@@ -70,10 +73,20 @@ pub(super) async fn run(
             }
         }
     };
+    let finished = finish_playback(&stop, control, worker).await;
+    result.and(finished)
+}
+
+async fn finish_playback(
+    stop: &AtomicBool,
+    control: Stream,
+    worker: JoinHandle<ResultType<()>>,
+) -> ResultType<()> {
     stop.store(true, Ordering::Release);
     // Closing the control socket releases the host's lease even while Moonlight is starting.
     drop(control);
-    result
+    // A reconnect needs the sole Moonlight engine released before emitting Disconnected.
+    worker.await?
 }
 
 fn display(extent: (u32, u32)) -> DisplayInfo {
@@ -312,4 +325,43 @@ fn publish(decoder: &mut H264FrameDecoder, handler: &Handler, extent: &mut (u32,
         handler.set_display(0, 0, decoded.0 as i32, decoded.1 as i32, false, 1.0);
     }
     decoder.publish(handler, 0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::AsyncReadExt,
+        net::{TcpListener, TcpStream},
+    };
+
+    #[tokio::test]
+    async fn shutdown_releases_the_lease_before_waiting_for_playback_to_exit() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = TcpStream::connect(address).await.unwrap();
+        let (mut host, _) = listener.accept().await.unwrap();
+        let control = Stream::from(client, address);
+        let stop = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let worker = tokio::spawn({
+            let stop = stop.clone();
+            let exited = exited.clone();
+            async move {
+                assert_eq!(host.read(&mut [0]).await.unwrap(), 0);
+                assert!(stop.load(Ordering::Acquire));
+                exited.store(true, Ordering::Release);
+                Ok(())
+            }
+        });
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            finish_playback(&stop, control, worker),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(exited.load(Ordering::Acquire));
+    }
 }

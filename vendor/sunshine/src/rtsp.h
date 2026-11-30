@@ -70,22 +70,13 @@ namespace rtsp_stream {
     std::string av_ping_payload;  ///< AV ping payload.
     uint32_t control_connect_data;  ///< Client-provided token used when connecting the control channel.
 
-    bool host_audio;  ///< Whether host audio should be played locally.
-    std::string unique_id;  ///< Moonlight client unique identifier for this launch request.
     int width;  ///< Frame or display width in pixels.
     int height;  ///< Frame or display height in pixels.
     int fps;  ///< Requested video frame rate.
-    int gcmap;  ///< Game controller mapping requested by the client.
-    int appid;  ///< Application ID requested for launch or resume.
-    int surround_info;  ///< Encoded GameStream surround-sound capability flags.
-    std::string surround_params;  ///< Client-provided surround-sound layout parameters.
-    bool continuous_audio;  ///< Whether audio packets continue during silence.
     bool enable_hdr;  ///< Whether HDR streaming is requested.
     bool enable_sops;  ///< Whether sequence output protection is requested.
-    std::string client_name;  ///< Friendly client name from initial pairing.
 
-    std::optional<crypto::cipher::gcm_t> rtsp_cipher;  ///< AES-GCM cipher used once encrypted RTSP is negotiated.
-    std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
+    crypto::cipher::gcm_t rtsp_cipher;
     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
     std::shared_ptr<const client_authorization_t> client_authorization;  ///< Pairing that authorized this launch.
@@ -115,16 +106,9 @@ namespace rtsp_stream {
    */
   int session_count();
 
-  /// Whether an authorized launch is waiting for its RTSP connection.
-  bool has_pending_session();
-
   /// Whether any active or pending sessions still use the application's display.
   bool has_sessions();
 
-  /**
-   * @brief Terminates all running streaming sessions.
-   */
-  void terminate_sessions();
   /**
    * @brief Terminate active and pending sessions associated with a client certificate.
    *

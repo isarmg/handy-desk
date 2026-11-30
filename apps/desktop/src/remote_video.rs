@@ -51,7 +51,7 @@ pub struct RemoteVideo {
     wake: Arc<tokio::sync::Notify>,
     session_updates: Option<tokio::task::JoinHandle<()>>,
     session: Option<SessionHandle>,
-    connecting: bool,
+    connection_task: Option<tokio::task::JoinHandle<()>>,
     generation: u64,
     connected: bool,
     keyboard_allowed: bool,
@@ -140,7 +140,7 @@ impl RemoteVideo {
             wake,
             session_updates: None,
             session: None,
-            connecting: false,
+            connection_task: None,
             generation: 0,
             connected: false,
             keyboard_allowed: false,
@@ -171,7 +171,7 @@ impl RemoteVideo {
 
     pub fn state(&self) -> VideoState {
         VideoState {
-            connecting: self.connecting,
+            connecting: self.connection_task.is_some(),
             has_session: self.session.is_some(),
             connected: self.connected,
             target_fps: self.target_fps,
@@ -240,17 +240,16 @@ impl RemoteVideo {
     }
 
     fn start_connect(&mut self, device_id: String, endpoint: Option<String>) {
-        if self.connecting || self.session.is_some() {
+        if self.connection_task.is_some() || self.session.is_some() {
             return;
         }
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
-        self.connecting = true;
         self.video.invalidate();
         self.notice = "正在验证授权并连接…".into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.connection_task = Some(self.runtime.spawn(async move {
             let result = match endpoint {
                 Some(endpoint) => gpui_session::connect_direct(&device_id, &endpoint).await,
                 None => gpui_session::connect(&device_id).await,
@@ -262,7 +261,7 @@ impl RemoteVideo {
                 session.disconnect();
             }
             wake.notify_one();
-        });
+        }));
     }
 
     fn release_input(&mut self) -> bool {
@@ -299,11 +298,17 @@ impl RemoteVideo {
         if let Some(task) = self.session_updates.take() {
             task.abort();
         }
+        if let Some(task) = self.connection_task.take() {
+            task.abort();
+        }
         self.generation = self.generation.wrapping_add(1);
         if let Some(session) = self.session.take() {
             session.disconnect();
         }
-        self.connecting = false;
+        // A completed preparation can be queued before its generation reaches the view.
+        for reply in self.receiver.try_iter() {
+            drop(reply);
+        }
         self.connected = false;
         self.monitors.clear();
         self.current_monitor = 0;
@@ -335,7 +340,7 @@ impl RemoteVideo {
                         }
                         continue;
                     }
-                    self.connecting = false;
+                    drop(self.connection_task.take());
                     match result {
                         Ok(session) => {
                             let updates = session.updates();
