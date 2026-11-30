@@ -55,11 +55,11 @@ export default function SignIn({ onLogin, expired }) {
       {registered && <p role="status" className="notice">账号已创建，可以登录。</p>}
       <Failure error={error} />
       <form onSubmit={submit} className="stack">
-        <label>账号邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" maxLength={64} disabled={busy} name="username" required
+        <label>账号邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" maxLength={65} disabled={busy} name="username" required
           value={username} onChange={event => setUsername(event.target.value)} /></label>
         <small>邮箱仅允许小写字母、数字、@ 和点号。密码需 12–1024 个可打印 ASCII 字符，不能含空白。</small>
         <label>密码<input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-          maxLength={1024} disabled={busy} required name="password" value={password}
+          maxLength={1025} disabled={busy} required name="password" value={password}
           onChange={event => setPassword(event.target.value)} /></label>
         <button className="primary" type="submit" disabled={busy || !valid}>{busy ? '正在提交…' : labels[mode]}</button>
       </form>

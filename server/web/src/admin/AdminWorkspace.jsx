@@ -102,9 +102,9 @@ function AdminAccount({ session, onExpired }) {
         onExpired();
       });
     }}>
-      <label>管理员邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" required maxLength={64} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
-      <label>当前密码<input type="password" autoComplete="current-password" required maxLength={1024} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>
-      <label>新密码（可选）<input type="password" autoComplete="new-password" maxLength={1024} disabled={busy} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>
+      <label>管理员邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" required maxLength={65} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
+      <label>当前密码<input type="password" autoComplete="current-password" required maxLength={1025} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>
+      <label>新密码（可选）<input type="password" autoComplete="new-password" maxLength={1025} disabled={busy} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>
       <div><button className="primary" disabled={busy || !valid}>保存账号设置</button></div>
     </form>
   </section>;

@@ -34,7 +34,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
     <div><h2 id="sharing-title">允许其他账号访问</h2><p className="muted">选择此账号可以访问的被控设备。取消选择全部设备并保存即可撤销授权。</p></div>
     <Failure error={grants.error || error} />
     <form className="stack" onSubmit={save}>
-      <label>对方账号邮箱<input name="recipient" autoComplete="off" autoCapitalize="none" inputMode="email" spellCheck={false} required maxLength={64} disabled={busy}
+      <label>对方账号邮箱<input name="recipient" autoComplete="off" autoCapitalize="none" inputMode="email" spellCheck={false} required maxLength={65} disabled={busy}
         value={recipient} onChange={event => {
           const value = event.target.value;
           if (value !== recipient) setDraft(null);

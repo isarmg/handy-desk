@@ -12,6 +12,32 @@ const secondHost = { ...host, id: 'other-host', name: '备用电脑' };
 const accountHost = { ...host, id: 'account-host', name: '账号设备', account_managed: true };
 const jsonError = (status, code) => ({ status, json: { code, message: code } });
 
+const maxEmail = 'a'.repeat(60) + '@b.c';
+const maxPassword = 'A1!@'.repeat(256);
+const credentialBoundaryFailures = [];
+
+async function checkCredentialBoundary(page, input, submit, field, limit, suffix, afterEdit) {
+  async function insert(text) {
+    await input.fill('');
+    await input.focus();
+    await page.keyboard.insertText(text);
+    await afterEdit?.();
+  }
+
+  await insert(limit);
+  await expect(input).toHaveValue(limit);
+  await expect(submit).toBeEnabled();
+
+  const overflow = limit + suffix;
+  await insert(overflow);
+  const retained = await input.inputValue();
+  const submitEnabled = await submit.isEnabled();
+  if (retained !== overflow || submitEnabled) credentialBoundaryFailures.push({
+    engine: page.context().browser().browserType().name(), field, inserted: overflow.length,
+    retained: retained.length, exactValidPrefix: retained === limit, submitEnabled,
+  });
+}
+
 async function accountScenario(page, url) {
   let grants = [], session = false, registrationCount = 0;
   let anotherGrant = false;
@@ -63,6 +89,10 @@ async function accountScenario(page, url) {
   await password.fill('Testing only password!');
   await expect(register).toBeDisabled();
   await password.fill('Testing-only-password!');
+  await checkCredentialBoundary(page, email, register, 'registration email', maxEmail, 'd');
+  await email.fill('alice@example.test');
+  await checkCredentialBoundary(page, password, register, 'registration password', maxPassword, 'Z');
+  await password.fill('Testing-only-password!');
   await register.click();
   await expect(page.getByRole('status', { name: '' })).toContainText('账号已创建');
   assert.equal(registrationCount, 1);
@@ -79,6 +109,7 @@ async function accountScenario(page, url) {
   const office = page.getByRole('checkbox', { name: /办公室电脑/ });
   await office.check();
   await expect(saveShare).toBeDisabled();
+  await checkCredentialBoundary(page, recipient, saveShare, 'sharing recipient', maxEmail, 'd', () => office.check());
   await recipient.fill('bob@example.test');
   await office.check();
   await saveShare.click();
@@ -232,6 +263,13 @@ async function adminScenario(page, url) {
   await newPassword.fill('Changed admin password!');
   await expect(saveAccount).toBeDisabled();
   await newPassword.fill('Changed-admin-password!');
+  const currentPassword = page.getByLabel('当前密码');
+  await checkCredentialBoundary(page, email, saveAccount, 'administrator email', maxEmail, 'd');
+  await email.fill('renamed@example.test');
+  await checkCredentialBoundary(page, currentPassword, saveAccount, 'administrator current password', maxPassword, 'Z');
+  await currentPassword.fill('Current-admin-password!');
+  await checkCredentialBoundary(page, newPassword, saveAccount, 'administrator new password', maxPassword, 'Z');
+  await newPassword.fill('Changed-admin-password!');
   await saveAccount.click();
 
   await page.getByRole('button', { name: '管理员登录', exact: true }).click();
@@ -268,6 +306,7 @@ try {
       await browser.close();
     }
   }
+  assert.deepEqual(credentialBoundaryFailures, [], 'credential text-insertion boundaries');
 } finally {
   await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()));
 }
