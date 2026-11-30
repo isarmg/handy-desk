@@ -560,7 +560,6 @@ pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
 pub struct CheckIfRestart {
     stop_service: String,
     direct_port: String,
-    audio_input: String,
 }
 
 impl CheckIfRestart {
@@ -568,7 +567,6 @@ impl CheckIfRestart {
         Self {
             stop_service: Config::get_option("stop-service"),
             direct_port: Config::get_option("direct-access-port"),
-            audio_input: Config::get_option("audio-input"),
         }
     }
 }
@@ -577,9 +575,6 @@ impl Drop for CheckIfRestart {
         if self.stop_service != Config::get_option("stop-service")
             || self.direct_port != Config::get_option("direct-access-port") {
             DirectServer::restart();
-        }
-        if self.audio_input != Config::get_option("audio-input") {
-            crate::audio_service::restart();
         }
     }
 }
@@ -1116,7 +1111,7 @@ pub async fn connect_for_uid(
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_pa() {
-    use crate::audio_service::AUDIO_DATA_SIZE_U8;
+    const AUDIO_DATA_SIZE_U8: usize = 960 * 4; // 10 ms of stereo f32 PCM at 48 kHz
 
     match new_listener("_pa").await {
         Ok(mut incoming) => {

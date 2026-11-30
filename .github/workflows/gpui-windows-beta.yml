@@ -227,21 +227,9 @@ jobs:
       - name: Test connection modifier ownership
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::input_service::modifier_keys::tests::"
-      - name: Test cursor-only high-refresh pacing
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::video_service::frame_pacing::tests::"
       - name: Test capture frame handling
         if: ${{ !inputs.build_only }}
-        run: |
-          foreach ($filter in @('portable_frame_outlives_shared_slot_reuse_and_teardown', 'screenshot_preserves_channels_and_removes_padded_rows')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
-          }
-      - name: Test UDP encoder adaptation
-        if: ${{ !inputs.build_only }}
-        run: |
-          foreach ($filter in @('server::video_qos::')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
-          }
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "portable_frame_outlives_shared_slot_reuse_and_teardown"
       - name: Test virtual display protocol and pipelined DXGI readback
         if: ${{ !inputs.build_only }}
         run: |
@@ -330,11 +318,10 @@ jobs:
           if ($limitExit -ne 0 -or ($limitTests | Out-String) -notmatch '(?m)^test result: ok\. [1-9][0-9]* passed;') {
             throw 'Explicit bitrate tests failed or matched no tests'
           }
-      - name: Test video pacing, capture release, queue bounds and reconfiguration
+      - name: Test capture release and Windows display handling
         if: ${{ !inputs.build_only }}
         run: |
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::video_"
-          if ($LASTEXITCODE -ne 0) { throw 'Video regression tests failed' }
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::capture_lifecycle::tests"
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::display_modes::tests"
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::cursor_bitmap::tests"
       - name: Test high-refresh session FPS transport and adaptation
@@ -375,9 +362,6 @@ jobs:
       - name: Test native codec probe parser and failure handling
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::hwcodec::tests"
-      - name: Test managed Sunshine handshake limits
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::sunshine_session::tests"
       - name: Prepare disposable virtual display driver check
         if: inputs.validate_virtual_display_driver
         timeout-minutes: 10

@@ -465,7 +465,7 @@ fn refresh_wayland_uinput_rect_if_changed() {
                     // Bound the IPC wait, this runs on the display service loop and
                     // `set_resolution()` has no timeout on the response read.
                     // timeout must be built inside the runtime, or it panics
-                    // "there is no reactor running". See clipboard_service.rs.
+                    // "there is no reactor running".
                     match rt.block_on(async {
                         timeout(
                             3_000,

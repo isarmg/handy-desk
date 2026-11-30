@@ -23,14 +23,8 @@ pub use service::{ConnInner, Sender};
 
 use crate::ipc::Data;
 
-pub mod audio_service;
 #[cfg(any(windows, test))]
 pub(crate) mod capture_lifecycle;
-cfg_if::cfg_if! {
-if #[cfg(not(target_os = "ios"))] {
-mod clipboard_service;
-#[cfg(target_os = "android")]
-pub use clipboard_service::is_clipboard_service_ok;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland;
 #[cfg(all(target_os = "linux", feature = "drm"))]
@@ -41,14 +35,8 @@ pub mod uinput;
 pub mod rdp_input;
 #[cfg(target_os = "linux")]
 pub mod dbus;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod input_service;
-} else {
-mod clipboard_service {
-pub const NAME: &'static str = "";
-}
-}
-}
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub mod input_service {
@@ -61,9 +49,6 @@ pub mod display_service;
 #[cfg(windows)]
 pub mod portable_service;
 mod service;
-mod video_lifecycle;
-mod video_qos;
-pub mod video_service;
 
 pub type Childs = Arc<Mutex<Vec<std::process::Child>>>;
 

@@ -1,10 +1,7 @@
 use super::*;
-use crate::session_transport::{MediaSender, SharedVideoFrame};
 use hbb_common::tokio::{sync::mpsc, time::Instant};
 use std::{
-    collections::HashSet,
     ops::{Deref, DerefMut},
-    sync::atomic::{AtomicUsize, Ordering},
     thread::{self, JoinHandle},
     time,
 };
@@ -26,59 +23,11 @@ pub trait Subscriber: Default + Send + Sync + 'static {
 }
 
 pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
-const AUDIO_QUEUE_CAPACITY: usize = 16;
 
 #[derive(Clone, Default)]
 pub struct ConnInner {
     id: i32,
     tx: Option<Sender>,
-    tx_video: Option<Sender>,
-    video_writer: Arc<Mutex<Option<MediaSender>>>,
-    queued_audio: Arc<AtomicUsize>,
-}
-
-impl ConnInner {
-    pub fn new(id: i32, tx: Option<Sender>, tx_video: Option<Sender>) -> Self {
-        Self {
-            id,
-            tx,
-            tx_video,
-            video_writer: Default::default(),
-            queued_audio: Default::default(),
-        }
-    }
-
-    fn reserve_audio_slot(&self) -> bool {
-        self.queued_audio
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < AUDIO_QUEUE_CAPACITY).then(|| count + 1)
-            })
-            .is_ok()
-    }
-
-    fn release_audio_slot(&self) {
-        self.queued_audio.fetch_sub(1, Ordering::Relaxed);
-    }
-
-    // Return whether the legacy TCP queue requires a handoff acknowledgement.
-    pub(super) fn send_video(
-        &self,
-        message: Arc<Message>,
-        shared: Option<&SharedVideoFrame<'_>>,
-    ) -> bool {
-        let writer = self.video_writer.lock().unwrap();
-        if let Some(writer) = writer.as_ref() {
-            let _ = match shared {
-                Some(frame) => writer.send_shared_video(frame),
-                None => writer.send_video(message),
-            };
-            false
-        } else {
-            self.tx_video
-                .as_ref()
-                .is_some_and(|tx| tx.send((Instant::now(), message)).is_ok())
-        }
-    }
 }
 
 impl Subscriber for ConnInner {
@@ -89,27 +38,8 @@ impl Subscriber for ConnInner {
 
     #[inline]
     fn send(&mut self, msg: Arc<Message>) {
-        // Send SwitchDisplay on the same channel as VideoFrame to avoid send order problems.
-        let tx_by_video = match &msg.union {
-            Some(message::Union::VideoFrame(_)) => true,
-            Some(message::Union::Misc(misc)) => match &misc.union {
-                Some(misc::Union::SwitchDisplay(_)) => true,
-                _ => false,
-            },
-            _ => false,
-        };
-        if tx_by_video {
-            self.send_video(msg, None);
-        } else if let Some(tx) = self.tx.as_ref() {
-            let audio = matches!(&msg.union, Some(message::Union::AudioFrame(_)));
-            if audio && !self.reserve_audio_slot() {
-                return;
-            }
-            let sent = tx.send((Instant::now(), msg));
-            if audio && sent.is_err() {
-                self.release_audio_slot();
-            }
-            allow_err!(sent);
+        if let Some(tx) = &self.tx {
+            allow_err!(tx.send((Instant::now(), msg)));
         }
     }
 }
@@ -200,10 +130,6 @@ impl<T: Subscriber + From<ConnInner>> Service for ServiceTmpl<T> {
         let mut lock = self.0.write().unwrap();
         if lock.subscribes.get(&sub.id()).is_some() {
             return;
-        }
-        #[cfg(all(windows, feature = "gpui-host", feature = "vram", feature = "hwcodec"))]
-        if !lock.has_subscribes() {
-            lock.options.remove(super::video_service::OPTION_VRAM_RUNTIME_FAILED);
         }
         if lock.need_snapshot {
             lock.new_subscribes.insert(sub.id(), sub.into());
@@ -402,27 +328,6 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                     log::debug!("Enter {} service inner loop", sp.name());
                     let tm = time::Instant::now();
                     if let Err(err) = callback(sp.clone()) {
-                        if let Some(reason) =
-                            err.downcast_ref::<super::video_lifecycle::VideoRestart>()
-                        {
-                            #[cfg(windows)]
-                            let ready = {
-                                crate::platform::windows::try_change_desktop();
-                                reason.retry_after_platform_update(
-                                    crate::platform::windows::desktop_changed,
-                                )
-                            };
-                            #[cfg(not(windows))]
-                            let ready = {
-                                let _ = reason;
-                                true
-                            };
-                            if ready {
-                                log::debug!("Reconfigure {} service: {}", sp.name(), err);
-                                error_timeout = HIBERNATE_TIMEOUT;
-                                continue;
-                            }
-                        }
                         log::error!("Error of {} service: {}", sp.name(), err);
                         if tm.elapsed() > time::Duration::from_millis(MAX_ERROR_TIMEOUT) {
                             error_timeout = HIBERNATE_TIMEOUT;
@@ -472,72 +377,5 @@ impl<T: Subscriber + From<ConnInner>> ServiceSwap<T> {
 impl<T: Subscriber + From<ConnInner>> Drop for ServiceSwap<T> {
     fn drop(&mut self) {
         (self.0).0.write().unwrap().swap_new_subscribes();
-    }
-}
-
-impl ServiceTmpl<ConnInner> {
-    pub(super) fn publish_audio_format(&self, format: &Arc<Message>, refresh: bool) {
-        if !refresh && self.0.read().unwrap().new_subscribes.is_empty() {
-            return;
-        }
-        let mut state = self.0.write().unwrap();
-        if refresh {
-            for subscriber in state.subscribes.values_mut() {
-                subscriber.send(format.clone());
-            }
-        }
-        state.send_new_subscribes(format.clone());
-        state.swap_new_subscribes();
-    }
-
-    pub fn send_video_frame(&self, msg: Message) -> HashSet<i32> {
-        self.send_video_frame_shared(Arc::new(msg))
-    }
-
-    pub fn send_video_frame_shared(&self, msg: Arc<Message>) -> HashSet<i32> {
-        let mut conn_ids = HashSet::new();
-        let shared = SharedVideoFrame::new(&msg);
-        let lock = self.0.read().unwrap();
-        for s in lock.subscribes.values() {
-            if s.send_video(msg.clone(), Some(&shared)) {
-                conn_ids.insert(s.id());
-            }
-        }
-        conn_ids
-    }
-}
-
-#[cfg(test)]
-mod subscriber_tests {
-    use super::*;
-
-    #[test]
-    fn congested_peer_bounds_queued_audio_and_keeps_the_format_ordered() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut peer = ConnInner::new(1, Some(tx), None);
-        let mut audio = Message::new();
-        audio.set_audio_frame(AudioFrame::new());
-        let audio = Arc::new(audio);
-        let mut misc = Misc::new();
-        misc.set_audio_format(AudioFormat::new());
-        let mut format = Message::new();
-        format.set_misc(misc);
-        let format = Arc::new(format);
-
-        for _ in 0..=AUDIO_QUEUE_CAPACITY {
-            peer.send(audio.clone());
-        }
-        peer.send(format.clone());
-        for _ in 0..AUDIO_QUEUE_CAPACITY {
-            let (_, queued) = rx.try_recv().unwrap();
-            assert!(Arc::ptr_eq(&queued, &audio));
-            peer.release_audio_slot();
-        }
-        assert!(Arc::ptr_eq(&rx.try_recv().unwrap().1, &format));
-        assert!(rx.try_recv().is_err());
-
-        peer.send(audio.clone());
-        assert!(Arc::ptr_eq(&rx.try_recv().unwrap().1, &audio));
-        peer.release_audio_slot();
     }
 }

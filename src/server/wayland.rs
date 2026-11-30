@@ -691,9 +691,18 @@ async fn ensure_pipewire_inited() -> ResultType<()> {
     check_init().await
 }
 
-pub(super) fn get_capturer_for_display(
-    display_idx: usize,
-) -> ResultType<super::video_service::CapturerInfo> {
+pub(super) struct CapturerInfo {
+    pub origin: (i32, i32),
+    pub width: usize,
+    pub height: usize,
+    pub ndisplay: usize,
+    pub current: usize,
+    pub privacy_mode_id: i32,
+    pub _capturer_privacy_mode_id: i32,
+    pub capturer: Box<dyn TraitCapturer>,
+}
+
+pub(super) fn get_capturer_for_display(display_idx: usize) -> ResultType<CapturerInfo> {
     if !crate::platform::linux::is_wayland_session_available() {
         bail!("Screen sharing requires an active Wayland session");
     }
@@ -784,7 +793,7 @@ pub(super) fn get_capturer_for_display(
         anyhow::anyhow!("Wayland display {display_idx} is already being captured")
     })?;
     capturer.capturer().reset_frame_history();
-    Ok(super::video_service::CapturerInfo {
+    Ok(CapturerInfo {
         origin: rect.0,
         width: rect.1,
         height: rect.2,

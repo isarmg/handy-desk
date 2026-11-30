@@ -22,6 +22,6 @@
 | [`vendor/`](../vendor/) | 锁定的第三方源码和平台补丁 |
 
 - [开发验证](development/README.md) · [工具链](development/build-toolchain.md) · [源码与依赖来源](development/source-provenance.md)
-- [系统架构](architecture/overview.md) · [设备管理](architecture/native-management.md) · [TCP/UDP 会话](architecture/tcp-udp-session-transport.md) · [串流](architecture/streaming.md) · [显示控制](architecture/session-display-controls.md)
+- [系统架构](architecture/overview.md) · [设备管理](architecture/native-management.md) · [TCP/UDP 会话](architecture/tcp-udp-session-transport.md) · [串流](architecture/streaming.md)
 - [验收要求](testing/readiness.md) · [授权 IP／域名直连](testing/lan-direct.md) · [界面验证记录](testing/evidence/) · [发行记录](releases/)
-- [历史资料](archive/) · [贡献指南](CONTRIBUTING.md) · [安全问题报告](SECURITY.md)
+- [历史资料](archive/) · [历史显示控制验证](architecture/session-display-controls.md) · [贡献指南](CONTRIBUTING.md) · [安全问题报告](SECURITY.md)

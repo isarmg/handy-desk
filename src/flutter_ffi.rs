@@ -2045,7 +2045,7 @@ pub fn main_audio_support_loopback() -> SyncReturn<bool> {
     #[cfg(target_os = "windows")]
     let is_surpport = true;
     #[cfg(feature = "screencapturekit")]
-    let is_surpport = crate::audio_service::is_screen_capture_kit_available();
+    let is_surpport = cpal::available_hosts().contains(&cpal::HostId::ScreenCaptureKit);
     #[cfg(not(any(target_os = "windows", feature = "screencapturekit")))]
     let is_surpport = false;
     SyncReturn(is_surpport)

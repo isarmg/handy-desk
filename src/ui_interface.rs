@@ -416,9 +416,6 @@ pub fn set_option(key: String, value: String) {
                 return;
             }
         }
-    } else if &key == "audio-input" {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        crate::audio_service::restart();
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {

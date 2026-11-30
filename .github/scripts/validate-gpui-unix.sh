@@ -51,11 +51,6 @@ fi
 modifier_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" server::input_service::modifier_keys::tests:: 2>&1) || { printf '%s\n' "$modifier_tests"; exit 1; }
 printf '%s\n' "$modifier_tests"
 grep -Eq '^test result: ok\. 3 passed; 0 failed;' <<< "$modifier_tests" || { echo 'Modifier ownership regressions did not run all three tests' >&2; exit 1; }
-if [[ ,$core_features, == *,gpui-host,* ]]; then
-    pacing_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" server::video_service::frame_pacing::tests:: 2>&1) || { printf '%s\n' "$pacing_tests"; exit 1; }
-    printf '%s\n' "$pacing_tests"
-    grep -Eq '^test result: ok\. 4 passed; 0 failed;' <<< "$pacing_tests" || { echo 'Host capture pacing regressions did not all run' >&2; exit 1; }
-fi
 decode_tests=$(cargo test --locked -p hardware-video-codecs --lib --target "$target" ffmpeg_ram:: -- --nocapture 2>&1) || { printf '%s\n' "$decode_tests"; exit 1; }
 printf '%s\n' "$decode_tests"
 grep -Eq '^test result: ok\. 7 passed; 0 failed;' <<< "$decode_tests" || { echo 'Native RAM codec tests did not run all seven tests' >&2; exit 1; }

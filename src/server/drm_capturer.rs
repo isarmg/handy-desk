@@ -150,7 +150,7 @@ impl Drop for WaitStamp<'_> {
 /// The rate to grab at for an encoder that asks for `spf` and is busy `busy` per frame: what it
 /// asks for, or what it achieves when that is less.
 fn demand_fps_of(spf: Duration, busy: Option<Duration>) -> u8 {
-    let max = f64::from(super::video_qos::MAX_FPS);
+    let max = f64::from(base::session_protocol::MAX_SESSION_FPS);
     let asked = if spf.is_zero() {
         max
     } else {
@@ -2405,7 +2405,7 @@ fn display_info_from_drm(d: &DrmDisplayInfo) -> DisplayInfo {
 /// seconds-long stall, and when `wire_idx != display_idx` it is ordered differently.
 pub(super) fn get_capturer_info(
     display_idx: usize,
-) -> ResultType<super::video_service::CapturerInfo> {
+) -> ResultType<super::wayland::CapturerInfo> {
     let expected = display_info_of(display_idx as i32);
     let key = expected.as_ref().map(connector_key);
     {
@@ -2461,7 +2461,7 @@ pub(super) fn get_capturer_info(
         d.width as usize,
         d.height as usize,
     );
-    Ok(super::video_service::CapturerInfo {
+    Ok(super::wayland::CapturerInfo {
         origin,
         width: cap_w,
         height: cap_h,

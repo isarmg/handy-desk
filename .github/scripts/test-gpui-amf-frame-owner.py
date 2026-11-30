@@ -230,9 +230,6 @@ def main():
     if os.name == 'nt':
         retirement_command += ['--cxx', args.cxx or args.cc]
     subprocess.run(retirement_command, check=True, timeout=150)
-    subprocess.run(
-        [sys.executable, str(root / '.github/scripts/test-gpui-encoder-retirement.py')],
-        check=True, timeout=150)
 
 
 if __name__ == '__main__':
