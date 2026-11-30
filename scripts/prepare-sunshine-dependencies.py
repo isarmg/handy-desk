@@ -43,6 +43,8 @@ COMMON = (
 )
 TESTS = Source('lizardbyte-common/third-party/googletest', 'google/googletest',
                'f8d7d77c06936315286eb55f8de22cd23c188571')
+NVENC_13_1 = Source('nv-codec-headers-13.1', 'FFmpeg/nv-codec-headers',
+                    '0a6fba9a2820628b8103464f4c8753ee05838baa', 'include/ffnvcodec/nvEncodeAPI.h')
 
 PLATFORMS = {
     'linux-x86_64': (
@@ -60,8 +62,7 @@ PLATFORMS = {
         Source('build-deps/third-party/FFmpeg/Vulkan-Headers', 'KhronosGroup/Vulkan-Headers',
                'ee2ec5fd83dafce291024683b50dc89219333076', 'include/vulkan/vulkan.h',
                ('include', 'LICENSE.md', 'LICENSES')),
-        Source('nv-codec-headers-13.1', 'FFmpeg/nv-codec-headers',
-               '0a6fba9a2820628b8103464f4c8753ee05838baa', 'include/ffnvcodec/nvEncodeAPI.h'),
+        NVENC_13_1,
     ),
     'windows-amd64': (
         Source('nvapi', 'NVIDIA/nvapi', 'cd6918f60b3c9a0476fdfe7e89bb32330602049d', 'nvapi.h'),
@@ -73,6 +74,7 @@ PLATFORMS = {
                '956b49b0d3a19465e8eb997b7e39c548ad9dd4b2', 'include/ffnvcodec/nvEncodeAPI.h'),
         Source('nv-codec-headers-13', 'FFmpeg/nv-codec-headers',
                '88fee5c37318c991a8762d423530f91681e32e3a', 'include/ffnvcodec/nvEncodeAPI.h'),
+        NVENC_13_1,
     ),
     'macos-arm64': (
         Source('TPCircularBuffer', 'michaeltyson/TPCircularBuffer',

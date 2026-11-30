@@ -1,8 +1,9 @@
 if(WIN32)
-    foreach(version IN ITEMS 11 12 13)
-        set(NV_CODEC_HEADERS_${version}_INCLUDE_DIR
+    foreach(version IN ITEMS 11 12 13 13.1)
+        string(REPLACE "." "_" version_key "${version}")
+        set(NV_CODEC_HEADERS_${version_key}_INCLUDE_DIR
             "${CMAKE_SOURCE_DIR}/third-party/nv-codec-headers-${version}/include")
-        if(NOT EXISTS "${NV_CODEC_HEADERS_${version}_INCLUDE_DIR}/ffnvcodec/nvEncodeAPI.h")
+        if(NOT EXISTS "${NV_CODEC_HEADERS_${version_key}_INCLUDE_DIR}/ffnvcodec/nvEncodeAPI.h")
             message(FATAL_ERROR "NVENC SDK ${version} headers are missing. Run scripts/prepare-sunshine-dependencies.py for Windows.")
         endif()
     endforeach()
