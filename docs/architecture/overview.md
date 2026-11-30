@@ -25,7 +25,14 @@ The root core package keeps its existing library and service output names.
 Native applications use the root Cargo lock. The server has its own lock file.
 One-KVM builds from its own manifest and shares management and transport sources.
 
-## Native data flow
+## XSCC desktop-host sessions
+
+XSCC desktop and mobile controllers use Sunshine/Moonlight for XSCC desktop
+hosts. XSCS remains responsible for identity and sharing, and GPUI owns the
+native interface. See [native streaming](streaming.md) for this path and its
+validation limits.
+
+## One-KVM native TCP/UDP flow
 
 1. A user signs in with an account and password. The application creates a local
    device credential for its role and stores the returned binding securely.

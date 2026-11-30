@@ -11,3 +11,15 @@ XSCC 桌面和移动应用连接 XSCC 设备时使用 Sunshine 和 Moonlight。W
 One-KVM 原生连接在授权握手中标识自己的传输类型，浏览器通过 One-KVM 的 WebRTC 和硬件采集接口工作。[原生会话入口](../../src/gpui_session/connection.rs) · [One-KVM](../../one-kvm/)
 
 XSCC 默认使用 TCP 21118 建立设备授权通道，使用 TCP 47984、48010 和 UDP 47998–48000 建立 Sunshine 媒体会话。跨路由直连时需让控制端能够访问这些端口。Sunshine 管理接口固定在主机的 IPv4 回环地址上。[主机进程](../../src/management/sunshine_host.rs)
+
+## 当前默认值与待验收项
+
+界面、账号登录、设备共享和连接设置由 XSCC/XSCS 负责，不依赖 Sunshine
+Web 界面或完整的 Moonlight 应用。桌面宿主仍作为 XSCC 管理的独立进程运行，
+移动端只包含控制端。源代码中当前默认请求为 **H.264 SDR、720p60、
+6,000 kbps、立体声 Opus**。实际收到的画面尺寸、帧率和码率需要单独记录，
+不能从请求值或屏幕刷新率推定。
+
+下一步先用固定画面、网络条件和发布构建测出各平台基线，分开看接收、解码、
+提交和实际呈现，确认瓶颈后再一次改一项。原生构建与打包验证不替代实机
+串流性能验收。见[串流诊断与测量计划](stream-diagnostics.md)。
