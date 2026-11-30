@@ -64,6 +64,8 @@ jobs:
             libpipewire-0.3-dev libpulse-dev libx11-dev libx11-xcb-dev libxcb-shm0-dev libxcb-xfixes0-dev \
             libxfixes-dev libxrandr-dev libxtst-dev libudev-dev nlohmann-json3-dev
       - name: Prepare pinned dependency sources and FFmpeg
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/test-prepare-sunshine-dependencies.py
           python3 scripts/prepare-sunshine-dependencies.py --tests --ffmpeg-dir "$RUNNER_TEMP/sunshine-ffmpeg"

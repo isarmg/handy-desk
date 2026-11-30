@@ -162,6 +162,7 @@ jobs:
           done
       - name: Build vendored Linux Sunshine host
         env:
+          GH_TOKEN: ${{ github.token }}
           CC: gcc
           CXX: g++
         run: >-
@@ -262,6 +263,8 @@ jobs:
       - name: Lint, test and build native desktop
         run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit"
       - name: Build vendored macOS Sunshine host bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/build-gpui-sunshine.py --platform macos-arm64 \
             --build "$RUNNER_TEMP/xscc-sunshine-build" --output "$RUNNER_TEMP/xscc-sunshine" \

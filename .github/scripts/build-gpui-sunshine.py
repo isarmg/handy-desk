@@ -77,6 +77,7 @@ def main():
     try:
         run(sys.executable, str(ROOT / 'scripts/prepare-sunshine-dependencies.py'),
             '--platform', args.platform, '--ffmpeg-dir', str(ffmpeg))
+        os.environ.pop('GH_TOKEN', None)
         config = [
             '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTS=OFF', '-DCUDA_FAIL_ON_MISSING=OFF',
             '-DSUNSHINE_PUBLISHER_NAME=XSCC', '-DSUNSHINE_PUBLISHER_WEBSITE=https://github.com/isarmg/xscc',

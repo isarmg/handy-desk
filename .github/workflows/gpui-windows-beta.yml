@@ -451,6 +451,8 @@ jobs:
             mingw-w64-ucrt-x86_64-zlib
       - name: Build vendored Windows Sunshine host
         shell: msys2 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export CC=gcc CXX=g++
