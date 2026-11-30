@@ -82,8 +82,13 @@ pub async fn initialize_root(root: &Path) -> anyhow::Result<()> {
     let service = xcss::admin_core::AdministratorService::new(
         xcss::admin_sqlite::SqliteAdministratorStore::new(pool.clone()),
     );
-    administrator::seed_administrator(&service, "fixture-admin", "fixture-password-2026", 1)
-        .await?;
+    administrator::seed_administrator(
+        &service,
+        "fixture.admin@example.test",
+        "fixture-password-2026",
+        1,
+    )
+    .await?;
     xcss::sqlite::checkpoint(&pool).await?;
     pool.close().await;
     xcss::server_secrets::initialize(

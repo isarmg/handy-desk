@@ -19,7 +19,9 @@ use thiserror::Error;
 
 pub const ADMINISTRATOR_USERNAME_MIN_BYTES: usize = 3;
 pub const ADMINISTRATOR_USERNAME_MAX_BYTES: usize = 64;
-pub const ADMINISTRATOR_USERNAME_PATTERN: &str = "^[a-z0-9][a-z0-9._-]*[a-z0-9]$";
+pub const ADMINISTRATOR_USERNAME_PATTERN: &str =
+    r"^[a-z0-9]+(?:\.[a-z0-9]+)*@[a-z0-9]+(?:\.[a-z0-9]+)+$";
+pub const CREDENTIAL_POLICY_REVISION: u32 = 2;
 pub const PASSWORD_MIN_BYTES: usize = 12;
 pub const PASSWORD_MAX_BYTES: usize = 1_024;
 pub const ARGON2_MEMORY_KIB: u32 = 19_456;
@@ -41,16 +43,16 @@ pub const CSRF_HEADER: &str = "x-csrf-token";
 /// derived from the same constants and enum values used by runtime hashing.
 pub fn credential_policy() -> serde_json::Value {
     serde_json::json!({
-        "format": "administrator-credential-policy-v1",
+        "format": "administrator-credential-policy-v2",
         "username": {
             "min_bytes": ADMINISTRATOR_USERNAME_MIN_BYTES,
             "max_bytes": ADMINISTRATOR_USERNAME_MAX_BYTES,
-            "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789._-",
-            "boundary": "ascii-alphanumeric",
-            "candidate_normalization": "trim-ascii-space-then-ascii-lowercase",
+            "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789.@",
+            "pattern": ADMINISTRATOR_USERNAME_PATTERN,
+            "candidate_normalization": "none-require-canonical",
             "stored_normalization": "none-require-canonical"
         },
-        "password": {"min_bytes": PASSWORD_MIN_BYTES, "max_bytes": PASSWORD_MAX_BYTES, "encoding": "utf-8", "ascii_control_allowed": false},
+        "password": {"min_bytes": PASSWORD_MIN_BYTES, "max_bytes": PASSWORD_MAX_BYTES, "encoding": "ascii-graphic", "ascii_control_allowed": false},
         "password_hash": {
             "encoding": "phc", "algorithm": ARGON2_ALGORITHM, "version": ARGON2_VERSION,
             "memory_kib": ARGON2_MEMORY_KIB, "iterations": ARGON2_ITERATIONS,
@@ -77,16 +79,24 @@ pub fn credential_validation_vectors() -> Result<serde_json::Value, Error> {
     require_current_password_hash(&encoded)?;
     Ok(serde_json::json!({
         "username": [
-            {"input": " Admin.Ops ", "canonical": "admin.ops", "stored_valid": false},
-            {"input": "admin..ops", "canonical": "admin..ops", "stored_valid": true},
-            {"input": "ad", "canonical": null, "stored_valid": false},
-            {"input": "admin\t", "canonical": null, "stored_valid": false},
-            {"input": ".admin", "canonical": null, "stored_valid": false},
-            {"input": "管理员", "canonical": null, "stored_valid": false}
+            {"input": "a@b.c", "canonical": "a@b.c", "stored_valid": true},
+            {"input": "admin.ops@example.test", "canonical": "admin.ops@example.test", "stored_valid": true},
+            {"input": "Admin@example.test", "canonical": null, "stored_valid": false},
+            {"input": "admin", "canonical": null, "stored_valid": false},
+            {"input": " admin@example.test ", "canonical": null, "stored_valid": false},
+            {"input": "admin..ops@example.test", "canonical": null, "stored_valid": false},
+            {"input": "admin@one", "canonical": null, "stored_valid": false},
+            {"input": "admin@one.test@other.test", "canonical": null, "stored_valid": false},
+            {"input": "admin@one..test", "canonical": null, "stored_valid": false},
+            {"input": "admin+ops@example.test", "canonical": null, "stored_valid": false},
+            {"input": "admin@example.test\n", "canonical": null, "stored_valid": false},
+            {"input": "管理员@example.test", "canonical": null, "stored_valid": false}
         ],
         "password": [
             {"input": "abcdefghijkl", "valid": true},
-            {"input": "密码密码", "valid": true},
+            {"input": "Aabb2345![]~", "valid": true},
+            {"input": "密码密码", "valid": false},
+            {"input": "abcdefghijkl ", "valid": false},
             {"input": "abcdefghijk", "valid": false},
             {"input": "abcdefghijk\n", "valid": false}
         ],
@@ -101,11 +111,11 @@ fn current_password_parameters() -> String {
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum Error {
     #[error(
-        "administrator username must be 3 to 64 lowercase ASCII bytes, start and end with a letter or digit, and contain only letters, digits, '.', '_' or '-'"
+        "account identifier must be a lowercase ASCII email of at most 64 bytes with nonempty letter-or-digit labels and a dotted domain"
     )]
     InvalidAdministratorUsername,
     #[error(
-        "password must contain {PASSWORD_MIN_BYTES} to {PASSWORD_MAX_BYTES} bytes and no ASCII control characters"
+        "password must contain {PASSWORD_MIN_BYTES} to {PASSWORD_MAX_BYTES} printable ASCII characters without spaces"
     )]
     InvalidPassword,
     #[error("failed to encode the current Argon2id password hash: {0}")]
@@ -181,41 +191,29 @@ impl VerifiedSameOrigin {
     }
 }
 
-/// Validate a bounded untrusted login candidate, trim its ASCII whitespace,
-/// ASCII-lowercase it, then require the one current administrator username.
-/// This is the only identity normalization products may apply.
+/// Validate a human account identifier exactly as supplied and stored.
 pub fn normalize_administrator_username(value: &str) -> Result<String, Error> {
-    if value.is_empty()
-        || value.len() > ADMINISTRATOR_USERNAME_MAX_BYTES
-        || !value.is_ascii()
-        || value.bytes().any(|byte| byte.is_ascii_control())
+    require_canonical_administrator_username(value)?;
+    Ok(value.to_owned())
+}
+
+/// Require a lowercase ASCII email identifier; no case folding or trimming.
+pub fn require_canonical_administrator_username(value: &str) -> Result<(), Error> {
+    if !(ADMINISTRATOR_USERNAME_MIN_BYTES..=ADMINISTRATOR_USERNAME_MAX_BYTES).contains(&value.len())
     {
         return Err(Error::InvalidAdministratorUsername);
     }
-    let normalized = value.trim_ascii().to_ascii_lowercase();
-    require_canonical_administrator_username(&normalized)?;
-    Ok(normalized)
-}
-
-/// Require an already-normalized administrator username. `@` and mailbox
-/// semantics are deliberately absent: management identity is product-local.
-pub fn require_canonical_administrator_username(value: &str) -> Result<(), Error> {
-    if !(ADMINISTRATOR_USERNAME_MIN_BYTES..=ADMINISTRATOR_USERNAME_MAX_BYTES).contains(&value.len())
-        || !value.is_ascii()
-        || value.trim_ascii() != value
-        || value.bytes().any(|byte| byte.is_ascii_uppercase())
-        || !value
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        || !value
-            .as_bytes()
-            .last()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        || !value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+    let valid_labels = |part: &str| {
+        part.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
-    {
+    };
+    if !value.split_once('@').is_some_and(|(local, domain)| {
+        domain.contains('.') && valid_labels(local) && valid_labels(domain)
+    }) {
         return Err(Error::InvalidAdministratorUsername);
     }
     Ok(())
@@ -223,7 +221,7 @@ pub fn require_canonical_administrator_username(value: &str) -> Result<(), Error
 
 pub fn validate_password(password: &str) -> Result<(), Error> {
     if !(PASSWORD_MIN_BYTES..=PASSWORD_MAX_BYTES).contains(&password.len())
-        || password.bytes().any(|byte| byte.is_ascii_control())
+        || !password.bytes().all(|byte| byte.is_ascii_graphic())
     {
         return Err(Error::InvalidPassword);
     }
@@ -691,49 +689,69 @@ mod tests {
 
     #[test]
     fn administrator_username_has_one_canonical_policy() {
-        assert_eq!(
-            normalize_administrator_username(" Admin.Ops ").unwrap(),
-            "admin.ops"
-        );
-        for valid in ["adm", "admin..ops", "admin__ops", "admin--ops"] {
+        for valid in [
+            "a@b.c",
+            "admin.ops@example.test",
+            "acct1@service2.example.test",
+        ] {
             assert_eq!(normalize_administrator_username(valid).unwrap(), valid);
             require_canonical_administrator_username(valid).unwrap();
         }
-        let maximum = format!("a{}z", "b".repeat(62));
+        let maximum = format!("{}@b.c", "a".repeat(60));
         assert_eq!(normalize_administrator_username(&maximum).unwrap(), maximum);
-        require_canonical_administrator_username(&maximum).unwrap();
-        assert_eq!(normalize_administrator_username("Admin").unwrap(), "admin");
-        assert!(require_canonical_administrator_username("Admin").is_err());
+        assert!(require_canonical_administrator_username(&format!("a{maximum}")).is_err());
         for invalid in [
-            "ad",
-            ".admin",
-            "admin-",
-            "admin@example.test",
-            "admin+ops",
-            "admin ops",
-            "管理员",
-            "admin\t",
+            "admin",
+            "Admin@example.test",
+            " admin@example.test ",
+            ".admin@example.test",
+            "admin.@example.test",
+            "admin..ops@example.test",
+            "admin@.example.test",
+            "admin@example..test",
+            "admin@example.test.",
+            "admin@example",
+            "admin@example.test@other.test",
+            "admin+ops@example.test",
+            "admin_ops@example.test",
+            "admin-ops@example.test",
+            "admin@example.test\n",
+            "管理员@example.test",
         ] {
             assert!(
                 normalize_administrator_username(invalid).is_err(),
-                "{invalid}"
+                "{invalid:?}"
             );
             assert!(
                 require_canonical_administrator_username(invalid).is_err(),
-                "{invalid}"
+                "{invalid:?}"
             );
         }
-        assert!(normalize_administrator_username(&"a".repeat(65)).is_err());
-        assert!(require_canonical_administrator_username(&"a".repeat(65)).is_err());
     }
 
     #[test]
     fn only_the_current_password_policy_verifies() {
-        let encoded = hash_password("correct horse battery staple").unwrap();
+        let valid = "Correct-horse-battery-staple!";
+        let encoded = hash_password(valid).unwrap();
         require_current_password_hash(&encoded).unwrap();
-        assert!(verify_password("correct horse battery staple", &encoded));
+        assert!(verify_password(valid, &encoded));
         assert!(!verify_password("wrong-password", &encoded));
-        assert!(!verify_password("short", &encoded));
+        let graphic: String = ('!'..='~').collect();
+        for password in ["a".repeat(12), "a".repeat(1024), graphic] {
+            assert!(validate_password(&password).is_ok());
+        }
+        for password in [
+            "a".repeat(11),
+            "a".repeat(1025),
+            "correct horse battery".to_owned(),
+            "abcdefghi!12\t".to_owned(),
+            "abcdefghi!12\n".to_owned(),
+            "abcdefghi!12\u{7f}".to_owned(),
+            "abcdefghi!12字".to_owned(),
+        ] {
+            assert!(validate_password(&password).is_err());
+            assert!(!verify_password(&password, &encoded));
+        }
 
         let weak = Argon2::new(
             Algorithm::Argon2id,
@@ -741,7 +759,7 @@ mod tests {
             Params::new(8_192, 1, 1, Some(ARGON2_OUTPUT_BYTES)).unwrap(),
         )
         .hash_password(
-            b"correct horse battery staple",
+            valid.as_bytes(),
             &SaltString::generate(&mut argon2::password_hash::rand_core::OsRng),
         )
         .unwrap()
@@ -750,7 +768,7 @@ mod tests {
             require_current_password_hash(&weak),
             Err(Error::InvalidPasswordHash)
         ));
-        assert!(!verify_password("correct horse battery staple", &weak));
+        assert!(!verify_password(valid, &weak));
         assert!(require_current_password_hash("not-a-password-hash").is_err());
     }
 

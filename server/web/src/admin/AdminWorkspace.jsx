@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isDeviceList, isEnrollment } from '../api/contracts.js';
+import { isDeviceList, isEnrollment, isPassword, isUsername } from '../api/contracts.js';
 import { useAction, useResource } from '../api/hooks.js';
 import { ADMIN_DEVICES, request } from '../api/request.js';
 import { DeviceStatus, dateFromMicros, deviceBackend, deviceRole } from '../components/DeviceFields.jsx';
@@ -86,24 +86,26 @@ function AdminAccount({ session, onExpired }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const { run, busy, error } = useAction(onExpired);
+  const valid = isUsername(name) && isPassword(currentPassword) && (!newPassword || isPassword(newPassword));
   return <section className="card stack" aria-labelledby="account-settings">
     <h2 id="account-settings">修改管理员账号</h2>
     <Failure error={error} />
     <form className="stack narrow" onSubmit={event => {
       event.preventDefault();
+      if (!valid) return;
       void run(async () => {
         await request('/api/v1/platform/administrators/self', {
           session, method: 'POST', body: {
-            username: name.trim(), current_password: currentPassword, ...(newPassword ? { new_password: newPassword } : {}),
+            username: name, current_password: currentPassword, ...(newPassword ? { new_password: newPassword } : {}),
           },
         });
         onExpired();
       });
     }}>
-      <label>管理员账号<input autoComplete="username" required maxLength={64} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
+      <label>管理员邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" required maxLength={64} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
       <label>当前密码<input type="password" autoComplete="current-password" required maxLength={1024} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>
       <label>新密码（可选）<input type="password" autoComplete="new-password" maxLength={1024} disabled={busy} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>
-      <div><button className="primary" disabled={busy || !name.trim()}>保存账号设置</button></div>
+      <div><button className="primary" disabled={busy || !valid}>保存账号设置</button></div>
     </form>
   </section>;
 }

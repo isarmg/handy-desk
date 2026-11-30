@@ -34,7 +34,7 @@ mod tests {
         let mut status = Status {
             configured: true,
             server: None,
-            account: Some("test.account".into()),
+            account: Some("tester1@example.test".into()),
             phase: "online".into(),
             binding: None,
             role: Some(InstanceRole::Controller),

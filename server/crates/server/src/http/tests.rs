@@ -283,7 +283,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         let token = db::random_token();
         let body = json!({
             "username": username,
-            "password": "long account password",
+            "password": "Long-account-password!",
             "role": role,
             "name": role,
             "installation_id": uuid::Uuid::new_v4(),
@@ -311,13 +311,28 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     }
 
     let app = test_router().await;
-    for username in ["alice", "bob"] {
+    for (username, password) in [
+        ("Alice@example.test", "Long-account-password!"),
+        ("alice", "Long-account-password!"),
+        ("alice@example.test", "Legacy password with space"),
+    ] {
+        let (status, response) = request(
+            &app,
+            Method::POST,
+            "/api/v1/account/register",
+            None,
+            Some(json!({"username": username, "password": password})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    }
+    for username in ["alice@example.test", "bob@example.test"] {
         let (status, account) = request(
             &app,
             Method::POST,
             "/api/v1/account/register",
             None,
-            Some(json!({"username": username, "password": "long account password"})),
+            Some(json!({"username": username, "password": "Long-account-password!"})),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{account}");
@@ -327,7 +342,16 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         Method::POST,
         "/api/v1/account/login",
         None,
-        Some(json!({"username": "alice", "password": "incorrect password"})),
+        Some(json!({"username": "alice@example.test", "password": "Incorrect-password!"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{rejected}");
+    let (status, rejected) = request(
+        &app,
+        Method::POST,
+        "/api/v1/account/login",
+        None,
+        Some(json!({"username": "Alice@example.test", "password": "Long-account-password!"})),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{rejected}");
@@ -336,17 +360,19 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         Method::POST,
         "/api/v1/account/login",
         None,
-        Some(json!({"username": " Alice ", "password": "long account password"})),
+        Some(json!({"username": "alice@example.test", "password": "Long-account-password!"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{session}");
-    assert_eq!(session["username"], "alice");
+    assert_eq!(session["username"], "alice@example.test");
     let session_token = session["token"].as_str().unwrap();
 
-    let (alice_controller, alice_controller_token) = enroll(&app, "alice", "controller").await;
-    let (host, host_token) = enroll(&app, "alice", "controlled").await;
-    let (private_host, _) = enroll(&app, "alice", "controlled").await;
-    let (bob_controller, bob_controller_token) = enroll(&app, "bob", "controller").await;
+    let (alice_controller, alice_controller_token) =
+        enroll(&app, "alice@example.test", "controller").await;
+    let (host, host_token) = enroll(&app, "alice@example.test", "controlled").await;
+    let (private_host, _) = enroll(&app, "alice@example.test", "controlled").await;
+    let (bob_controller, bob_controller_token) =
+        enroll(&app, "bob@example.test", "controller").await;
     assert_eq!(policy(&app, &alice_controller_token).await.peers.len(), 2);
     assert!(policy(&app, &bob_controller_token).await.peers.is_empty());
     let (status, owned) = request(
@@ -367,7 +393,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
             .any(|entry| entry["id"] == bob_controller)
     );
 
-    let path = "/api/v1/account/grants/bob";
+    let path = "/api/v1/account/grants/bob%40example.test";
     let unauthorized = request(
         &app,
         Method::PUT,
@@ -404,7 +430,10 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(grants, json!([{"username":"bob","device_ids":[host]}]));
+    assert_eq!(
+        grants,
+        json!([{"username":"bob@example.test","device_ids":[host]}])
+    );
     let bob_policy = policy(&app, &bob_controller_token).await;
     assert_eq!(bob_policy.peers.len(), 1);
     assert_eq!(bob_policy.peers[0].binding.device_id.to_string(), host);
@@ -426,8 +455,8 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         "/xscc/v4/account/enroll",
         None,
         Some(json!({
-            "username": "alice",
-            "password": "long account password",
+            "username": "alice@example.test",
+            "password": "Long-account-password!",
             "role": "controlled",
             "name": "Office host",
             "installation_id": host_policy.binding.installation_id,
@@ -509,8 +538,8 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
 
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
-    let password = "long account password";
-    for username in ["alice", "bob"] {
+    let password = "Long-account-password!";
+    for username in ["alice@example.test", "bob@example.test"] {
         let (status, response) = request(
             &app,
             Method::POST,
@@ -521,11 +550,11 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
         .await;
         assert_eq!(status, StatusCode::CREATED, "{response}");
     }
-    let alice = accounts::password_record(&state.pool, "alice")
+    let alice = accounts::password_record(&state.pool, "alice@example.test")
         .await
         .unwrap()
         .unwrap();
-    let bob = accounts::password_record(&state.pool, "bob")
+    let bob = accounts::password_record(&state.pool, "bob@example.test")
         .await
         .unwrap()
         .unwrap();
@@ -539,7 +568,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
         .await
         .unwrap();
     let existing = &alice_hosts[..MAX_ACCESS_PEERS - 1];
-    let path = "/api/v1/account/grants/bob";
+    let path = "/api/v1/account/grants/bob%40example.test";
     let (status, response) = request(
         &app,
         Method::PUT,
@@ -566,7 +595,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
         "/xscc/v4/account/enroll",
         None,
         Some(json!({
-            "username":"bob",
+            "username":"bob@example.test",
             "password":password,
             "role":"controller",
             "name":"Bob's first controller",
@@ -597,8 +626,8 @@ async fn browser_login_supports_http_and_proxy_https_in_all_runtime_modes() {
         db::initialize_empty(&pool).await.unwrap();
         crate::test_support::seed_administrator(
             &AdministratorService::new(SqliteAdministratorStore::new(pool.clone())),
-            "admin",
-            "correct horse battery staple",
+            "admin@example.test",
+            "Correct-horse-battery-staple!",
             u64::try_from(db::now_micros().unwrap()).unwrap(),
         )
         .await
@@ -618,35 +647,35 @@ async fn browser_login_supports_http_and_proxy_https_in_all_runtime_modes() {
             (
                 "http://192.168.31.244:18104",
                 "192.168.31.244:18104",
-                "correct horse battery staple",
+                "Correct-horse-battery-staple!",
                 StatusCode::OK,
                 false,
             ),
             (
                 "http://localhost",
                 "localhost",
-                "correct horse battery staple",
+                "Correct-horse-battery-staple!",
                 StatusCode::OK,
                 false,
             ),
             (
                 "https://console.example.test",
                 "console.example.test",
-                "correct horse battery staple",
+                "Correct-horse-battery-staple!",
                 StatusCode::OK,
                 true,
             ),
             (
                 "http://other.example.test",
                 "192.168.31.244:18104",
-                "correct horse battery staple",
+                "Correct-horse-battery-staple!",
                 StatusCode::FORBIDDEN,
                 false,
             ),
             (
                 "http://192.168.31.244:18104",
                 "192.168.31.244:18104",
-                "incorrect password",
+                "Incorrect-password!",
                 StatusCode::UNAUTHORIZED,
                 false,
             ),
@@ -659,7 +688,7 @@ async fn browser_login_supports_http_and_proxy_https_in_all_runtime_modes() {
                         .header(header::HOST, host)
                         .header(header::ORIGIN, origin)
                         .body(Body::from(
-                            serde_json::json!({"username":"admin","password":password}).to_string(),
+                            serde_json::json!({"username":"admin@example.test","password":password}).to_string(),
                         ))
                         .unwrap(),
                 )
@@ -1249,7 +1278,7 @@ async fn auth_route_is_public() {
                 .header(header::ORIGIN, "http://localhost")
                 .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
                 .body(Body::from(
-                    r#"{"username":"admin","password":"bad-password"}"#,
+                    r#"{"username":"admin@example.test","password":"bad-password"}"#,
                 ))
                 .unwrap(),
         )
@@ -1261,7 +1290,7 @@ async fn auth_route_is_public() {
 #[tokio::test]
 async fn login_uses_one_unambiguous_host_or_uri_authority() {
     let application = test_router().await;
-    let body = r#"{"username":"admin","password":"bad-password"}"#;
+    let body = r#"{"username":"admin@example.test","password":"bad-password"}"#;
 
     let authority_only = Request::post("http://localhost/api/v1/auth/login")
         .header(header::CONTENT_TYPE, "application/json")
@@ -1294,12 +1323,24 @@ async fn login_uses_one_unambiguous_host_or_uri_authority() {
 
 #[tokio::test]
 async fn login_policy_violations_share_the_credentials_failure() {
+    let state = test_state().await;
+    crate::test_support::seed_administrator(
+        &state.administrator_service,
+        "admin@example.test",
+        "Correct-horse-battery-staple!",
+        u64::try_from(db::now_micros().unwrap()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let application = router(state, test_runtime()).unwrap();
     for body in [
-        r#"{"username":"admin@example.com","password":"correct-password"}"#,
-        r#"{"username":"admin","password":"too-short"}"#,
+        r#"{"username":"admin","password":"Correct-horse-battery-staple!"}"#,
+        r#"{"username":"Admin@example.test","password":"Correct-horse-battery-staple!"}"#,
+        r#"{"username":"admin@example.test","password":"too-short"}"#,
+        r#"{"username":"admin@example.test","password":"Legacy password with spaces"}"#,
     ] {
-        let response = test_router()
-            .await
+        let response = application
+            .clone()
             .oneshot(
                 Request::post("/api/v1/auth/login")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -1326,7 +1367,7 @@ async fn email_field_is_rejected_instead_of_becoming_a_login_alias() {
                 .header(header::ORIGIN, "http://localhost")
                 .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
                 .body(Body::from(
-                    r#"{"email":"admin","password":"correct-password"}"#,
+                    r#"{"email":"admin@example.test","password":"correct-password"}"#,
                 ))
                 .unwrap(),
         )
@@ -1362,7 +1403,9 @@ async fn old_and_unversioned_api_paths_are_not_routes() {
                     .method(method)
                     .uri(path)
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"username":"admin","password":"password"}"#))
+                    .body(Body::from(
+                        r#"{"username":"admin@example.test","password":"password"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -1374,7 +1417,7 @@ async fn old_and_unversioned_api_paths_are_not_routes() {
 #[tokio::test]
 async fn login_body_is_bounded_before_password_work() {
     let oversized = serde_json::json!({
-        "username": "admin",
+        "username": "admin@example.test",
         "password": "x".repeat(20 * 1024)
     })
     .to_string();
@@ -1406,8 +1449,8 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
     .unwrap();
     crate::test_support::seed_administrator(
         &AdministratorService::new(SqliteAdministratorStore::new(pool.clone())),
-        "admin",
-        "correct horse battery staple",
+        "admin@example.test",
+        "Correct-horse-battery-staple!",
         u64::try_from(db::now_micros().unwrap()).unwrap(),
     )
     .await
@@ -1430,7 +1473,7 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
                 .header(header::ORIGIN, "http://localhost")
                 .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
                 .body(Body::from(
-                    r#"{"username":" Admin ","password":"correct horse battery staple"}"#,
+                    r#"{"username":"admin@example.test","password":"Correct-horse-battery-staple!"}"#,
                 ))
                 .unwrap(),
         )
@@ -1464,7 +1507,7 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
         ["authenticated", "csrf_token", "role", "user_id", "username"]
     );
     assert_eq!(login_body["authenticated"], true);
-    assert_eq!(login_body["username"], "admin");
+    assert_eq!(login_body["username"], "admin@example.test");
     assert_eq!(login_body["role"], "admin");
     let csrf = login_body["csrf_token"].as_str().unwrap().to_string();
     assert!(!csrf.is_empty());

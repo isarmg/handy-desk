@@ -12,8 +12,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
   const [notice, setNotice] = useState('');
   const { run, busy, error } = useAction(onExpired);
   const editingBlocked = busy || grants.loading || !!grants.error;
-  const username = recipient.trim().toLowerCase();
-  const existing = grants.data?.find(grant => grant.username === username);
+  const existing = grants.data?.find(grant => grant.username === recipient);
   const hosts = devices.filter(device => device.role === 'controlled' && !device.revoked);
   const hostNames = new Map(hosts.map(host => [host.id, host.name]));
   const checkedHosts = (draft ?? existing?.device_ids ?? []).filter(id => hostNames.has(id));
@@ -22,7 +21,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
     event.preventDefault();
     void run(async () => {
       setNotice('');
-      await request(`${ACCOUNT}/grants/${encodeURIComponent(username)}`, {
+      await request(`${ACCOUNT}/grants/${encodeURIComponent(recipient)}`, {
         method: 'PUT', session, body: { device_ids: checkedHosts },
       });
       setDraft(null);
@@ -35,10 +34,10 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
     <div><h2 id="sharing-title">允许其他账号访问</h2><p className="muted">选择此账号可以访问的被控设备。取消选择全部设备并保存即可撤销授权。</p></div>
     <Failure error={grants.error || error} />
     <form className="stack" onSubmit={save}>
-      <label>对方账号<input name="recipient" autoComplete="off" spellCheck="false" required maxLength={64} disabled={busy}
+      <label>对方账号邮箱<input name="recipient" autoComplete="off" autoCapitalize="none" inputMode="email" spellCheck={false} required maxLength={64} disabled={busy}
         value={recipient} onChange={event => {
           const value = event.target.value;
-          if (value.trim().toLowerCase() !== username) setDraft(null);
+          if (value !== recipient) setDraft(null);
           setRecipient(value);
           setNotice('');
         }} /></label>
@@ -51,7 +50,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
         </label>)}
       </fieldset> : <p className="muted">此账号下暂无可授权的被控设备。</p>}
       <div className="actions"><button className="primary" type="submit"
-        disabled={editingBlocked || !isUsername(username) || username === session.username || (!existing && !checkedHosts.length)}>保存授权</button></div>
+        disabled={editingBlocked || !isUsername(recipient) || recipient === session.username || (!existing && !checkedHosts.length)}>保存授权</button></div>
     </form>
     {notice && <p role="status" className="notice">{notice}</p>}
     <h3>已授权的账号</h3>

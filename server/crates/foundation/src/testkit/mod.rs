@@ -26,8 +26,8 @@ impl http_body::Body for PendingLoginBody {
     }
 }
 
-pub const ADMINISTRATOR_USERNAME: &str = "admin";
-pub const ADMINISTRATOR_PASSWORD: &str = "correct horse battery";
+pub const ADMINISTRATOR_USERNAME: &str = "admin@example.test";
+pub const ADMINISTRATOR_PASSWORD: &str = "Correct-horse-battery!";
 
 /// Internal fixtures exercise the production SQLite store; no alternate
 /// account format or process-local session implementation is shipped.
@@ -70,7 +70,7 @@ pub(crate) async fn initialize_administrator_fixture(
         .await
         .unwrap();
 }
-const LOGIN_JSON: &str = r#"{"username":"admin","password":"correct horse battery"}"#;
+const LOGIN_JSON: &str = r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#;
 const REQUEST_ID: &str = "testkit-request-1";
 
 fn request(method: Method, path: &str, body: impl Into<Body>) -> Request<Body> {
@@ -172,7 +172,7 @@ where
     let unknown = request(
         Method::POST,
         ADMIN_LOGIN_PATH,
-        r#"{"username":"admin","password":"correct horse battery","extra":true}"#,
+        r#"{"username":"admin@example.test","password":"Correct-horse-battery!","extra":true}"#,
     );
     assert_error(
         send(unknown).await,
@@ -265,7 +265,7 @@ where
     let bad_login = request(
         Method::POST,
         ADMIN_LOGIN_PATH,
-        r#"{"username":"admin","password":"wrong"}"#,
+        r#"{"username":"admin@example.test","password":"wrong"}"#,
     );
     let response = send(bad_login).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

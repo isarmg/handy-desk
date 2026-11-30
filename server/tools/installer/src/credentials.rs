@@ -10,35 +10,33 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 pub fn normalize(policy: &Credentials, value: &str) -> anyhow::Result<String> {
     let rule = &policy.username;
     ensure!(
-        rule.normalization == "ascii-trim-lowercase"
+        rule.normalization == "none"
             && rule.reject_ascii_control
-            && !value.is_empty()
-            && value.len() <= rule.maximum_bytes
+            && (rule.minimum_bytes..=rule.maximum_bytes).contains(&value.len())
             && value.is_ascii()
             && !value.bytes().any(|byte| byte.is_ascii_control()),
         "invalid administrator username"
     );
-    let value = value.trim_ascii().to_ascii_lowercase();
     let pattern = regex::RegexBuilder::new(&rule.pattern)
         .size_limit(64 * 1024)
         .nest_limit(32)
         .build()?;
     ensure!(
-        (rule.minimum_bytes..=rule.maximum_bytes).contains(&value.len())
-            && pattern
-                .find(&value)
-                .is_some_and(|matched| matched.start() == 0 && matched.end() == value.len()),
+        pattern
+            .find(value)
+            .is_some_and(|matched| matched.start() == 0 && matched.end() == value.len()),
         "administrator username violates current policy"
     );
-    Ok(value)
+    Ok(value.to_owned())
 }
 
 pub fn validate_password(policy: &Credentials, value: &str) -> anyhow::Result<()> {
     ensure!(
         policy.password.reject_ascii_control
+            && policy.password.encoding == "ascii-graphic"
             && (policy.password.minimum_bytes..=policy.password.maximum_bytes)
                 .contains(&value.len())
-            && !value.bytes().any(|byte| byte.is_ascii_control()),
+            && value.bytes().all(|byte| byte.is_ascii_graphic()),
         "password violates current policy"
     );
     Ok(())

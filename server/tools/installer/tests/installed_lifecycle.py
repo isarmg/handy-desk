@@ -363,12 +363,13 @@ def main():
     config_path = base / 'input.json'
     config_path.write_text(json.dumps(config))
     config_path.chmod(0o600)
+    username = 'admin@example.test'
     password = secrets.token_urlsafe(32)
     SECRETS.append(password)
     imports = configuration_arguments(adapter, config, root, base)
     phase('install-and-initialize')
     result = json.loads(run('bash', str(package / 'install.sh'), '--package', str(package),
-                           '--root', str(root), '--config', str(config_path), '--username', 'admin',
+                           '--root', str(root), '--config', str(config_path), '--username', username,
                            '--json', *imports, input=(password + '\n').encode()))
     require(result['status'] == 'installed' and result['services_started'] is False
             and result['state_checked'] is True and result['permissions_verified'] is True,
@@ -418,7 +419,7 @@ def main():
             'No real service process')
     phase('administrator-login-and-business')
     status, body = request('/api/v1/auth/login', 'POST',
-                           json.dumps({'username': 'admin', 'password': password}).encode(),
+                           json.dumps({'username': username, 'password': password}).encode(),
                            {'Content-Type': 'application/json'})
     session = json.loads(body)
     SECRETS.append(session.get('csrf_token', ''))

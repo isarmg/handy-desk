@@ -16,13 +16,13 @@ async fn execute(
         let event_id = admin_auth::random_token().unwrap();
         for item in descriptor["parameters"].as_array().unwrap() {
             let value = match item["source"].as_str().unwrap() {
-                "username" => json!("admin"),
+                "username" => json!("admin@example.test"),
                 "password_hash" => json!(hash),
                 "administrator_id" => json!("c3RhYmxlLWFkbWluaXN0cmF0b3I"),
                 "event_id" => json!(event_id),
                 "now_micros" => json!(now),
                 "username_sha256" => {
-                    query = query.bind(Sha256::digest(b"admin").to_vec());
+                    query = query.bind(Sha256::digest(b"admin@example.test").to_vec());
                     continue;
                 }
                 "literal"
@@ -85,7 +85,7 @@ async fn generated_statements_initialize_reset_revoke_and_preserve_identity_atom
         state_contract_sha256: "b".repeat(64),
     };
     let material = common(&identity, &schema, Some("server-control-plane")).unwrap();
-    let original_password = "original fixture password";
+    let original_password = "Original-fixture-password!";
     let original_hash = admin_auth::hash_password(original_password).unwrap();
     connection.execute("BEGIN IMMEDIATE").await.unwrap();
     execute(
@@ -107,7 +107,7 @@ async fn generated_statements_initialize_reset_revoke_and_preserve_identity_atom
     );
     let session = service
         .login(
-            "admin",
+            "admin@example.test",
             original_password,
             &admin_core::LoginContext {
                 request_id: None,
@@ -117,7 +117,7 @@ async fn generated_statements_initialize_reset_revoke_and_preserve_identity_atom
         .await
         .unwrap();
     let mut connection = pool.acquire().await.unwrap();
-    let replacement = admin_auth::hash_password("replacement fixture password").unwrap();
+    let replacement = admin_auth::hash_password("Replacement-fixture-password!").unwrap();
     // A failing audit statement must permit the caller to roll back every
     // earlier password/session mutation in the exported transaction.
     let mut invalid = material["database"]["reset_administrator"].clone();
@@ -154,7 +154,7 @@ async fn generated_statements_initialize_reset_revoke_and_preserve_identity_atom
     );
     assert_eq!(row.get::<i64, _>("session_version"), 2);
     assert!(admin_auth::verify_password(
-        "replacement fixture password",
+        "Replacement-fixture-password!",
         &row.get::<String, _>("password_hash")
     ));
     let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM _common_security_audit_events WHERE action IN ('administrator.password_changed','administrator.sessions_revoked')").fetch_one(&mut *connection).await.unwrap();

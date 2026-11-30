@@ -67,6 +67,7 @@ pub struct TextField {
     content: String,
     placeholder: SharedString,
     secret: bool,
+    credential: bool,
     selection: Range<usize>,
     reversed: bool,
     marked: Option<Range<usize>>,
@@ -84,6 +85,7 @@ impl TextField {
             content: String::new(),
             placeholder: placeholder.to_owned().into(),
             secret,
+            credential: false,
             selection: 0..0,
             reversed: false,
             marked: None,
@@ -92,6 +94,13 @@ impl TextField {
             scroll_x: px(0.),
             selecting: false,
             session_palette: None,
+        }
+    }
+
+    pub fn credential(placeholder: &str, secret: bool, cx: &mut Context<Self>) -> Self {
+        Self {
+            credential: true,
+            ..Self::new(placeholder, secret, cx)
         }
     }
 
@@ -343,7 +352,7 @@ impl TextField {
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection.clone());
         let available = MAX_BYTES.saturating_sub(self.content.len() - range.len());
-        let insertion = single_line(text, available);
+        let insertion = single_line(text, available, self.credential);
         self.content.replace_range(range.clone(), &insertion);
         let inserted = range.start..range.start + insertion.len();
         self.selection = inserted.end..inserted.end;
@@ -766,7 +775,7 @@ fn utf16_to_utf8(text: &str, offset: usize) -> usize {
     text.len()
 }
 
-fn single_line(text: &str, limit: usize) -> String {
+fn single_line(text: &str, limit: usize, credential: bool) -> String {
     let mut result = String::new();
     let mut previous_cr = false;
     for ch in text.chars() {
@@ -777,6 +786,8 @@ fn single_line(text: &str, limit: usize) -> String {
         previous_cr = ch == '\r';
         let ch = match ch {
             '\r' | '\n' | '\t' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
+            // Never turn a pasted invalid credential into a different, valid one.
+            ch if ch.is_control() && credential => ' ',
             ch if ch.is_control() => continue,
             ch => ch,
         };
@@ -811,9 +822,22 @@ mod tests {
 
     #[test]
     fn input_is_single_line_and_byte_bounded() {
-        assert_eq!(single_line("a\r\nb\tc\u{2028}d\0", MAX_BYTES), "a b c d");
-        assert_eq!(single_line("a😀b", 4), "a");
-        assert_eq!(single_line("a😀b", 5), "a😀");
-        assert_eq!(single_line(&"中".repeat(MAX_BYTES), MAX_BYTES).len(), 4095);
+        assert_eq!(
+            single_line("a\r\nb\tc\u{2028}d\0", MAX_BYTES, false),
+            "a b c d"
+        );
+        assert_eq!(single_line("a😀b", 4, false), "a");
+        assert_eq!(single_line("a😀b", 5, false), "a😀");
+        assert_eq!(
+            single_line(&"中".repeat(MAX_BYTES), MAX_BYTES, false).len(),
+            4095
+        );
+    }
+    #[test]
+    fn pasting_controls_cannot_produce_a_valid_credential() {
+        for text in ["ab\0c", "ab\x7fc", "ab\nc", "ab\tc", "ab\u{2028}c"] {
+            assert_eq!(single_line(text, MAX_BYTES, true), "ab c");
+        }
+        assert_eq!(single_line("Mixed![]@~", MAX_BYTES, true), "Mixed![]@~");
     }
 }

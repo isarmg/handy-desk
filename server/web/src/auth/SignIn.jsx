@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isAccount, isAccountLogin, isAdminLogin, isUsername } from '../api/contracts.js';
+import { isAccount, isAccountLogin, isAdminLogin, isPassword, isUsername } from '../api/contracts.js';
 import { useAction } from '../api/hooks.js';
 import { ACCOUNT, ADMIN_AUTH, request } from '../api/request.js';
 import { Failure } from '../components/Failure.jsx';
@@ -12,14 +12,15 @@ export default function SignIn({ onLogin, expired }) {
   const [password, setPassword] = useState('');
   const [registered, setRegistered] = useState(false);
   const { run, busy, error, clearError } = useAction();
-  const accountName = username.trim().toLowerCase();
+  const valid = isUsername(username) && isPassword(password);
   const admin = mode === 'admin';
 
   function submit(event) {
     event.preventDefault();
+    if (!valid) return;
     void run(async () => {
       setRegistered(false);
-      const body = { username: admin ? username.trim() : accountName, password };
+      const body = { username, password };
       if (mode === 'register') {
         await request(`${ACCOUNT}/register`, { method: 'POST', body, valid: isAccount });
         setMode('account');
@@ -54,13 +55,13 @@ export default function SignIn({ onLogin, expired }) {
       {registered && <p role="status" className="notice">账号已创建，可以登录。</p>}
       <Failure error={error} />
       <form onSubmit={submit} className="stack">
-        <label>账号<input autoComplete="username" maxLength={64} disabled={busy} name="username" required
+        <label>账号邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" maxLength={64} disabled={busy} name="username" required
           value={username} onChange={event => setUsername(event.target.value)} /></label>
-        {mode === 'register' && <small>账号需 3–64 个字符，以字母或数字开头和结尾。密码需至少 12 字节。</small>}
+        <small>邮箱仅允许小写字母、数字、@ 和点号。密码需 12–1024 个可打印 ASCII 字符，不能含空白。</small>
         <label>密码<input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
           maxLength={1024} disabled={busy} required name="password" value={password}
           onChange={event => setPassword(event.target.value)} /></label>
-        <button className="primary" type="submit" disabled={busy || !admin && !isUsername(accountName)}>{busy ? '正在提交…' : labels[mode]}</button>
+        <button className="primary" type="submit" disabled={busy || !valid}>{busy ? '正在提交…' : labels[mode]}</button>
       </form>
     </section>
   </main>;

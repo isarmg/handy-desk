@@ -861,7 +861,7 @@ mod tests {
     fn debug_never_exposes_password_hashes_or_session_secrets() {
         let record = AdministratorRecord {
             administrator_id: Identifier::new("admin-1").unwrap(),
-            username: "admin".into(),
+            username: "admin@example.test".into(),
             password_hash: "DO_NOT_LOG_PASSWORD_HASH".into(),
             active: true,
             session_version: 1,
@@ -873,8 +873,12 @@ mod tests {
         let csrf = "A".repeat(43);
         let token = format!("{}E", "B".repeat(42));
         let authenticated = AuthenticatedSession {
-            administrator: crate::contracts::AdministratorSession::new("admin-1", "admin", &csrf)
-                .unwrap(),
+            administrator: crate::contracts::AdministratorSession::new(
+                "admin-1",
+                "admin@example.test",
+                &csrf,
+            )
+            .unwrap(),
             session_token: token.clone(),
         };
         let debug = format!("{authenticated:?}");
@@ -913,10 +917,12 @@ mod tests {
     #[tokio::test]
     async fn independent_installations_share_cpu_budget_but_not_attempt_counts() {
         let first = AdministratorService::new(
-            crate::testkit::administrator_fixture("admin", "correct horse battery").await,
+            crate::testkit::administrator_fixture("admin@example.test", "Correct-horse-battery!")
+                .await,
         );
         let second = AdministratorService::new(
-            crate::testkit::administrator_fixture("admin", "correct horse battery").await,
+            crate::testkit::administrator_fixture("admin@example.test", "Correct-horse-battery!")
+                .await,
         );
         assert!(Arc::ptr_eq(&first.argon2_slots, &second.argon2_slots));
         let first_state = first.store().authentication_state().await.unwrap();

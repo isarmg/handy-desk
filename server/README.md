@@ -1,6 +1,6 @@
 # 远控账号服务
 
-服务端、设备协议和管理网页随原生应用维护。Linux x86_64 GNU 服务进程使用 `xscs --root ROOT` 启动。`ROOT` 是由 [安装工具](tools/installer/README.md) 创建的物理绝对路径。账号系统使用 schema revision 5，部署时请使用全新安装根。
+服务端、设备协议和管理网页随原生应用维护。Linux x86_64 GNU 服务进程使用 `xscs --root ROOT` 启动。`ROOT` 是由 [安装工具](tools/installer/README.md) 创建的物理绝对路径。账号系统使用 schema revision 6，部署时请使用全新安装根。
 
 ## 构建与验证
 
@@ -17,8 +17,9 @@ Axum 将编译好的网页嵌入服务端。开发网页时运行 `npm --prefix 
 
 ## 账号与设备
 
-打开服务地址注册远控账号，密码至少 12 字节。桌面或移动应用登录后，即可查看同账号下授权访问的设备。跨账号共享在网页「账号设置」中按接收账号和设备授权。管理员通过独立入口维护服务与设备状态。
+打开服务地址，用符合[凭据规则](docs/account-settings.md)的小写邮箱和密码注册远控账号。桌面或移动应用登录后，即可查看同账号下授权访问的设备。跨账号共享在网页「账号设置」中按接收账号和设备授权。管理员通过独立入口维护服务与设备状态。
 
 本机或私网测试可使用 `config/config.http-test.json.example`。公网部署使用 HTTPS / WSS。服务端启动、实例设置与日志位置见 [配置](docs/configuration.md) 和 [运行与维护](docs/operations.md)。
 
 - [服务端文档](docs/README.md) · [软件来源](SOURCE.json)
+- [独立 XSCS 的邮箱凭据改动](https://github.com/isarmg/xscs/commit/4fd73f4b11e5160d3e3fc3d8aeb9296c0293ca56)已同步到内嵌服务端；打包和设备协议保持原样。

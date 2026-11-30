@@ -159,7 +159,7 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
         &base,
         "POST",
         "/api/v1/auth/login",
-        Some(json!({"username":"fixture-admin", "password":"fixture-password-2026"})),
+        Some(json!({"username":"fixture.admin@example.test", "password":"fixture-password-2026"})),
         None,
     );
     assert_eq!(session["authenticated"], true);

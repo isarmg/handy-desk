@@ -35,7 +35,8 @@ where
         );
         request
     };
-    let create = r#"{"username":"secondary","current_password":"another correct password"}"#;
+    let create =
+        r#"{"username":"secondary@example.test","current_password":"Another-correct-password!"}"#;
     let mut no_csrf = authorized(Method::POST, ADMIN_ACCOUNT_PATH, create);
     no_csrf.headers_mut().remove("x-csrf-token");
     assert_error(
@@ -63,10 +64,10 @@ where
         assert_error(send(duplicate).await, status, code).await;
     }
     for body in [
-        r#"{"username":"secondary","password":"another correct password","role":"admin"}"#,
-        r#"{"username":"secondary","username":"other","password":"another correct password"}"#,
-        r#"{"username":"admin","current_password":"correct horse battery","new_password":""}"#,
-        r#"{"username":"admin","current_password":"correct horse battery","new_password":null}"#,
+        r#"{"username":"secondary@example.test","password":"Another-correct-password!","role":"admin"}"#,
+        r#"{"username":"secondary@example.test","username":"other@example.test","password":"Another-correct-password!"}"#,
+        r#"{"username":"admin@example.test","current_password":"Correct-horse-battery!","new_password":""}"#,
+        r#"{"username":"admin@example.test","current_password":"Correct-horse-battery!","new_password":null}"#,
     ] {
         assert_error(
             send(authorized(Method::POST, ADMIN_ACCOUNT_PATH, body)).await,
@@ -117,7 +118,7 @@ where
     let login = send(request(
         Method::POST,
         ADMIN_LOGIN_PATH,
-        r#"{"username":"admin","password":"correct horse battery"}"#,
+        r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
     ))
     .await;
     assert_eq!(login.status(), StatusCode::OK);
@@ -145,7 +146,7 @@ where
         );
         value
     };
-    let change = r#"{"username":"renamed","current_password":"correct horse battery","new_password":"my updated correct password"}"#;
+    let change = r#"{"username":"renamed@example.test","current_password":"Correct-horse-battery!","new_password":"My-updated-correct-password!"}"#;
     let mut no_csrf = account_request(change);
     no_csrf.headers_mut().remove("x-csrf-token");
     assert_error(
@@ -167,14 +168,14 @@ where
     .await;
     assert_error(
         send(account_request(
-            r#"{"username":"renamed","current_password":"wrong password"}"#,
+            r#"{"username":"renamed@example.test","current_password":"Wrong-fixture-password!"}"#,
         ))
         .await,
         StatusCode::FORBIDDEN,
         "admin.current_password_invalid",
     )
     .await;
-    assert_error(send(account_request(r#"{"username":"renamed","current_password":"correct horse battery","administrator_id":"other"}"#)).await,
+    assert_error(send(account_request(r#"{"username":"renamed@example.test","current_password":"Correct-horse-battery!","administrator_id":"other"}"#)).await,
         StatusCode::BAD_REQUEST, "admin.invalid_request").await;
     let changed = send(account_request(change)).await;
     assert_eq!(changed.status(), StatusCode::NO_CONTENT);
@@ -193,12 +194,12 @@ where
     let login = send(request(
         Method::POST,
         ADMIN_LOGIN_PATH,
-        r#"{"username":"renamed","password":"my updated correct password"}"#,
+        r#"{"username":"renamed@example.test","password":"My-updated-correct-password!"}"#,
     ))
     .await;
     assert_eq!(login.status(), StatusCode::OK);
     let updated: AdministratorSession =
         serde_json::from_slice(&to_bytes(login.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(updated.user_id, current.user_id);
-    assert_eq!(updated.username, "renamed");
+    assert_eq!(updated.username, "renamed@example.test");
 }

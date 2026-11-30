@@ -11,14 +11,17 @@ original Apache-2.0 license are retained. No xcss or xcsc repository is fetched.
 After verifying and extracting a complete release archive, use its `install.sh`,
 `maintenance.sh` and `upgrade.sh`. Each entry provides `--help`; the source-tree
 entrypoints here use the same Python implementation. Installation requires an
-explicit physical package path, configuration file and installation root:
+explicit physical package path, configuration file, new installation root
+and initial administrator email:
 
 ```sh
 sudo ./install.sh --package /absolute/xscs-2.0.0-linux-x86_64 \
-  --root /opt/isarmg/xscs --config /absolute/config.json --username admin
+  --root /opt/isarmg/xscs --config /absolute/config.json --username admin@example.test
 ```
 
-The initial password is read interactively or from standard input. Installation
+The email must follow the [XSCS account rules](../../docs/account-settings.md).
+The initial password is read interactively or from standard input; it must be
+12–1024 printable non-space ASCII characters. Installation
 does not start or enable the service. The administrator checks the effective
 configuration and starts `xscs.service` explicitly. Upgrade and maintenance keep
 their writer exclusion, current-contract and recovery requirements.

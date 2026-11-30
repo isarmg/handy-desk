@@ -57,6 +57,7 @@ model!(Username {
 model!(Password {
     minimum_bytes: usize,
     maximum_bytes: usize,
+    encoding: String,
     reject_ascii_control: bool
 });
 model!(Argon {

@@ -15,8 +15,9 @@ use std::{
     sync::{Arc, mpsc},
 };
 use xscc_native_management::{
-    enrollment::{ServerOrigin, account_username, valid_account_password},
-    manager::Status,
+    account::{valid_email, valid_password},
+    enrollment::ServerOrigin,
+    manager::{ACCOUNT_EMAIL_REQUIRED, Status},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,8 +157,8 @@ impl Panel {
             events: incoming,
             lifecycle: lifecycle_sender,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            username: cx.new(|cx| TextField::new("账号", false, cx)),
-            password: cx.new(|cx| TextField::new("密码", true, cx)),
+            username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
+            password: cx.new(|cx| TextField::credential("密码", true, cx)),
             #[cfg(all(
                 any(target_os = "ios", target_os = "android"),
                 feature = "mobile-session"
@@ -318,22 +319,20 @@ impl Panel {
         } else if ServerOrigin::parse(&server).is_err() {
             self.notice = "服务端地址无效：HTTP 仅支持本机或私网地址；公网请使用 HTTPS，地址不能包含路径或账号。".into();
         } else {
-            let username = match account_username(self.username.read(cx).value()) {
-                Ok(username) => username,
-                Err(_) => {
-                    self.notice =
-                        "账号须为 3–64 位英文字母、数字、点、下划线或连字符，首尾使用字母或数字。"
-                            .into();
-                    cx.notify();
-                    return;
-                }
-            };
-            let password = self.password.read(cx).value();
-            if !valid_account_password(password) {
-                self.notice = "密码长度须为 12–1024 字节，且不能包含控制字符。".into();
+            let username = self.username.read(cx).value();
+            if !valid_email(username) {
+                self.notice = "账号须为小写邮箱，如 name@example.com，最多 64 个字符，仅可用小写字母、数字、@ 和点。".into();
                 cx.notify();
                 return;
             }
+            let password = self.password.read(cx).value();
+            if !valid_password(password) {
+                self.notice =
+                    "密码须为 12–1024 个字符，仅可用英文字母、数字和半角标点，不能有空格。".into();
+                cx.notify();
+                return;
+            }
+            let username = username.to_owned();
             let password = password.to_owned();
             window.dismiss_virtual_keyboard();
             self.action(
@@ -446,6 +445,7 @@ impl Render for Panel {
                 Some("online") => "管理连接 已连接",
                 Some("connecting") => "管理连接 连接中…",
                 Some("revoked") => "管理连接 授权已撤销",
+                Some(ACCOUNT_EMAIL_REQUIRED) => "请退出旧账号，再用邮箱登录。",
                 Some("error") => "管理连接 连接失败",
                 _ => "管理连接 未连接",
             }
@@ -548,11 +548,12 @@ impl Render for Panel {
                     })),
             );
         if configured {
-            if self
-                .status
-                .as_ref()
-                .is_some_and(|status| !matches!(status.phase.as_str(), "online" | "connecting"))
-            {
+            if self.status.as_ref().is_some_and(|status| {
+                !matches!(
+                    status.phase.as_str(),
+                    "online" | "connecting" | ACCOUNT_EMAIL_REQUIRED
+                )
+            }) {
                 header = header.child(
                     header_button("resume", "重新连接", false, enabled)
                         .flex_shrink_0()
@@ -1026,6 +1027,7 @@ fn connection_wait_message(phase: Option<&str>) -> &'static str {
         Some("offline") => "尚未连接管理服务器",
         Some("error") => "管理连接失败，请重试",
         Some("revoked") => "管理授权已撤销",
+        Some(ACCOUNT_EMAIL_REQUIRED) => "请退出旧账号，再用邮箱登录。",
         _ => "等待设备状态同步",
     }
 }
@@ -1094,7 +1096,7 @@ mod interaction_tests {
         let status = Status {
             configured: true,
             server: Some("http://127.0.0.1:8080/".into()),
-            account: Some("test.account".into()),
+            account: Some("tester1@example.test".into()),
             phase: "offline".into(),
             binding: None,
             role: None,
@@ -1106,8 +1108,8 @@ mod interaction_tests {
             events: incoming,
             lifecycle,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            username: cx.new(|cx| TextField::new("账号", false, cx)),
-            password: cx.new(|cx| TextField::new("密码", true, cx)),
+            username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
+            password: cx.new(|cx| TextField::credential("密码", true, cx)),
             status: Some(status.clone()),
             initialized: true,
             active: true,
@@ -1126,7 +1128,7 @@ mod interaction_tests {
             cx.debug_bounds("sign-in").is_none(),
             "offline startup is not a failed login"
         );
-        let wrong_password = "incorrect password";
+        let wrong_password = "incorrect-password";
         cx.update(|window, cx| {
             panel.read(cx).password.clone().update(cx, |field, cx| {
                 field.replace_text_in_range(None, wrong_password, window, cx)
@@ -1136,7 +1138,7 @@ mod interaction_tests {
             .send(Event::SignedIn(Err("incorrect account password".into())))
             .unwrap();
         events.send(Event::Status(status)).unwrap();
-        let password = " correct password ";
+        let password = "First!9$<>@{}";
         cx.update(|window, cx| {
             panel.update(cx, |view, cx| {
                 view.consume(window, cx);
@@ -1146,7 +1148,7 @@ mod interaction_tests {
                     field.replace_text_in_range(None, "http://127.0.0.1:8080", window, cx)
                 });
                 view.username.update(cx, |field, cx| {
-                    field.replace_text_in_range(None, " Test.Account ", window, cx)
+                    field.replace_text_in_range(None, " tester1@example.test", window, cx)
                 });
                 view.password.update(cx, |field, cx| {
                     field.replace_text_in_range(Some(0..wrong_password.len()), password, window, cx)
@@ -1163,10 +1165,24 @@ mod interaction_tests {
             .debug_bounds("sign-in")
             .expect("the retry form must survive the configured status");
         tap(cx, retry.center());
+        assert!(
+            pending.try_recv().is_err(),
+            "an email with a space must not be sent"
+        );
+        cx.update(|window, cx| {
+            panel.update(cx, |view, cx| {
+                view.username.update(cx, |field, cx| {
+                    field.replace_text_in_range(Some(0..1), "", window, cx);
+                });
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        tap(cx, retry.center());
         assert!(matches!(
             pending.try_recv(),
             Ok(Command::SignIn { server, username, password: sent })
-                if server == "http://127.0.0.1:8080" && username == "test.account" && sent == password
+                if server == "http://127.0.0.1:8080" && username == "tester1@example.test" && sent == password
         ));
         tap(cx, retry.center());
         assert!(
@@ -1198,12 +1214,12 @@ mod interaction_tests {
             events: incoming,
             lifecycle,
             server: cx.new(|cx| TextField::new("服务端地址", false, cx)),
-            username: cx.new(|cx| TextField::new("账号", false, cx)),
-            password: cx.new(|cx| TextField::new("密码", true, cx)),
+            username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
+            password: cx.new(|cx| TextField::credential("密码", true, cx)),
             status: Some(Status {
                 configured: true,
                 server: None,
-                account: Some("test.account".into()),
+                account: Some("tester1@example.test".into()),
                 phase: "online".into(),
                 binding: None,
                 role: Some(InstanceRole::Controller),

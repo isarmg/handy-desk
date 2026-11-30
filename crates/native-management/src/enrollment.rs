@@ -189,32 +189,6 @@ struct AccountEnrollment<'a> {
     role: protocol::InstanceRole,
 }
 
-pub fn account_username(input: &str) -> Result<String> {
-    let username = input.trim_ascii();
-    if input.len() > 64
-        || input.bytes().any(|byte| byte.is_ascii_control())
-        || username.len() < 3
-        || !username
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        || !username
-            .as_bytes()
-            .last()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        || !username
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    {
-        return Err(EnrollmentError::Configuration);
-    }
-    Ok(username.to_ascii_lowercase())
-}
-
-pub fn valid_account_password(password: &str) -> bool {
-    (12..=1024).contains(&password.len()) && !password.bytes().any(|byte| byte.is_ascii_control())
-}
-
 fn new_credential() -> Result<Zeroizing<String>> {
     let mut random = Zeroizing::new([0u8; 32]);
     SysRng
@@ -501,17 +475,6 @@ mod tests {
         role: protocol::InstanceRole::Controlled,
     };
 
-    #[test]
-    fn account_inputs_keep_password_whitespace_and_normalize_the_username() {
-        assert_eq!(account_username(" Test.Account ").unwrap(), "test.account");
-        for username in ["a", "-leading", "trailing.", "mail@domain", "a\tb"] {
-            assert!(account_username(username).is_err());
-        }
-        assert!(valid_account_password(" correct password "));
-        assert!(!valid_account_password("short"));
-        assert!(!valid_account_password("invalid password\n"));
-    }
-
     struct RefusingStore(bool);
 
     #[async_trait::async_trait]
@@ -781,8 +744,8 @@ mod tests {
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
                 serde_json::json!({
-                    "username": "test.account",
-                    "password": " correct password ",
+                    "username": "tester1@example.test",
+                    "password": "First!9$<>@{}",
                     "installation_id": expected.installation_id,
                     "credential": "a".repeat(64),
                     "name": "Workshop",
@@ -806,8 +769,8 @@ mod tests {
             .unwrap()
             .sign_in(
                 binding.installation_id,
-                "test.account",
-                " correct password ",
+                "tester1@example.test",
+                "First!9$<>@{}",
                 "Workshop",
                 Some(&previous),
             )

@@ -25,7 +25,7 @@ One-KVM 管理 owner 复用 XSCC 的管理客户端、受保护存储、恢复�
 
 ## 数据格式
 
-服务端安装使用 schema revision 5 / application_version v5。
+服务端安装使用 schema revision 6 / application_version v6。
 
 ## 验证边界
 

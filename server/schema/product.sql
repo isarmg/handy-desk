@@ -47,7 +47,16 @@ CREATE TRIGGER device_access_immutable BEFORE UPDATE ON device_access BEGIN
 END;
 CREATE TABLE accounts (
     account_id TEXT PRIMARY KEY CHECK(length(account_id) = 36),
-    username TEXT NOT NULL UNIQUE CHECK(length(username) BETWEEN 3 AND 64),
+    username TEXT NOT NULL UNIQUE CHECK (
+        length(username) BETWEEN 3 AND 64
+        AND length(CAST(username AS BLOB)) = length(username)
+        AND username NOT GLOB '*[^a-z0-9.@]*'
+        AND username GLOB '[a-z0-9]*@[a-z0-9]*.[a-z0-9]*'
+        AND substr(username, -1, 1) GLOB '[a-z0-9]'
+        AND instr(substr(username, instr(username, '@') + 1), '@') = 0
+        AND instr(username, '.@') = 0
+        AND instr(username, '..') = 0
+    ),
     password_hash TEXT NOT NULL,
     created_at_micros INTEGER NOT NULL
 );

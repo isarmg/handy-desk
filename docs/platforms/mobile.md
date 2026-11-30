@@ -96,7 +96,7 @@ packaging do not establish those results.
 
 ### Direct connections
 
-Sign in using the service address, account name and password. In the direct
+Sign in using the service address, lowercase email address and password. In the direct
 connection form, enter an IP address or domain and an optional port. The app
 connects directly when the address identifies one online device on the account's
 authorized list. For another address, choose the intended device from the list

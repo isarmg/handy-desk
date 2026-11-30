@@ -447,9 +447,7 @@
           ],
           "properties": {
             "normalization": {
-              "enum": [
-                "ascii-trim-lowercase"
-              ]
+              "const": "none"
             },
             "minimum_bytes": {
               "type": "integer",
@@ -477,6 +475,7 @@
           "required": [
             "minimum_bytes",
             "maximum_bytes",
+            "encoding",
             "reject_ascii_control"
           ],
           "properties": {
@@ -489,6 +488,9 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 4096
+            },
+            "encoding": {
+              "const": "ascii-graphic"
             },
             "reject_ascii_control": {
               "const": true

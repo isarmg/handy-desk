@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { chromium, expect, firefox } from '@playwright/test';
 import { preview } from 'vite';
 
-const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin', role: 'admin', csrf_token: 'C'.repeat(43) };
-const account = { username: 'alice', token: 'a'.repeat(64) };
+const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin@example.test', role: 'admin', csrf_token: 'C'.repeat(43) };
+const account = { username: 'alice@example.test', token: 'a'.repeat(64) };
 const diagnostics = { backend: 'rustdesk', execution_mode: 'embedded', integration_state: 'ready', rustdesk_version: '1.5.1' };
 const capabilities = { protocol: 'xscs-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true };
 const host = { id: 'host', name: '办公室电脑', role: 'controlled', backend: 'rustdesk', account_managed: false, addresses: [{ host: '192.168.1.10', port: 21118 }, { host: 'office.example', port: 21118 }], addresses_at_micros: 1750000000000000, registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics, capabilities, last_seen_at_micros: 1750000000000000 };
@@ -20,12 +20,12 @@ async function accountScenario(page, url) {
     const path = new URL(request.url()).pathname;
     if (path === '/api/v1/auth/session') return route.fulfill(jsonError(401, 'auth.session_required'));
     if (path === '/api/v1/account/register') {
-      assert.deepEqual(request.postDataJSON(), { username: 'alice', password: 'testing only long password' });
+      assert.deepEqual(request.postDataJSON(), { username: 'alice@example.test', password: 'Testing-only-password!' });
       registrationCount++;
-      return route.fulfill({ status: 201, json: { username: 'alice' } });
+      return route.fulfill({ status: 201, json: { username: 'alice@example.test' } });
     }
     if (path === '/api/v1/account/login') {
-      assert.deepEqual(request.postDataJSON(), { username: 'alice', password: 'testing only long password' });
+      assert.deepEqual(request.postDataJSON(), { username: 'alice@example.test', password: 'Testing-only-password!' });
       session = true;
       return route.fulfill({ json: account });
     }
@@ -34,13 +34,13 @@ async function accountScenario(page, url) {
     assert.equal(request.headers()['x-csrf-token'], undefined);
     if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
     if (path.endsWith('/grants')) return route.fulfill({
-      json: anotherGrant ? [...grants, { username: 'carol', device_ids: [secondHost.id] }] : grants,
+      json: anotherGrant ? [...grants, { username: 'carol@example.test', device_ids: [secondHost.id] }] : grants,
     });
-    if (path.endsWith('/grants/bob')) {
+    if (path.endsWith('/grants/bob%40example.test')) {
       assert.equal(request.method(), 'PUT');
       const { device_ids } = request.postDataJSON();
       assert.deepEqual(device_ids, grants.length ? [] : [host.id]);
-      grants = device_ids.length ? [{ username: 'bob', device_ids }] : [];
+      grants = device_ids.length ? [{ username: 'bob@example.test', device_ids }] : [];
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/logout')) {
@@ -53,22 +53,36 @@ async function accountScenario(page, url) {
   await page.goto(url);
   await page.getByRole('button', { name: '注册账号', exact: true }).click();
   const form = page.locator('form');
-  await form.getByLabel('账号').fill('Alice');
-  await form.getByLabel('密码').fill('testing only long password');
-  await form.getByRole('button', { name: '注册账号' }).click();
+  const email = form.getByLabel('账号邮箱');
+  const password = form.getByLabel('密码');
+  const register = form.getByRole('button', { name: '注册账号' });
+  await email.fill('Alice@example.test');
+  await password.fill('Testing-only-password!');
+  await expect(register).toBeDisabled();
+  await email.fill('alice@example.test');
+  await password.fill('Testing only password!');
+  await expect(register).toBeDisabled();
+  await password.fill('Testing-only-password!');
+  await register.click();
   await expect(page.getByRole('status', { name: '' })).toContainText('账号已创建');
   assert.equal(registrationCount, 1);
-  await form.getByLabel('密码').fill('testing only long password');
+  await form.getByLabel('密码').fill('Testing-only-password!');
   await form.getByRole('button', { name: '账号登录' }).click();
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('192.168.1.10:21118');
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('office.example:21118');
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
   await page.getByRole('button', { name: '访问设置' }).click();
-  await page.getByLabel('对方账号').fill('Bob');
+  const recipient = page.getByLabel('对方账号邮箱');
+  const saveShare = page.getByRole('button', { name: '保存授权' });
+  await recipient.fill('Bob@example.test');
   await expect(page.getByRole('checkbox', { name: /我的手机/ })).toHaveCount(0);
-  await page.getByRole('checkbox', { name: /办公室电脑/ }).check();
-  await page.getByRole('button', { name: '保存授权' }).click();
-  const grant = page.getByRole('button', { name: '编辑 bob 的授权' });
+  const office = page.getByRole('checkbox', { name: /办公室电脑/ });
+  await office.check();
+  await expect(saveShare).toBeDisabled();
+  await recipient.fill('bob@example.test');
+  await office.check();
+  await saveShare.click();
+  const grant = page.getByRole('button', { name: '编辑 bob@example.test 的授权' });
   await expect(grant).toBeVisible();
   await grant.click();
   await expect(page.getByRole('checkbox', { name: /备用电脑/ })).not.toBeChecked();
@@ -76,7 +90,7 @@ async function accountScenario(page, url) {
   await hostAccess.uncheck();
   anotherGrant = true;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('button', { name: '编辑 carol 的授权' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '编辑 carol@example.test 的授权' })).toBeVisible();
   await expect(hostAccess).not.toBeChecked();
   await page.getByRole('button', { name: '保存授权' }).click();
   await expect(grant).toHaveCount(0);
@@ -95,7 +109,17 @@ async function adminScenario(page, url) {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === '/api/v1/auth/session') return route.fulfill({ json: admin });
+    if (path === '/api/v1/auth/login') {
+      assert.deepEqual(request.postDataJSON(), { username: 'renamed@example.test', password: 'Changed-admin-password!' });
+      return route.fulfill({ json: { ...admin, username: 'renamed@example.test' } });
+    }
     if (request.method() !== 'GET') assert.equal(request.headers()['x-csrf-token'], admin.csrf_token);
+    if (path === '/api/v1/platform/administrators/self') {
+      assert.deepEqual(request.postDataJSON(), {
+        username: 'renamed@example.test', current_password: 'Current-admin-password!', new_password: 'Changed-admin-password!',
+      });
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/api/v1/rustdesk/devices') {
       if (request.method() === 'POST') {
         assert.deepEqual(request.postDataJSON(), { name: created.name, role: 'controlled', backend: 'rustdesk' });
@@ -195,6 +219,30 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('alert')).toBeVisible();
   await diagnose.click();
   await expect(page.getByRole('table', { name: '最近 50 条任务记录' })).toContainText('成功');
+
+  await page.getByRole('link', { name: '账号设置' }).click();
+  const email = page.getByLabel('管理员邮箱');
+  const newPassword = page.getByLabel('新密码（可选）');
+  const saveAccount = page.getByRole('button', { name: '保存账号设置' });
+  await email.fill('Renamed@example.test');
+  await page.getByLabel('当前密码').fill('Current-admin-password!');
+  await newPassword.fill('Changed-admin-password!');
+  await expect(saveAccount).toBeDisabled();
+  await email.fill('renamed@example.test');
+  await newPassword.fill('Changed admin password!');
+  await expect(saveAccount).toBeDisabled();
+  await newPassword.fill('Changed-admin-password!');
+  await saveAccount.click();
+
+  await page.getByRole('button', { name: '管理员登录', exact: true }).click();
+  const form = page.locator('form');
+  const login = form.getByRole('button', { name: '管理员登录' });
+  await form.getByLabel('账号邮箱').fill('Renamed@example.test');
+  await form.getByLabel('密码').fill('Changed-admin-password!');
+  await expect(login).toBeDisabled();
+  await form.getByLabel('账号邮箱').fill('renamed@example.test');
+  await login.click();
+  await expect(page.getByText('renamed@example.test', { exact: true })).toBeVisible();
 }
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });

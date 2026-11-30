@@ -47,7 +47,7 @@ pub enum AdministratorRole {
 pub struct AdministratorLoginRequest {
     // These are deliberately bounded untrusted candidates, not persisted
     // identities or credentials. `xcss::admin_auth` owns canonical username
-    // normalization and the one current password/hash policy at admission.
+    // validation and the one current password/hash policy at admission.
     #[serde(deserialize_with = "deserialize_administrator_username_candidate")]
     pub username: String,
     #[serde(deserialize_with = "deserialize_secret_text")]
@@ -903,12 +903,12 @@ mod tests {
     #[test]
     fn administrator_debug_does_not_log_password_or_csrf_credentials() {
         let login = AdministratorLoginRequest {
-            username: "admin".into(),
+            username: "admin@example.test".into(),
             password: "DO_NOT_LOG_PASSWORD".into(),
         };
         assert!(!format!("{login:?}").contains("DO_NOT_LOG_PASSWORD"));
         let token = "A".repeat(43);
-        let session = AdministratorSession::new("admin-1", "admin", &token).unwrap();
+        let session = AdministratorSession::new("admin-1", "admin@example.test", &token).unwrap();
         assert!(!format!("{session:?}").contains(&token));
         assert!(format!("{session:?}").contains("[REDACTED]"));
     }
@@ -958,7 +958,7 @@ mod tests {
     fn administrator_session_cannot_serialize_an_invalid_public_value() {
         let mut session = AdministratorSession::new(
             "018f1f4b-7a5d-7b5f-8d31-123456789abc",
-            "admin",
+            "admin@example.test",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         )
         .unwrap();
@@ -971,10 +971,10 @@ mod tests {
         assert!(serde_json::to_value(&session).is_err());
 
         session.authenticated = true;
-        session.username = "Admin".to_owned();
+        session.username = "Admin@example.test".to_owned();
         assert!(serde_json::to_value(&session).is_err());
 
-        session.username = "admin".to_owned();
+        session.username = "admin@example.test".to_owned();
         session.csrf_token = "noncanonical-token-shape".to_owned();
         assert!(serde_json::to_value(&session).is_err());
     }
@@ -982,21 +982,21 @@ mod tests {
     #[test]
     fn administrator_login_cannot_serialize_an_invalid_public_value() {
         let mut login = AdministratorLoginRequest {
-            username: " Admin ".to_owned(),
-            password: "bounded wire candidate".to_owned(),
+            username: "admin@example.test".to_owned(),
+            password: "Bounded-wire-candidate!".to_owned(),
         };
         assert_eq!(
             serde_json::to_value(&login).unwrap(),
             json!({
-                "username": " Admin ",
-                "password": "bounded wire candidate"
+                "username": "admin@example.test",
+                "password": "Bounded-wire-candidate!"
             })
         );
 
         login.username = "管理员".to_owned();
         assert!(serde_json::to_value(&login).is_err());
 
-        login.username = "admin".to_owned();
+        login.username = "admin@example.test".to_owned();
         login.password.clear();
         assert!(serde_json::to_value(&login).is_err());
     }

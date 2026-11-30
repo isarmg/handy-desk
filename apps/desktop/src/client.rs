@@ -26,7 +26,10 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
-use xscc_native_management::enrollment::{account_username, valid_account_password};
+use xscc_native_management::{
+    account::{valid_email, valid_password},
+    manager::ACCOUNT_EMAIL_REQUIRED,
+};
 
 enum Reply {
     Status(u64, Result<Status, String>),
@@ -127,7 +130,7 @@ impl ManagementPanel {
             return;
         }
         let server = self.server.read(cx).value().trim().to_owned();
-        let username = self.username.read(cx).value().trim().to_owned();
+        let username = self.username.read(cx).value().to_owned();
         let password = self.password.read(cx).value().to_owned();
         let name = self.device_name.read(cx).value().trim().to_owned();
         if server.is_empty() || username.is_empty() || password.is_empty() || name.is_empty() {
@@ -135,10 +138,14 @@ impl ManagementPanel {
             cx.notify();
             return;
         }
-        if account_username(&username).is_err() || !valid_account_password(&password) {
+        if !valid_email(&username) {
+            self.notice = "账号须为小写邮箱，如 name@example.com，最多 64 个字符，仅可用小写字母、数字、@ 和点。".into();
+            cx.notify();
+            return;
+        }
+        if !valid_password(&password) {
             self.notice =
-                "账号需为 3–64 个字母、数字或 . _ -，首尾为字母或数字。密码需为 12–1024 字节。"
-                    .into();
+                "密码须为 12–1024 个字符，仅可用英文字母、数字和半角标点，不能有空格。".into();
             cx.notify();
             return;
         }
@@ -616,7 +623,10 @@ impl ManagementPanel {
                     .when(
                         configured
                             && self.status.as_ref().is_some_and(|status| {
-                                !matches!(status.phase.as_str(), "online" | "connecting")
+                                !matches!(
+                                    status.phase.as_str(),
+                                    "online" | "connecting" | ACCOUNT_EMAIL_REQUIRED
+                                )
                             }),
                         |row| {
                             row.child(header_button("resume", "重新连接", true, idle).on_click(
@@ -699,7 +709,7 @@ impl ManagementPanel {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child("账号"))
+                    .child(div().text_color(rgb(palette.muted)).child("邮箱"))
                     .child(self.username.clone()),
             )
             .child(
@@ -1722,8 +1732,8 @@ pub fn run(
                         wake,
                         server: cx
                             .new(|cx| TextField::new("服务端地址（本机可用 HTTP）", false, cx)),
-                        username: cx.new(|cx| TextField::new("账号", false, cx)),
-                        password: cx.new(|cx| TextField::new("密码", true, cx)),
+                        username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
+                        password: cx.new(|cx| TextField::credential("密码", true, cx)),
                         device_name: cx.new(|cx| TextField::new("这个设备显示的名称", false, cx)),
                         addresses: cx.new(|cx| {
                             TextField::new("192.168.1.10, host.example.com:21118", false, cx)
@@ -1803,6 +1813,7 @@ fn management_status(configured: bool, phase: &str) -> &'static str {
     match phase {
         "online" => "已连接服务端",
         "connecting" => "正在连接服务端…",
+        ACCOUNT_EMAIL_REQUIRED => "请退出旧账号，再用邮箱登录。",
         "revoked" => "设备授权已撤销，请联系管理员或重新登录。",
         "error" => "服务端连接失败，请检查网络并重新连接。",
         _ => "服务端未连接，可尝试重新连接。",
@@ -1811,7 +1822,7 @@ fn management_status(configured: bool, phase: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{management_actions_enabled, management_status};
+    use super::{ACCOUNT_EMAIL_REQUIRED, management_actions_enabled, management_status};
 
     #[test]
     fn compact_and_detailed_statistics_preserve_metric_meanings() {
@@ -1882,6 +1893,7 @@ mod tests {
         assert_eq!(management_status(false, "offline"), "尚未登录");
         assert!(management_status(true, "revoked").contains("授权已撤销"));
         assert!(management_status(true, "error").contains("重新连接"));
+        assert!(management_status(true, ACCOUNT_EMAIL_REQUIRED).contains("邮箱"));
         assert!(management_status(true, "unexpected").contains("重新连接"));
     }
 }

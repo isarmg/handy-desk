@@ -148,15 +148,15 @@ mod tests {
         let service = AdministratorService::new(SqliteAdministratorStore::new(pool));
         crate::testkit::initialize_administrator_fixture(
             service.store().pool(),
-            "admin",
-            "correct horse battery",
+            "admin@example.test",
+            "Correct-horse-battery!",
             now(),
         )
         .await;
         let login = service
             .login(
-                "admin",
-                "correct horse battery",
+                "admin@example.test",
+                "Correct-horse-battery!",
                 &LoginContext {
                     request_id: None,
                     now_micros: now(),
@@ -180,8 +180,8 @@ mod tests {
     }
 
     async fn create(fixture: &Fixture, name: &str) -> AdministratorRecord {
-        sqlx::query("INSERT INTO _common_administrators(administrator_id, username, password_hash, active, session_version, created_at_micros, updated_at_micros) SELECT ?, ?, password_hash, 1, 1, created_at_micros+1, updated_at_micros FROM _common_administrators WHERE username='admin'")
-            .bind(format!("fixture-{name}")).bind(name).execute(fixture.service.store().pool()).await.unwrap();
+        sqlx::query("INSERT INTO _common_administrators(administrator_id, username, password_hash, active, session_version, created_at_micros, updated_at_micros) SELECT ?, ?, password_hash, 1, 1, created_at_micros+1, updated_at_micros FROM _common_administrators WHERE username='admin@example.test'")
+            .bind(format!("fixture-{}", name.split_once('@').unwrap().0)).bind(name).execute(fixture.service.store().pool()).await.unwrap();
         fixture
             .service
             .store()
@@ -248,7 +248,7 @@ mod tests {
             assert_eq!(before, logical_snapshot(store.pool()).await);
         }
         let f = fixture().await;
-        create(&f, "secondary").await;
+        create(&f, "secondary@example.test").await;
         let before = logical_snapshot(f.service.store().pool()).await;
         assert!(matches!(
             f.service.store().validate_all_administrators().await,
@@ -271,8 +271,8 @@ mod tests {
         assert_eq!(before, logical_snapshot(service.store().pool()).await);
         crate::testkit::initialize_administrator_fixture(
             service.store().pool(),
-            "admin",
-            "correct horse battery",
+            "admin@example.test",
+            "Correct-horse-battery!",
             now(),
         )
         .await;
@@ -285,8 +285,8 @@ mod tests {
         let login = f
             .service
             .login(
-                "admin",
-                "correct horse battery",
+                "admin@example.test",
+                "Correct-horse-battery!",
                 &LoginContext {
                     request_id: None,
                     now_micros: now(),
@@ -338,14 +338,14 @@ mod tests {
             session,
             session_created_event: event(
                 &f.context,
-                "admin",
+                "admin@example.test",
                 SecurityAction::SessionCreated,
                 now(),
             )
             .unwrap(),
             login_succeeded_event: event(
                 &f.context,
-                "admin",
+                "admin@example.test",
                 SecurityAction::LoginSucceeded,
                 now(),
             )
@@ -398,7 +398,12 @@ mod tests {
         let before = logical_snapshot(f.service.store().pool()).await;
         assert!(matches!(
             f.service
-                .update_own_account(&f.context, "renamed", "correct horse battery", Some(""))
+                .update_own_account(
+                    &f.context,
+                    "renamed@example.test",
+                    "Correct-horse-battery!",
+                    Some("")
+                )
                 .await,
             Err(ManagementError::InvalidInput)
         ));
@@ -412,16 +417,16 @@ mod tests {
         f.service
             .update_own_account(
                 &f.context,
-                "renamed",
-                "correct horse battery",
-                Some("updated correct password"),
+                "renamed@example.test",
+                "Correct-horse-battery!",
+                Some("Updated-correct-password!"),
             )
             .await
             .unwrap();
         assert!(
             f.service
                 .store()
-                .administrator_by_username("admin")
+                .administrator_by_username("admin@example.test")
                 .await
                 .unwrap()
                 .is_none()
@@ -429,13 +434,13 @@ mod tests {
         let account = f
             .service
             .store()
-            .administrator_by_username("renamed")
+            .administrator_by_username("renamed@example.test")
             .await
             .unwrap()
             .unwrap();
         assert_eq!(account.administrator_id, original);
         assert!(crate::admin_auth::verify_password(
-            "updated correct password",
+            "Updated-correct-password!",
             &account.password_hash
         ));
         let active: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _common_admin_sessions WHERE administrator_id=? AND revoked_at_micros IS NULL")
@@ -443,7 +448,12 @@ mod tests {
         assert_eq!(active, 0);
         assert!(matches!(
             f.service
-                .update_own_account(&f.context, "again", "updated correct password", None)
+                .update_own_account(
+                    &f.context,
+                    "again@example.test",
+                    "Updated-correct-password!",
+                    None
+                )
                 .await,
             Err(ManagementError::Unauthorized)
         ));
@@ -454,10 +464,15 @@ mod tests {
     #[tokio::test]
     async fn wrong_password_and_duplicate_name_leave_account_unchanged() {
         let f = fixture().await;
-        create(&f, "secondary").await;
+        create(&f, "secondary@example.test").await;
         assert!(matches!(
             f.service
-                .update_own_account(&f.context, "renamed", "incorrect password", None)
+                .update_own_account(
+                    &f.context,
+                    "renamed@example.test",
+                    "Incorrect-password!",
+                    None
+                )
                 .await,
             Err(ManagementError::InvalidCurrentPassword)
         ));
@@ -465,9 +480,9 @@ mod tests {
             f.service
                 .update_own_account(
                     &f.context,
-                    "secondary",
-                    "correct horse battery",
-                    Some("updated correct password")
+                    "secondary@example.test",
+                    "Correct-horse-battery!",
+                    Some("Updated-correct-password!")
                 )
                 .await,
             Err(ManagementError::Conflict)
@@ -475,28 +490,33 @@ mod tests {
         let account = f
             .service
             .store()
-            .administrator_by_username("admin")
+            .administrator_by_username("admin@example.test")
             .await
             .unwrap()
             .unwrap();
         assert!(crate::admin_auth::verify_password(
-            "correct horse battery",
+            "Correct-horse-battery!",
             &account.password_hash
         ));
         assert_eq!(account.session_version, 1);
         f.service
-            .update_own_account(&f.context, "renamed", "correct horse battery", None)
+            .update_own_account(
+                &f.context,
+                "renamed@example.test",
+                "Correct-horse-battery!",
+                None,
+            )
             .await
             .unwrap();
         let account = f
             .service
             .store()
-            .administrator_by_username("renamed")
+            .administrator_by_username("renamed@example.test")
             .await
             .unwrap()
             .unwrap();
         assert!(crate::admin_auth::verify_password(
-            "correct horse battery",
+            "Correct-horse-battery!",
             &account.password_hash
         ));
     }
@@ -542,7 +562,12 @@ mod tests {
         assert_eq!(stored, current);
         assert!(matches!(
             f.service
-                .update_own_account(&f.context, "admin", "correct horse battery", None)
+                .update_own_account(
+                    &f.context,
+                    "admin@example.test",
+                    "Correct-horse-battery!",
+                    None
+                )
                 .await,
             Err(ManagementError::Unauthorized)
         ));
@@ -557,9 +582,9 @@ mod tests {
             f.service
                 .update_own_account(
                     &f.context,
-                    "changed",
-                    "correct horse battery",
-                    Some("updated correct password")
+                    "changed@example.test",
+                    "Correct-horse-battery!",
+                    Some("Updated-correct-password!")
                 )
                 .await,
             Err(ManagementError::Store(_))
@@ -567,13 +592,13 @@ mod tests {
         let original = f
             .service
             .store()
-            .administrator_by_username("admin")
+            .administrator_by_username("admin@example.test")
             .await
             .unwrap()
             .unwrap();
         assert_eq!(original.session_version, 1);
         assert!(crate::admin_auth::verify_password(
-            "correct horse battery",
+            "Correct-horse-battery!",
             &original.password_hash
         ));
         let revoked: i64 = sqlx::query_scalar(

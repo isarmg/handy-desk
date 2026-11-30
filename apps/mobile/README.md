@@ -123,7 +123,7 @@ unsupported app platform rather than opening a production binding store.
 ## Device acceptance still required
 
 1. Self-sign/install on an iPhone and iPad running OS 26; verify launch and rotation.
-2. Enter a valid HTTPS server, account name and password. Confirm real rows
+2. Enter a valid HTTPS server, lowercase email address and password. Confirm real rows
    match the server policy; reject a controlled/host instance password.
 3. Close/relaunch: the same persisted UUID/binding resumes without re-enrollment.
 4. Revoke or expire the binding on the server: stale peers disappear; restore valid

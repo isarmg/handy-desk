@@ -1,9 +1,7 @@
 use crate::{
+    account::{EMAIL_MAX_BYTES, valid_email, valid_password},
     binding_store::FileBindingStore,
-    enrollment::{
-        BindingStore, EnrollmentClient, EnrollmentError, ServerOrigin, account_username,
-        valid_account_password,
-    },
+    enrollment::{BindingStore, EnrollmentClient, EnrollmentError, ServerOrigin},
     identity::ApplicationIdentity,
     journal::FileJournal,
     private_fs::PrivateDirectory,
@@ -45,6 +43,8 @@ pub enum Error {
     Enrollment(#[from] EnrollmentError),
 }
 type Result<T> = std::result::Result<T, Error>;
+
+pub const ACCOUNT_EMAIL_REQUIRED: &str = "account_email_required";
 #[async_trait]
 pub trait NativeHost: RustDeskHost {
     fn identity(&self) -> ApplicationIdentity;
@@ -218,8 +218,11 @@ impl NativeManager {
                 return Err(Error::Storage);
             }
             protocol::validate_addresses(&s.addresses).map_err(storage)?;
-            if let Some(username) = &s.account
-                && account_username(username).map_err(storage)? != *username
+            // A stored account label identifies the binding to sign out of; it is not a login.
+            if let Some(label) = &s.account
+                && (label.is_empty()
+                    || label.len() > EMAIL_MAX_BYTES
+                    || !label.bytes().all(|byte| byte.is_ascii_graphic()))
             {
                 return Err(Error::Storage);
             }
@@ -506,10 +509,10 @@ impl NativeManager {
     ) -> Result<()> {
         let password = zeroize::Zeroizing::new(password);
         let origin = ServerOrigin::parse(server)?;
-        let username = account_username(username)?;
         let name = name.trim();
         protocol::validate_addresses(&addresses).map_err(|_| Error::Invalid)?;
-        if !valid_account_password(&password)
+        if !valid_email(username)
+            || !valid_password(&password)
             || !(1..=32).contains(&name.chars().count())
             || name.chars().any(char::is_control)
         {
@@ -521,7 +524,7 @@ impl NativeManager {
             .read()
             .unwrap()
             .as_ref()
-            .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(username.as_str()))
+            .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(username))
         {
             return Err(Error::Denied);
         }
@@ -530,7 +533,7 @@ impl NativeManager {
         let saved = client
             .sign_in(
                 self.installation_id,
-                &username,
+                username,
                 &password,
                 name,
                 previous.as_ref(),
@@ -543,7 +546,7 @@ impl NativeManager {
         self.save_settings(Some(Settings {
             version: 1,
             server: origin,
-            account: Some(username),
+            account: Some(username.to_owned()),
             addresses,
         }))
         .await?;
@@ -596,7 +599,16 @@ impl NativeManager {
     pub async fn resume(self: &Arc<Self>) -> Result<()> {
         let _guard = self.gate.lock().await;
         self.stop_owner().await?;
-        if self.configured() {
+        if self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .and_then(|settings| settings.account.as_deref())
+            .is_some_and(|label| !valid_email(label))
+        {
+            *self.phase.write().unwrap() = ACCOUNT_EMAIL_REQUIRED.into();
+        } else if self.configured() {
             self.start_owner().await;
         }
         Ok(())
@@ -909,7 +921,7 @@ mod tests {
                 "{:?}",
                 Request::SignIn {
                     server: origin.as_str().into(),
-                    username: "account.name".into(),
+                    username: "name@example.test".into(),
                     password: "secret".into(),
                     name: "Device".into(),
                     addresses: Vec::new(),
@@ -953,6 +965,76 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn non_email_binding_can_be_inspected_and_signed_out_but_never_resumes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
+        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let id = manager.installation_id;
+        let label = "old.user";
+        let origin = ServerOrigin::parse("https://example.invalid").unwrap();
+        let binding = Binding {
+            manager_id: uuid::Uuid::new_v4(),
+            device_id: uuid::Uuid::new_v4(),
+            installation_id: id,
+        };
+        let saved = SavedBinding::restore(
+            origin.clone(),
+            binding.clone(),
+            Zeroizing::new("a".repeat(64)),
+        )
+        .unwrap();
+        manager.store.create(&saved).await.unwrap();
+        manager
+            .save_settings(Some(Settings {
+                version: 1,
+                server: origin.clone(),
+                account: Some(label.into()),
+                addresses: vec![],
+            }))
+            .await
+            .unwrap();
+        drop(manager);
+
+        let manager = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
+        manager.resume().await.unwrap();
+        let status = manager.status();
+        assert_eq!(status.account.as_deref(), Some(label));
+        assert_eq!(status.phase, ACCOUNT_EMAIL_REQUIRED);
+        assert!(status.configured && status.peers.is_empty());
+        assert!(manager.owner.lock().await.is_none());
+        let retained = manager.store.load(&origin).await.unwrap().unwrap();
+        assert_eq!(retained.binding(), &binding);
+        assert_eq!(retained.credential(), saved.credential());
+        assert!(matches!(
+            manager
+                .sign_in(
+                    origin.as_str(),
+                    label,
+                    "password1234".into(),
+                    "本机",
+                    vec![]
+                )
+                .await,
+            Err(Error::Invalid)
+        ));
+        assert!(matches!(
+            manager
+                .sign_in(
+                    origin.as_str(),
+                    "new@example.test",
+                    "password1234".into(),
+                    "本机",
+                    vec![]
+                )
+                .await,
+            Err(Error::Denied)
+        ));
+        manager.forget_local_binding().await.unwrap();
+        assert!(!manager.configured());
+        assert_eq!(manager.installation_id, id);
     }
 
     #[tokio::test]

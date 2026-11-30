@@ -1102,7 +1102,8 @@ def main():
     parser.add_argument('--config',type=Path,required=True)
     parser.add_argument('--configuration-file',action='append',default=[],metavar='REL=SOURCE',
                         help='Import an exact declared read-only file below ROOT/config; REL is relative to config')
-    parser.add_argument('--username',default='admin')
+    parser.add_argument('--username',required=True,
+                        help='Initial administrator lowercase ASCII email address')
     parser.add_argument('--json',action='store_true',help='Emit the machine-readable installation result')
     args=parser.parse_args();args.fixture=False
     args.package=args.package.absolute()

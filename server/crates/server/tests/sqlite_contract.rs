@@ -219,7 +219,7 @@ async fn empty_unknown_schema_noncurrent_version_and_drift_are_read_only_rejecti
         drop(pool);
         let connection = mutate_while_holding_connection(
             &wrong_version,
-            "UPDATE product_metadata SET application_version='v3',schema_revision=3",
+            "UPDATE product_metadata SET application_version='v5',schema_revision=5",
         )
         .await;
         let before = stable_directory_snapshot(directory.path());

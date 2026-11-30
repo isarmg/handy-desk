@@ -51,13 +51,13 @@ struct Cli {
 enum Command {
     #[command(hide = true)]
     ValidateCredentials {
-        #[arg(long, default_value = "admin")]
+        #[arg(long, value_name = "EMAIL")]
         username: String,
     },
     ConfigValidate,
     #[command(hide = true)]
     Initialize {
-        #[arg(long, default_value = "admin")]
+        #[arg(long, value_name = "EMAIL")]
         username: String,
     },
     Check,
@@ -348,5 +348,32 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn fresh_install_helpers_require_an_explicit_account_email() {
+        for subcommand in ["validate-credentials", "initialize"] {
+            let args = [
+                "setup",
+                "--product",
+                "xscs",
+                "--root",
+                "/srv/fixture",
+                subcommand,
+            ];
+            assert!(matches!(
+                Cli::try_parse_from(args),
+                Err(error) if error.kind() == clap::error::ErrorKind::MissingRequiredArgument
+            ));
+            let cli =
+                Cli::try_parse_from(args.into_iter().chain(["--username", "admin@example.test"]))
+                    .unwrap();
+            match cli.command {
+                Command::ValidateCredentials { username } | Command::Initialize { username } => {
+                    assert_eq!(username, "admin@example.test");
+                }
+                _ => panic!("expected an explicit credential command"),
+            }
+        }
     }
 }

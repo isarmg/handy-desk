@@ -636,7 +636,9 @@ mod tests {
     }
 
     async fn router() -> Router {
-        let store = crate::testkit::administrator_fixture("admin", "correct horse battery").await;
+        let store =
+            crate::testkit::administrator_fixture("admin@example.test", "Correct-horse-battery!")
+                .await;
         administrator_router(
             "example-product",
             AdministratorOriginMode::LoopbackDevelopmentHttp,
@@ -648,7 +650,9 @@ mod tests {
     #[tokio::test]
     async fn login_attempts_return_429_and_recover_without_success_reset() {
         use crate::admin_core::{AdministratorStore, LOGIN_ATTEMPTS_MAX};
-        let store = crate::testkit::administrator_fixture("admin", "correct horse battery").await;
+        let store =
+            crate::testkit::administrator_fixture("admin@example.test", "Correct-horse-battery!")
+                .await;
         let state = store.authentication_state().await.unwrap();
         let service = Arc::new(AdministratorService::new(store));
         let router = administrator_router(
@@ -665,7 +669,7 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":"admin","password":"incorrect password"}"#,
+                r#"{"username":"admin@example.test","password":"Incorrect-password!"}"#,
             ))
             .await
             .unwrap();
@@ -675,7 +679,7 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":"admin","password":"correct horse battery"}"#,
+                r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
             ))
             .await
             .unwrap();
@@ -683,7 +687,7 @@ mod tests {
         let mut login = request(
             Method::POST,
             ADMIN_LOGIN_PATH,
-            r#"{"username":"other-user","password":"incorrect password"}"#,
+            r#"{"username":"other.user@example.test","password":"Incorrect-password!"}"#,
         );
         login
             .headers_mut()
@@ -712,7 +716,7 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":"admin","password":"correct horse battery"}"#,
+                r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
             ))
             .await
             .unwrap();
@@ -727,7 +731,7 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":"admin","password":"incorrect password"}"#,
+                r#"{"username":"admin@example.test","password":"Incorrect-password!"}"#,
             ))
             .await
             .unwrap();
@@ -738,16 +742,16 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":"admin","password":"correct horse battery"}"#,
+                r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
             ))
             .await
             .unwrap();
         assert_eq!(login.status(), StatusCode::OK);
         let metadata = login.extensions().get::<VerifiedAdministrator>().unwrap();
-        assert_eq!(metadata.username(), "admin");
+        assert_eq!(metadata.username(), "admin@example.test");
         assert_eq!(
             format!("{metadata:?}"),
-            "VerifiedAdministrator { username: \"admin\" }"
+            "VerifiedAdministrator { username: \"admin@example.test\" }"
         );
         let cookie = login.headers()[header::SET_COOKIE]
             .to_str()
@@ -774,7 +778,7 @@ mod tests {
                 .get::<VerifiedAdministrator>()
                 .unwrap()
                 .username(),
-            "admin"
+            "admin@example.test"
         );
         let mut restore = request(Method::GET, ADMIN_SESSION_PATH, "");
         restore
@@ -808,7 +812,7 @@ mod tests {
         ));
         crate::testkit::initialize_administrator_fixture(
             service.store().pool(),
-            "admin",
+            "admin@example.test",
             crate::testkit::ADMINISTRATOR_PASSWORD,
             1,
         )
@@ -884,7 +888,7 @@ mod tests {
         let mut duplicate = request(
             Method::POST,
             ADMIN_LOGIN_PATH,
-            r#"{"username":"admin","password":"correct horse battery"}"#,
+            r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
         );
         duplicate
             .headers_mut()
@@ -902,7 +906,7 @@ mod tests {
         let unknown = request(
             Method::POST,
             ADMIN_LOGIN_PATH,
-            r#"{"username":"admin","password":"correct horse battery","extra":true}"#,
+            r#"{"username":"admin@example.test","password":"Correct-horse-battery!","extra":true}"#,
         );
         assert_eq!(
             application.oneshot(unknown).await.unwrap().status(),
@@ -917,7 +921,7 @@ mod tests {
             .oneshot(request(
                 Method::POST,
                 ADMIN_LOGIN_PATH,
-                r#"{"username":" ADMIN ","password":"correct horse battery"}"#,
+                r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
             ))
             .await
             .unwrap();
@@ -933,6 +937,6 @@ mod tests {
         let body = to_bytes(response.into_body(), 8 * 1024).await.unwrap();
         let session: crate::contracts::AdministratorSession =
             serde_json::from_slice(&body).unwrap();
-        assert_eq!(session.username, "admin");
+        assert_eq!(session.username, "admin@example.test");
     }
 }

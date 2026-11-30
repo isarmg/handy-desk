@@ -10,4 +10,4 @@
 
 管理 HTTP 可以直接使用配置的监听地址（默认 `0.0.0.0:18104`）；HTTPS 可交给 Caddy 等反向代理。登录认证、同源/CSRF 检查及授权限制继续生效，不根据请求来源的网段增加访问白名单。
 
-账号系统使用 schema revision 5（application_version=v5）。全新安装时生成配置、数据库和服务密钥，随后从网页注册远控账号。
+账号系统使用 schema revision 6（application_version=v6）。全新安装时生成配置、数据库和服务密钥，随后从网页注册远控账号。

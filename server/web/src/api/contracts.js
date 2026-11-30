@@ -1,11 +1,13 @@
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const string = value => typeof value === 'string';
 const timestamp = value => value === null || Number.isSafeInteger(value);
-export const isUsername = value => string(value) && /^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$/.test(value);
+export const isUsername = value => string(value) && value.length >= 3 && value.length <= 64
+  && /^[a-z0-9]+(?:\.[a-z0-9]+)*@[a-z0-9]+(?:\.[a-z0-9]+)+$/.test(value);
+export const isPassword = value => string(value) && value.length >= 12 && value.length <= 1024 && !/[^!-~]/.test(value);
 export const isAccount = value => record(value) && isUsername(value.username);
 export const isAccountLogin = value => isAccount(value) && string(value.token) && /^[a-f0-9]{64}$/.test(value.token);
 export const isAdminLogin = value => record(value) && value.authenticated === true && value.role === 'admin'
-  && string(value.username) && string(value.user_id) && /^[A-Za-z0-9_-]{43}$/.test(value.csrf_token);
+  && isUsername(value.username) && string(value.user_id) && /^[A-Za-z0-9_-]{43}$/.test(value.csrf_token);
 
 function isDiagnostics(value) {
   if (!record(value) || value.execution_mode !== 'embedded') return false;

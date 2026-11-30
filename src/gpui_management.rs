@@ -1,6 +1,6 @@
 //! Typed management operations for native UI callers; authorization stays with the owner.
-use hbb_common::ResultType;
 use device_management::protocol::HostAddress;
+use hbb_common::ResultType;
 use xscc_native_management::manager::Request;
 pub use xscc_native_management::manager::Status;
 
@@ -101,7 +101,7 @@ mod tests {
     fn sign_in_forwards_account_and_device_registration_to_the_owner() {
         let request = Command::SignIn {
             server: "https://example.invalid".into(),
-            username: "account.name".into(),
+            username: "name@example.test".into(),
             password: "account-password".into(),
             name: "Workshop".into(),
             addresses: vec![HostAddress {
@@ -114,7 +114,7 @@ mod tests {
             serde_json::to_value(request).unwrap(),
             serde_json::json!({
                 "type": "sign_in", "server": "https://example.invalid",
-                "username": "account.name", "password": "account-password", "name": "Workshop",
+                "username": "name@example.test", "password": "account-password", "name": "Workshop",
                 "addresses": [{"host": "host.example.invalid", "port": 21118}]
             })
         );

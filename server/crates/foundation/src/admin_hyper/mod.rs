@@ -83,7 +83,7 @@ mod tests {
         ));
         crate::testkit::initialize_administrator_fixture(
             service.store().pool(),
-            "admin",
+            "admin@example.test",
             crate::testkit::ADMINISTRATOR_PASSWORD,
             1,
         )
@@ -127,7 +127,9 @@ mod tests {
 
     #[tokio::test]
     async fn hyper_body_path_uses_the_shared_router() {
-        let store = crate::testkit::administrator_fixture("admin", "correct horse battery").await;
+        let store =
+            crate::testkit::administrator_fixture("admin@example.test", "Correct-horse-battery!")
+                .await;
         let router = HyperAdministratorRouter::new(
             "example-product",
             AdministratorOriginMode::LoopbackDevelopmentHttp,
@@ -142,7 +144,7 @@ mod tests {
             .header(header::HOST, "127.0.0.1")
             .header("sec-fetch-site", "same-origin")
             .body(Body::from(
-                r#"{"username":"admin","password":"correct horse battery"}"#,
+                r#"{"username":"admin@example.test","password":"Correct-horse-battery!"}"#,
             ))
             .unwrap();
         let response = router.handle(request).await;
