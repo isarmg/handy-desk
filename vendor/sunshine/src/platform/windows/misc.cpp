@@ -46,7 +46,6 @@
 // local includes
 #include "misc.h"
 #include "nvprefs/nvprefs_interface.h"
-#include "src/entry_handler.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -1089,24 +1088,6 @@ namespace platf {
     return create_boost_child_from_results(ret, cmd, ec, process_info);
   }
 
-  /**
-   * @brief Open a url in the default web browser.
-   * @param url The url to open.
-   */
-  void open_url(const std::string &url) {
-    boost::process::v1::environment _env = boost::this_process::environment();
-    auto working_dir = boost::filesystem::path();
-    std::error_code ec;
-
-    auto child = run_command(false, false, url, working_dir, _env, nullptr, ec, nullptr);
-    if (ec) {
-      BOOST_LOG(warning) << "Couldn't open url ["sv << url << "]: System: "sv << ec.message();
-    } else {
-      BOOST_LOG(info) << "Opened url ["sv << url << "]"sv;
-      child.detach();
-    }
-  }
-
   void adjust_thread_priority(thread_priority_e priority) {
     int win32_priority;
 
@@ -1290,40 +1271,6 @@ namespace platf {
         BOOST_LOG(warning) << "Unable to restore original state of Mouse Keys: "sv << winerr;
       }
     }
-  }
-
-  void restart_on_exit() {
-    STARTUPINFOEXW startup_info {};
-    startup_info.StartupInfo.cb = sizeof(startup_info);
-
-    WCHAR executable[MAX_PATH];
-    if (GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable)) == 0) {
-      auto winerr = GetLastError();
-      BOOST_LOG(fatal) << "Failed to get Sunshine path: "sv << winerr;
-      return;
-    }
-
-    PROCESS_INFORMATION process_info;
-    if (!CreateProcessW(executable, GetCommandLineW(), nullptr, nullptr, false, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
-      auto winerr = GetLastError();
-      BOOST_LOG(fatal) << "Unable to restart Sunshine: "sv << winerr;
-      return;
-    }
-
-    CloseHandle(process_info.hProcess);
-    CloseHandle(process_info.hThread);
-  }
-
-  void restart() {
-    // If we're running standalone, we have to respawn ourselves via CreateProcess().
-    // If we're running from the service, we should just exit and let it respawn us.
-    if (GetConsoleWindow() != nullptr) {
-      // Avoid racing with the new process by waiting until we're exiting to start it.
-      atexit(restart_on_exit);
-    }
-
-    // We use an async exit call here because we can't block the HTTP thread or we'll hang shutdown.
-    lifetime::exit_sunshine(0, true);
   }
 
   /**

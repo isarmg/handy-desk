@@ -654,10 +654,7 @@ namespace nvhttp {
     }
     launch->av_ping_payload = util::hex_vec(ping_payload);
 
-    launch->iv.resize(16);
-    const auto iv_prefix = util::endian::big<std::uint32_t>(static_cast<std::uint32_t>(request.key_id));
-    const auto bytes = reinterpret_cast<const std::uint8_t *>(&iv_prefix);
-    std::copy_n(bytes, sizeof(iv_prefix), launch->iv.begin());
+    launch->key_id = static_cast<std::uint32_t>(request.key_id);
     return launch;
   }
 

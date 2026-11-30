@@ -17,7 +17,6 @@
 using namespace std::literals;
 
 namespace lifetime {
-  char **argv;  ///< Command-line argument vector.
   std::atomic_int desired_exit_code;  ///< Desired exit code.
 
   void exit_sunshine(int exit_code, bool async) {
@@ -43,9 +42,6 @@ namespace lifetime {
 #endif
   }
 
-  char **get_argv() {
-    return argv;
-  }
 }  // namespace lifetime
 
 void log_publisher_data() {

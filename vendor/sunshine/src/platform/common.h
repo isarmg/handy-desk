@@ -978,8 +978,6 @@ namespace platf {
   void streaming_will_start();
   void streaming_will_stop();
 
-  void restart();
-
   /**
    * @brief Platform buffer pointer and size for batched socket sends.
    */
@@ -1101,12 +1099,6 @@ namespace platf {
    * @return Cleanup handle that restores or releases QoS state when destroyed.
    */
   std::unique_ptr<deinit_t> enable_socket_qos(uintptr_t native_socket, boost::asio::ip::address &address, uint16_t port, qos_data_type_e data_type, bool dscp_tagging);
-
-  /**
-   * @brief Open a url in the default web browser.
-   * @param url The url to open.
-   */
-  void open_url(const std::string &url);
 
   /**
    * @brief Attempt to gracefully terminate a process group.

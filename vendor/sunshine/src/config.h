@@ -264,20 +264,13 @@ namespace config {
   };
 
   /**
-   * @brief HTTP and HTTPS settings used by the GameStream pairing server.
+   * @brief Credentials and client registry for XSCC stream launch.
    */
   struct nvhttp_t {
-    // Could be any of the following values:
-    // pc|lan|wan
-
     std::string pkey;  ///< Private key PEM string or path.
     std::string cert;  ///< Certificate PEM string or path.
 
-    std::string sunshine_name;  ///< Host name advertised to Moonlight clients.
-
     std::string file_state;  ///< Path to the persisted Sunshine state file.
-
-    std::string external_ip;  ///< External address advertised to clients when configured.
   };
 
   /**

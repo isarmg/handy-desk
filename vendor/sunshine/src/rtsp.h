@@ -65,7 +65,7 @@ namespace rtsp_stream {
     uint32_t id;  ///< RTSP launch-session identifier assigned before stream startup.
 
     crypto::aes_t gcm_key;  ///< AES-GCM key negotiated for encrypted RTSP messages.
-    crypto::aes_t iv;  ///< Initial RTSP AES-GCM IV supplied by the client.
+    std::uint32_t key_id;  ///< Base audio encryption IV supplied by the client.
 
     std::string av_ping_payload;  ///< AV ping payload.
     uint32_t control_connect_data;  ///< Client-provided token used when connecting the control channel.

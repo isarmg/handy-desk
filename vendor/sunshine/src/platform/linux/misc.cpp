@@ -20,6 +20,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 
 // platform includes
 #include <arpa/inet.h>
@@ -28,7 +29,6 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <netinet/udp.h>
-#include <pwd.h>
 #include <sys/resource.h>  // For setpriority
 #include <sys/socket.h>
 
@@ -60,7 +60,6 @@
 #include "graphics.h"
 #include "misc.h"
 #include "src/config.h"
-#include "src/entry_handler.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "vaapi.h"
@@ -271,87 +270,15 @@ namespace platf {
     return ifaddr_t {p};
   }
 
-  /**
-   * @brief Performs migration if necessary, then returns the appdata directory.
-   * @details This is used for the log directory, so it cannot invoke Boost logging!
-   * @return The path of the appdata directory that should be used.
-   */
   fs::path appdata() {
     if (std::string profile; lizardbyte::common::get_env("XSCC_SUNSHINE_PROFILE", profile) && !profile.empty()) {
       return fs::path {profile};
     }
-    static std::once_flag migration_flag;
-    static fs::path config_path;
-
-    // Ensure migration is only attempted once
-    std::call_once(migration_flag, []() {
-      bool found = false;
-      bool migrate_config = true;
-      fs::path homedir {lizardbyte::common::get_env("HOME")};
-
-      // Get the home directory
-      if (homedir.empty()) {
-        // If HOME is empty or not set, use the current user's home directory
-        homedir = getpwuid(geteuid())->pw_dir;
-      }
-
-      // May be set if running under a systemd service with the ConfigurationDirectory= option set.
-      if (std::string dir; lizardbyte::common::get_env("CONFIGURATION_DIRECTORY", dir) && !dir.empty()) {
-        found = true;
-        config_path = fs::path(dir) / "sunshine"sv;
-      }
-      // Otherwise, follow the XDG base directory specification:
-      // https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html
-      if (std::string dir; !found && lizardbyte::common::get_env("XDG_CONFIG_HOME", dir) && !dir.empty()) {
-        found = true;
-        config_path = fs::path(dir) / "sunshine"sv;
-      }
-      // As a last resort, use the home directory
-      if (!found) {
-        migrate_config = false;
-        config_path = homedir / ".config" / "sunshine";
-      }
-
-      // migrate from the old config location if necessary
-      if (std::string migrate_envvar; migrate_config && found && lizardbyte::common::get_env("SUNSHINE_MIGRATE_CONFIG", migrate_envvar) && migrate_envvar == "1") {
-        std::error_code ec;
-        fs::path old_config_path = homedir / ".config" / "sunshine";
-        if (old_config_path != config_path && fs::exists(old_config_path, ec)) {
-          if (!fs::exists(config_path, ec)) {
-            std::cout << "Migrating config from "sv << old_config_path << " to "sv << config_path << std::endl;
-            if (!ec) {
-              // Create the new directory tree if it doesn't already exist
-              fs::create_directories(config_path, ec);
-            }
-            if (!ec) {
-              // Copy the old directory into the new location
-              // NB: We use a copy instead of a move so that cross-volume migrations work
-              fs::copy(old_config_path, config_path, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-            }
-            if (!ec) {
-              // If the copy was successful, delete the original directory
-              fs::remove_all(old_config_path, ec);
-              if (ec) {
-                std::cerr << "Failed to clean up old config directory: " << ec.message() << std::endl;
-
-                // This is not fatal. Next time we start, we'll warn the user to delete the old one.
-                ec.clear();
-              }
-            }
-            if (ec) {
-              std::cerr << "Migration failed: " << ec.message() << std::endl;
-              config_path = old_config_path;
-            }
-          } else {
-            // We cannot use Boost logging because it hasn't been initialized yet!
-            std::cerr << "Config exists in both "sv << old_config_path << " and "sv << config_path << ". Using "sv << config_path << " for config" << std::endl;
-            std::cerr << "It is recommended to remove "sv << old_config_path << std::endl;
-          }
-        }
-      }
-    });
-
-    return config_path;
+#ifdef SUNSHINE_TESTS
+    return fs::path {SUNSHINE_TEST_BIN_DIR};
+#else
+    throw std::logic_error {"Missing the validated XSCC streaming profile"};
+#endif
   }
 
   /**
@@ -465,26 +392,6 @@ namespace platf {
   }
 
   /**
-   * @brief Open a url in the default web browser.
-   * @param url The url to open.
-   */
-  void open_url(const std::string &url) {
-    // set working dir to user home directory
-    auto working_dir = boost::filesystem::path(lizardbyte::common::get_env("HOME"));
-    std::string cmd = R"(xdg-open ")" + url + R"(")";
-
-    boost::process::v1::environment _env = boost::this_process::environment();
-    std::error_code ec;
-    auto child = run_command(false, false, cmd, working_dir, _env, nullptr, ec, nullptr);
-    if (ec) {
-      BOOST_LOG(warning) << "Couldn't open url ["sv << url << "]: System: "sv << ec.message();
-    } else {
-      BOOST_LOG(info) << "Opened url ["sv << url << "]"sv;
-      child.detach();
-    }
-  }
-
-  /**
    * @brief Apply the requested scheduling priority to the current thread.
    */
   void adjust_thread_priority(thread_priority_e priority) {
@@ -577,40 +484,6 @@ namespace platf {
    */
   void streaming_will_stop() {
     // Nothing to do
-  }
-
-  /**
-   * @brief Request a Sunshine process restart on exit.
-   */
-  void restart_on_exit() {
-    char executable[PATH_MAX];
-    ssize_t len = readlink("/proc/self/exe", executable, PATH_MAX - 1);
-    if (len == -1) {
-      BOOST_LOG(fatal) << "readlink() failed: "sv << errno;
-      return;
-    }
-    executable[len] = '\0';
-
-    // ASIO doesn't use O_CLOEXEC, so we have to close all fds ourselves
-    int openmax = (int) sysconf(_SC_OPEN_MAX);
-    for (int fd = STDERR_FILENO + 1; fd < openmax; fd++) {
-      close(fd);
-    }
-
-    // Re-exec ourselves with the same arguments
-    if (execv(executable, lifetime::get_argv()) < 0) {
-      BOOST_LOG(fatal) << "execv() failed: "sv << errno;
-      return;
-    }
-  }
-
-  /**
-   * @brief Restart the Sunshine process through the platform launcher.
-   */
-  void restart() {
-    // Gracefully clean up and restart ourselves instead of exiting
-    atexit(restart_on_exit);
-    lifetime::exit_sunshine(0, true);
   }
 
   bool request_process_group_exit(std::uintptr_t native_handle) {

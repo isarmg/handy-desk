@@ -17,7 +17,6 @@
  * @brief Functions for handling the lifetime of Sunshine.
  */
 namespace lifetime {
-  extern char **argv;
   extern std::atomic_int desired_exit_code;
 
   /**
@@ -32,12 +31,6 @@ namespace lifetime {
    */
   void debug_trap();
 
-  /**
-   * @brief Get the argv array passed to main().
-   *
-   * @return Original argument vector captured from main().
-   */
-  char **get_argv();
 }  // namespace lifetime
 
 /**

@@ -201,8 +201,6 @@ int main(int argc, char *argv[]) {
   }
 #endif
 
-  lifetime::argv = argv;
-
   task_pool_util::TaskPool::task_id_t force_shutdown = nullptr;
 
 #ifdef _WIN32
@@ -232,7 +230,7 @@ int main(int argc, char *argv[]) {
   }
 
   // logging can begin at this point
-  // if anything is logged prior to this point, it will appear in stdout, but not in the log viewer in the UI
+  // Messages before this point appear only on standard output.
   // the version should be printed to the log before anything else
   BOOST_LOG(info) << PROJECT_NAME << " version: " << PROJECT_VERSION << " commit: " << PROJECT_VERSION_COMMIT;
 

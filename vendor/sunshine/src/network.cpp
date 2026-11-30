@@ -195,15 +195,6 @@ namespace net {
     return ec ? config::sunshine.bind_address : addr_to_url_escaped_string(bind_address);
   }
 
-  int encryption_mode_for_address(boost::asio::ip::address address) {
-    auto nettype = net::from_address(address.to_string());
-    if (nettype == net::net_e::PC || nettype == net::net_e::LAN) {
-      return config::stream.lan_encryption_mode;
-    } else {
-      return config::stream.wan_encryption_mode;
-    }
-  }
-
   /**
    * @brief Create an ENet host with the requested address family.
    */
