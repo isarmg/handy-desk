@@ -5,6 +5,7 @@ import hashlib
 import io
 from pathlib import Path
 import runpy
+import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
@@ -57,6 +58,31 @@ class SunshineDependenciesTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'pinned FFmpeg asset'):
                     prepare_ffmpeg(target, destination, archive)
             self.assertFalse(destination.exists())
+
+    def test_exports_pinned_source_with_windows_argument_handling(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / 'repo'
+            subprocess.run(['git', 'init', '--quiet', str(repo)], check=True)
+            git = ['git', '-C', str(repo)]
+            (repo / 'CMakeLists.txt').write_bytes(b'# pinned fixture\n')
+            subprocess.run(git + ['add', 'CMakeLists.txt'], check=True)
+            subprocess.run(git + ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                  'commit', '--quiet', '-m', 'Commit fixture'], check=True)
+            revision = subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True).strip()
+            real_run = subprocess.run
+
+            def run_git(args, **kwargs):
+                if 'fetch' in args:
+                    args = [*args[:-2], str(repo), args[-1]]
+                args = [arg.replace('{', '').replace('}', '') if arg.startswith('FETCH_HEAD') else arg
+                        for arg in args]
+                return real_run(args, **kwargs)
+
+            with patch.object(subprocess, 'run', side_effect=run_git):
+                script['export_source'](script['Source']('fixture', 'unused/repo', revision), root / 'export')
+            self.assertEqual((root / 'export/CMakeLists.txt').read_bytes(), b'# pinned fixture\n')
+            self.assertEqual((root / 'export/.xscc-source-pin').read_text().strip(), revision)
 
     def test_publish_populates_empty_gitlink_and_preserves_others(self):
         with TemporaryDirectory() as directory:

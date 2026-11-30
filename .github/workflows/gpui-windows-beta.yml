@@ -93,6 +93,36 @@ jobs:
       - name: Test desktop package capability gate
         if: ${{ !inputs.build_only }}
         run: python .github/scripts/test-gpui-package-mode.py
+      - name: Install native Sunshine toolchain
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
+        with:
+          msystem: ucrt64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-MinHook
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Build vendored Windows Sunshine host
+        shell: msys2 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export CC=gcc CXX=g++
+          python .github/scripts/build-gpui-sunshine.py --platform windows-amd64 \
+            --build "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine-build")" \
+            --output "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine")" \
+            --windows-runtime "$(cygpath -m /ucrt64/bin)"
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: 1.99.0
@@ -395,36 +425,6 @@ jobs:
             if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
           }
           if (-not $nsisInstalled) { throw 'NSIS installation failed after three attempts' }
-      - name: Install native Sunshine toolchain
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
-        with:
-          msystem: ucrt64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-cppwinrt
-            mingw-w64-ucrt-x86_64-MinHook
-            mingw-w64-ucrt-x86_64-nlohmann-json
-            mingw-w64-ucrt-x86_64-onevpl
-            mingw-w64-ucrt-x86_64-openssl
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-zlib
-      - name: Build vendored Windows Sunshine host
-        shell: msys2 {0}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export CC=gcc CXX=g++
-          python .github/scripts/build-gpui-sunshine.py --platform windows-amd64 \
-            --build "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine-build")" \
-            --output "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine")" \
-            --windows-runtime "$(cygpath -m /ucrt64/bin)"
       - name: Assemble unsigned packages and integrity manifest
         env:
           SOURCE_SHA: ${{ github.sha }}

@@ -151,9 +151,12 @@ def export_source(source, path):
         subprocess.run(git + ['fetch', '--quiet', '--depth=1', '--no-tags',
                               f'https://github.com/{source.repository}.git', source.revision],
                        check=True)
-        fetched = subprocess.check_output(git + ['rev-parse', 'FETCH_HEAD^{commit}'], text=True).strip()
+        fetched = subprocess.check_output(git + ['rev-parse', '--verify', 'FETCH_HEAD'], text=True).strip()
         if fetched != source.revision:
             raise ValueError(f'Fetched revision does not match the pin for {source.path}')
+        kind = subprocess.check_output(git + ['cat-file', '-t', fetched], text=True).strip()
+        if kind != 'commit':
+            raise ValueError(f'Fetched revision is not a commit for {source.path}')
         archive = temp / 'source.tar'
         subprocess.run(git + ['archive', '--format=tar', f'--output={archive}', fetched,
                               '--', *source.members], check=True)
