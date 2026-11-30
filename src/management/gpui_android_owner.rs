@@ -1,5 +1,5 @@
-use std::sync::{Arc, Mutex, Weak};
 use native_management::manager::NativeManager;
+use std::sync::{Arc, Mutex, Weak};
 
 // Activities own their manager. The session adapter must not keep its file lock
 // alive after the Activity and its runtime have released their strong references.
