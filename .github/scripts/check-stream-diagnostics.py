@@ -31,10 +31,9 @@ REQUIRED = {
     "host": (),
     "controller": CLIENT,
     "management": CLIENT + ANDROID + ANDROID_SESSION,
-    "landirect": CLIENT + ANDROID + ANDROID_SESSION,
     "smoke": ANDROID,
 }
-# Release checks still cover diagnostic strings from the test-only and KVM paths.
+# Release checks still cover diagnostic strings from the KVM paths.
 MARKERS = HOST + CLIENT + ANDROID + ANDROID_SESSION
 
 

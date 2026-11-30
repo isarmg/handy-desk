@@ -80,9 +80,10 @@ alone is not evidence. Physical-device IME behavior and logcat still need testin
 The management flavor uses `org.sarmg.xscc.gpui.preview` and displays
 “XSCC 控制端预览”. It builds the Android library from
 `apps/mobile` with `mobile-management,mobile-session`, reusing the
-native management UI. This preview includes the existing software-video receive/decode path and
-pointer/touch controls, natural software-keyboard commits and a control-key bar,
-but no desktop hosting. Unmodified, non-repeating Enter/Tab events also support
+native management UI. XSCS authorizes connections to registered desktops when selected
+from the device list or entered by IP address. Android uses Moonlight with MediaCodec
+for desktop video, with pointer and touch controls, software-keyboard typing and a
+control-key bar. Unmodified, non-repeating Enter/Tab events also support
 IME actions and identical hardware control events; full hardware-keyboard support
 is unfinished. macOS/Windows targets accept native Unicode; Linux targets accept
 printable ASCII and separate control keys without clipboard fallback. Foreground
@@ -92,38 +93,15 @@ interruptions, route changes and system-volume behavior need physical-device tes
 frame, display, pointer and IME behavior still require physical-device acceptance
 against the intended server; successful packaging alone does not prove a session.
 
-Management and internal TEST IP direct builds use the pinned NDK ARM64 codec dependencies through the dedicated GPUI native dependency script and cache.
+Management builds use the pinned NDK ARM64 codec dependencies through the dedicated GPUI native dependency script and cache.
 The dependency gate rejects Flutter, host/capture and hardware-codec features.
 Smoke continues to build without these codec dependencies or Internet access.
 
 All flavors share the IME bridge, source privacy patch and all final DEX,
-JNI, signature and 16 KB gates. Smoke has no Internet permission; management and TEST IP direct
-add only Internet. Each may use its exact application-ID-scoped AndroidX
+JNI, signature and 16 KB gates. Management adds the Internet permission. Each flavor may use its exact application-ID-scoped AndroidX
 signature permission for non-exported receivers. Backup remains disabled.
 There are no recording, storage or accessibility permissions, and no credential migration from other applications. Each package uses its own Android private application
-storage. These remain preview APKs; management has a stable preview signer,
-while smoke and internal TEST IP builds keep disposable signatures.
-
-## TEST-only LAN direct APK
-
-The separate `landirect` flavor is named **XSCC TEST IP** and uses application
-ID `org.sarmg.xscc.gpui.testdirect`. CI enables `test-lan-direct` only for this
-flavor and publishes a `TEST-IP-direct` APK with `TEST-ONLY.txt`. The ordinary
-`management` flavor still excludes this feature. Dependency and binary-marker
-gates reject mismatched package modes before publishing an APK.
-
-This test mode has **no identity authentication or per-session host confirmation**.
-There is no private-address or subnet restriction: any reachable IPv4/IPv6 address
-is allowed, and anyone reaching the test listener can control the desktop. Use a
-matching desktop TEST host from the same source revision, explicitly
-started with `--test-lan-host` and `XSCC_TEST_LAN_BIND` (normally port 21119).
-See [test host instructions](../../docs/testing/lan-direct.md). It neither enables
-normal host access nor changes the normal managed connection. INTERNET remains
-the only Android network permission; no microphone or clipboard capability is
-added. Actual-device connections and input still require device testing.
-
-Remove this flavor, feature and test entry points before production release;
-renaming a TEST artifact does not make it a production package.
+storage. Management has a stable preview signer. Smoke uses a disposable signature.
 
 ## Management input and first-start fixes
 

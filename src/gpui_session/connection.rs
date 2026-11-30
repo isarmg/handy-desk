@@ -10,10 +10,11 @@ use crate::{
     ui_session_interface::Session,
 };
 use device_management::protocol::HostAddress;
-use hbb_common::{rendezvous_proto::ConnType, stream::Stream, tokio, ResultType};
+use hbb_common::{anyhow::anyhow, rendezvous_proto::ConnType, stream::Stream, tokio, ResultType};
 use std::{
     num::NonZeroU16,
     sync::{atomic::Ordering, Arc, RwLock},
+    time::Duration,
 };
 use sunshine_host::stream_control::{PreparedStream, VideoMode};
 
@@ -25,8 +26,6 @@ enum Backend {
         permit: SessionPermit,
         mode: VideoMode,
     },
-    #[cfg(feature = "test-lan-direct")]
-    TestLan,
 }
 
 pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
@@ -89,60 +88,78 @@ async fn connect_mode(
         height: NonZeroU16::new(720).expect("invariant: default height is positive"),
         fps: NonZeroU16::new(60).expect("invariant: default FPS is positive"),
     };
-    let backend = match transport::open_sunshine_target(device_id, direct_address, mode).await? {
-        ManagedTarget::OneKvm {
-            stream,
-            key,
-            permit,
-        } => Backend::OneKvm((stream, key, permit)),
-        ManagedTarget::Sunshine {
-            launch,
-            keepalive,
-            permit,
-        } => Backend::Sunshine {
-            launch,
-            keepalive,
-            permit,
-            mode,
-        },
-    };
-    Ok(start_session(
-        format!("managed:{device_id}"),
-        backend,
-        touch_enabled,
-        keyboard_enabled,
-    ))
+    transport::open_sunshine_target(device_id, direct_address, mode, |target| async move {
+        let backend = match target {
+            ManagedTarget::OneKvm {
+                stream,
+                key,
+                permit,
+            } => Backend::OneKvm((stream, key, permit)),
+            ManagedTarget::Sunshine {
+                launch,
+                keepalive,
+                permit,
+            } => Backend::Sunshine {
+                launch,
+                keepalive,
+                permit,
+                mode,
+            },
+        };
+        let sunshine = matches!(backend, Backend::Sunshine { .. });
+        let (handle, task) = start_session(
+            format!("managed:{device_id}"),
+            backend,
+            touch_enabled,
+            keyboard_enabled,
+        );
+        if sunshine {
+            wait_for_video(&handle, task).await?;
+        }
+        Ok(handle)
+    })
+    .await
 }
 
-#[cfg(feature = "test-lan-direct")]
-pub async fn connect_test_lan(endpoint: &str) -> ResultType<SessionHandle> {
-    connect_test_lan_mode(endpoint, false)
-}
-
-#[cfg(all(
-    feature = "test-lan-direct",
-    any(target_os = "ios", target_os = "android"),
-    feature = "gpui-mobile-session"
-))]
-pub async fn connect_test_lan_mobile(
-    endpoint: &str,
-    interactive: bool,
-) -> ResultType<SessionHandle> {
-    connect_test_lan_mode(endpoint, interactive)
-}
-
-#[cfg(feature = "test-lan-direct")]
-pub(super) fn connect_test_lan_mode(
-    endpoint: &str,
-    interactive: bool,
-) -> ResultType<SessionHandle> {
-    let endpoint = crate::test_lan::target(endpoint)?;
-    Ok(start_session(
-        format!("{}{}", crate::test_lan::PREFIX, endpoint),
-        Backend::TestLan,
-        interactive,
-        interactive,
-    ))
+async fn wait_for_video(
+    handle: &SessionHandle,
+    task: tokio::task::JoinHandle<()>,
+) -> ResultType<()> {
+    let mailbox = &handle.session.ui_handler.0;
+    let updates = handle.updates();
+    let startup = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if mailbox.closed.load(Ordering::Acquire) {
+                return false;
+            }
+            if !mailbox.frame.is_empty() {
+                return true;
+            }
+            if !updates.wait().await {
+                return false;
+            }
+        }
+    })
+    .await;
+    if matches!(startup, Ok(true)) {
+        return Ok(());
+    }
+    if startup.is_err() {
+        handle.disconnect();
+    }
+    // Release the only Moonlight connection before the next address starts.
+    task.await?;
+    if let Some(message) = handle
+        .drain_events()
+        .into_iter()
+        .find_map(|event| match event {
+            SessionEvent::Error(message) => Some(message),
+            _ => None,
+        })
+    {
+        return Err(anyhow!("{message}"));
+    }
+    Err(anyhow!("Sunshine did not deliver a video frame"))
 }
 
 fn start_session(
@@ -150,7 +167,7 @@ fn start_session(
     backend: Backend,
     _touch_enabled: bool,
     _keyboard_enabled: bool,
-) -> SessionHandle {
+) -> (SessionHandle, tokio::task::JoinHandle<()>) {
     let handler = Handler(Arc::new(Mailbox {
         moonlight: matches!(backend, Backend::Sunshine { .. }),
         ..Default::default()
@@ -198,7 +215,7 @@ fn start_session(
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
     *session.sender.write().unwrap() = Some(sender.clone());
     let running = session.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         #[cfg(all(
             any(target_os = "ios", target_os = "android"),
             feature = "gpui-mobile-session"
@@ -224,8 +241,6 @@ fn start_session(
                     }
                 }
             }
-            #[cfg(feature = "test-lan-direct")]
-            Backend::TestLan => Remote::new(running, receiver, sender).io_loop(round).await,
         }
         #[cfg(all(
             any(target_os = "ios", target_os = "android"),
@@ -240,5 +255,31 @@ fn start_session(
         handler.event(SessionEvent::Disconnected);
         handler.0.updates.notify_one();
     });
-    SessionHandle { session }
+    (SessionHandle { session }, task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn connected_without_video_still_reports_a_failed_address() {
+        let handler = Handler::default();
+        let handle = SessionHandle {
+            session: Session {
+                ui_handler: handler.clone(),
+                ..Default::default()
+            },
+        };
+        let task = tokio::spawn(async move {
+            handler.0.connected.store(true, Ordering::Release);
+            handler.event(SessionEvent::Connected);
+            tokio::task::yield_now().await;
+            handler.event(SessionEvent::Error("No video traffic received".into()));
+            handler.0.closed.store(true, Ordering::Release);
+            handler.event(SessionEvent::Disconnected);
+        });
+        let error = wait_for_video(&handle, task).await.unwrap_err();
+        assert_eq!(error.to_string(), "No video traffic received");
+    }
 }

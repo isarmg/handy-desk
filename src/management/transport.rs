@@ -137,20 +137,6 @@ pub(crate) async fn connect(
     conn_type: ConnType,
     interface: impl Interface,
 ) -> ResultType<(Stream, Vec<u8>, &'static str, Option<SessionPermit>)> {
-    #[cfg(all(
-        feature = "test-lan-direct",
-        any(
-            feature = "gpui-mobile-session",
-            not(any(target_os = "android", target_os = "ios"))
-        )
-    ))]
-    if peer.starts_with(crate::test_lan::PREFIX) {
-        if conn_type != ConnType::DEFAULT_CONN {
-            bail!("Only desktop sessions are available in LAN test mode");
-        }
-        let (stream, key, kind) = crate::test_lan::connect(peer).await?;
-        return Ok((stream, key, kind, None));
-    }
     if conn_type != ConnType::DEFAULT_CONN || config::is_incoming_only() {
         bail!("Unsupported managed session type");
     }
@@ -165,7 +151,7 @@ pub(crate) async fn connect(
         key,
         permit,
         backend,
-    } = try_target_addresses(id, direct_address, 0, |target| async { Ok(target) }).await?;
+    } = try_target_addresses(id, direct_address, |target| async { Ok(target) }).await?;
     if backend != SessionBackend::OneKvm {
         bail!("This XSCC device requires the Moonlight session backend");
     }
@@ -176,7 +162,6 @@ pub(crate) async fn connect(
 async fn try_target_addresses<T, F, A>(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
-    setup_timeout: u64,
     setup: F,
 ) -> ResultType<T>
 where
@@ -197,21 +182,17 @@ where
             // A manual address changes the destination while keeping the authorized peer identity.
             let addresses = direct_address.map_or(addresses, |address| vec![address]);
             let handshake_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
-            let (_, target) = first_authorized_candidate(
-                handshake_timeout + setup_timeout,
-                addresses,
-                |address| {
-                    let connect = hbb_common::timeout(
-                        handshake_timeout,
-                        connect_target(address.to_string(), permit.clone()),
-                    );
-                    let setup = setup.clone();
-                    async move {
-                        let target = connect.await.context("Managed host address timed out")??;
-                        setup(target).await
-                    }
-                },
-            )
+            let (_, target) = first_authorized_candidate(addresses, |address| {
+                let connect = hbb_common::timeout(
+                    handshake_timeout,
+                    connect_target(address.to_string(), permit.clone()),
+                );
+                let setup = setup.clone();
+                async move {
+                    let target = connect.await.context("Managed host address timed out")??;
+                    setup(target).await
+                }
+            })
             .await?;
             Ok(target)
         }
@@ -243,7 +224,6 @@ fn handshake_closed(error: &Error) -> bool {
 }
 
 async fn first_authorized_candidate<T, A, F>(
-    attempt_timeout: u64,
     addresses: impl IntoIterator<Item = A>,
     mut connect: impl FnMut(&A) -> F,
 ) -> ResultType<(A, T)>
@@ -252,11 +232,7 @@ where
 {
     let mut last_error = None;
     for address in addresses {
-        let result = hbb_common::timeout(attempt_timeout, connect(&address))
-            .await
-            .context("Managed host address timed out")
-            .and_then(|result| result);
-        match result {
+        match connect(&address).await {
             Ok(authorized) => return Ok((address, authorized)),
             Err(error) => {
                 // A failed fallback must not hide an address awaiting the next policy refresh.
@@ -361,16 +337,28 @@ fn controller_identity() -> ResultType<Identity> {
 }
 
 #[cfg(feature = "gpui-session")]
-pub(crate) async fn open_sunshine_target(
+pub(crate) async fn open_sunshine_target<T, F, A>(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
     mode: VideoMode,
-) -> ResultType<ManagedTarget> {
+    open: F,
+) -> ResultType<T>
+where
+    F: Fn(ManagedTarget) -> A + Clone,
+    A: Future<Output = ResultType<T>>,
+{
     if config::is_incoming_only() {
         bail!("Unsupported managed session type");
     }
-    try_target_addresses(id, direct_address, 24_000, |target| {
-        prepare_sunshine(target, mode)
+    try_target_addresses(id, direct_address, |target| {
+        let open = open.clone();
+        async move {
+            let target =
+                tokio::time::timeout(Duration::from_secs(24), prepare_sunshine(target, mode))
+                    .await
+                    .context("Sunshine launch timed out")??;
+            open(target).await
+        }
     })
     .await
 }
@@ -489,7 +477,11 @@ mod tests {
                 );
                 let _attempt = Attempt(connecting);
                 match index {
-                    0 => std::future::pending().await,
+                    0 => Ok(tokio::time::timeout(
+                        Duration::from_millis(30),
+                        std::future::pending::<&str>(),
+                    )
+                    .await?),
                     1 => bail!("Managed host proof required"),
                     _ => Ok("authorized host"),
                 }
@@ -497,7 +489,7 @@ mod tests {
         };
         let (address, authorized) = tokio::time::timeout(
             Duration::from_secs(2),
-            first_authorized_candidate(30, addresses.iter().cloned(), connect),
+            first_authorized_candidate(addresses.iter().cloned(), connect),
         )
         .await
         .expect("an unreachable first address must not delay a valid later host")
@@ -516,7 +508,7 @@ mod tests {
         };
         let authorized = tokio::time::timeout(
             Duration::from_millis(100),
-            first_authorized_candidate(500, 0..2, connect),
+            first_authorized_candidate(0..2, connect),
         )
         .await
         .expect("an immediate refusal must advance without waiting for the timeout")
@@ -530,7 +522,7 @@ mod tests {
             ResultType::<()>::Err(hbb_common::anyhow::anyhow!("Managed host proof required"))
         };
         assert_eq!(
-            first_authorized_candidate(500, 0..2, connect)
+            first_authorized_candidate(0..2, connect)
                 .await
                 .unwrap_err()
                 .to_string(),
@@ -544,7 +536,7 @@ mod tests {
         let connected = retry_closed_handshake(|| {
             rounds += 1;
             let round = rounds;
-            first_authorized_candidate(500, [0, 1], move |&index| async move {
+            first_authorized_candidate([0, 1], move |&index| async move {
                 match (index, round) {
                     (0, 1) => Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,

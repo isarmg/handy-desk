@@ -117,12 +117,18 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             file = directory / 'xscc-host-build-info.json'
-            info = {'source_sha': 'a' * 40, 'package_version': '0.1.0-beta.2', 'package_mode': 'managed'}
+            info = {'source_sha': 'a' * 40, 'package_version': '0.1.0-beta.2',
+                    'package_mode': 'managed', 'streaming_backend': 'sunshine'}
             file.write_text(json.dumps(info))
             release.verify_metadata(directory, 'windows', 'a' * 40, '0.1.0-beta.2')
             with self.assertRaises(ValueError):
                 release.verify_metadata(directory, 'windows', 'b' * 40, '0.1.0-beta.2')
             info['package_mode'] = 'test-lan-direct'
+            file.write_text(json.dumps(info))
+            with self.assertRaises(ValueError):
+                release.verify_metadata(directory, 'windows', 'a' * 40, '0.1.0-beta.2')
+            info['package_mode'] = 'managed'
+            del info['streaming_backend']
             file.write_text(json.dumps(info))
             with self.assertRaises(ValueError):
                 release.verify_metadata(directory, 'windows', 'a' * 40, '0.1.0-beta.2')
@@ -134,7 +140,7 @@ class ReleaseTests(unittest.TestCase):
                 directory = Path(temporary)
                 if kind == 'unix':
                     (directory / 'build-manifest.txt').write_text(
-                        f'source={sha}\npackage_mode=managed\nversion=1.0.0\n')
+                        f'source={sha}\npackage_mode=managed\nstreaming_backend=sunshine\nversion=1.0.0\n')
                 elif kind == 'ios':
                     (directory / 'build-info.json').write_text(json.dumps({
                         'source_commit': sha, 'test_lan_direct': False, 'package_version': '1.0.0'}))

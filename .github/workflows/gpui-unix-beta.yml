@@ -38,7 +38,6 @@ concurrency:
   group: gpui-unix-beta-${{ github.ref }}
   cancel-in-progress: false
 env:
-  XSCC_PACKAGE_MODE: managed
   PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
 jobs:
@@ -72,7 +71,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Test package capability and beta-only gates
+      - name: Test desktop package capability gate
         run: python3 .github/scripts/test-gpui-package-mode.py
       - name: Validate candidate label
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
@@ -189,12 +188,11 @@ jobs:
       - name: Record candidate provenance and validation limits
         run: |
           printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'x86_64-unknown-linux-gnu' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
-          printf 'package_mode=%s\nversion=%s\n' "$XSCC_PACKAGE_MODE" "$PACKAGE_VERSION" >> dist/build-manifest.txt
-          if [[ $XSCC_PACKAGE_MODE == test-lan-direct ]]; then echo 'TEST ONLY: unauthenticated unrestricted IP direct capability; never promote to production.' | tee dist/TEST-ONLY.txt >> "$GITHUB_STEP_SUMMARY"; fi
+          printf 'package_mode=managed\nstreaming_backend=sunshine\nversion=%s\n' "$PACKAGE_VERSION" >> dist/build-manifest.txt
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-linux-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
+          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-linux-x86_64-managed-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30
@@ -213,7 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Test package capability and beta-only gates
+      - name: Test desktop package capability gate
         run: python3 .github/scripts/test-gpui-package-mode.py
       - name: Validate candidate label
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
@@ -292,12 +290,11 @@ jobs:
       - name: Record candidate provenance and validation limits
         run: |
           printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'aarch64-apple-darwin' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
-          printf 'package_mode=%s\nversion=%s\n' "$XSCC_PACKAGE_MODE" "$PACKAGE_VERSION" >> dist/build-manifest.txt
-          if [[ $XSCC_PACKAGE_MODE == test-lan-direct ]]; then echo 'TEST ONLY: unauthenticated unrestricted IP direct capability; never promote to production.' | tee dist/TEST-ONLY.txt >> "$GITHUB_STEP_SUMMARY"; fi
+          printf 'package_mode=managed\nstreaming_backend=sunshine\nversion=%s\n' "$PACKAGE_VERSION" >> dist/build-manifest.txt
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-macos-arm64-${{ env.XSCC_PACKAGE_MODE }}-unsigned
+          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-macos-arm64-managed-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30

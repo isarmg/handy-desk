@@ -2,6 +2,7 @@
 """Capability/package regression checks without starting a listener."""
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,56 +29,37 @@ MACOS = load('package_gpui_macos', PACKAGING / 'gpui-macos/package.py')
 
 
 class PackageModeTests(unittest.TestCase):
-    def test_binary_capability_must_match_declared_mode(self):
-        for mode in ('managed', 'test-lan-direct'):
-            for enabled in (0, 1):
-                with self.subTest(mode=mode, enabled=enabled), patch.object(
-                        GATE.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                            [], 0, f'XSCC_TEST_LAN_DIRECT={enabled}\n'
-                            + ('test_ip_scope=any-reachable-ipv4-or-ipv6\n' if enabled else ''), '')):
-                    if bool(enabled) == (mode == 'test-lan-direct'):
-                        self.assertEqual(GATE.check(Path('binary'), mode)['test_lan_direct'], bool(enabled))
-                    else:
-                        with self.assertRaises(ValueError):
-                            GATE.check(Path('binary'), mode)
+    def test_managed_host_binary_reports_sunshine(self):
+        with patch.object(GATE.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, 'XSCC_MANAGED_SUNSHINE_V1=1\n', '')):
+            metadata = GATE.check(Path('binary'))
+        self.assertEqual(metadata['mode'], 'managed')
+        self.assertEqual(metadata['streaming_backend'], 'sunshine')
 
     def test_missing_malformed_and_failed_capability_are_rejected(self):
-        for status, output in ((0, ''), (0, 'XSCC_TEST_LAN_DIRECT=1\nextra'),
-                               (1, 'XSCC_TEST_LAN_DIRECT=0')):
-            with patch.object(GATE.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                    [], status, output, '')):
+        for status, output in ((0, ''), (0, 'XSCC_MANAGED_SUNSHINE_V1=0'),
+                               (0, 'XSCC_MANAGED_SUNSHINE_V1=1\nextra'),
+                               (1, 'XSCC_MANAGED_SUNSHINE_V1=1')):
+            with self.subTest(status=status, output=output), patch.object(
+                    GATE.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, output, '')):
                 with self.assertRaises(ValueError):
-                    GATE.check(Path('binary'), 'managed')
-        with self.assertRaises(ValueError):
-            GATE.check(Path('binary'), 'production')
+                    GATE.check(Path('binary'))
 
-    def test_legacy_or_mismatched_scope_cannot_be_packaged_as_unrestricted(self):
-        for output in ('XSCC_TEST_LAN_DIRECT=1',
-                       'XSCC_TEST_LAN_DIRECT=1\ntest_ip_scope=private-subnet',
-                       'XSCC_TEST_LAN_DIRECT=0\ntest_ip_scope=any-reachable-ipv4-or-ipv6'):
-            for mode in ('managed', 'test-lan-direct'):
-                with self.subTest(output=output, mode=mode), patch.object(
-                        GATE.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
-                    with self.assertRaises(ValueError):
-                        GATE.check(Path('binary'), mode)
+    def test_legacy_builds_cannot_be_packaged_as_managed_sunshine(self):
+        for output in ('XSCC_TEST_LAN_DIRECT=0',
+                       'XSCC_TEST_LAN_DIRECT=1\ntest_ip_scope=any-reachable-ipv4-or-ipv6'):
+            with self.subTest(output=output), patch.object(
+                    GATE.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, output, '')):
+                with self.assertRaises(ValueError):
+                    GATE.check(Path('binary'))
 
     def test_managed_release_versions_preserve_bundle_identity(self):
-        with patch.dict(os.environ, XSCC_PACKAGE_MODE='managed', GITHUB_RUN_NUMBER='10000'):
+        with patch.dict(os.environ, GITHUB_RUN_NUMBER='10000'):
             stable = MACOS.bundle_info('1.0.0')
             beta = MACOS.bundle_info('0.1.0-beta.22')
         self.assertEqual(stable['CFBundleShortVersionString'], '1.0.0')
         self.assertEqual(stable['CFBundleVersion'], '10000')
         self.assertEqual(stable['CFBundleIdentifier'], beta['CFBundleIdentifier'])
-
-    def test_test_mode_does_not_allow_stable_versions(self):
-        with patch.dict(os.environ, XSCC_PACKAGE_MODE='test-lan-direct'), self.assertRaises(ValueError):
-            MACOS.bundle_info('1.0.0')
-        result = subprocess.run(['bash', str(LINUX),
-                                 '1.0.0', '/unused', '/unused'],
-                                env={'XSCC_PACKAGE_MODE': 'test-lan-direct'},
-                                capture_output=True, text=True, check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Expected version', result.stderr)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux packager')
     def test_failed_archive_can_be_packaged_again(self):
@@ -87,7 +69,7 @@ class PackageModeTests(unittest.TestCase):
             tools.mkdir()
             binary = root / 'xscc-desktop'
             for path, script in (
-                (binary, 'printf "XSCC_TEST_LAN_DIRECT=0\\n"'),
+                (binary, 'printf "XSCC_MANAGED_SUNSHINE_V1=1\\n"'),
                 (tools / 'file', 'printf "ELF 64-bit LSB executable, x86-64\\n"'),
                 (tools / 'tar', 'printf "interrupted archive" > "$2"\nexit 1'),
             ):
@@ -102,7 +84,7 @@ class PackageModeTests(unittest.TestCase):
             (sunshine / 'sunshine').chmod(0o755)
             command = ['bash', str(LINUX), '1.0.0', str(binary), str(output)]
             environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}',
-                               XSCC_PACKAGE_MODE='managed', XSCC_SUNSHINE_STAGE=str(sunshine))
+                               XSCC_SUNSHINE_STAGE=str(sunshine))
             result = subprocess.run(command, env=environment, capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(output.iterdir()), [])
@@ -113,6 +95,9 @@ class PackageModeTests(unittest.TestCase):
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             self.assertEqual(archive.with_suffix('.gz.sha256').read_text().split(), [digest, archive.name])
             with tarfile.open(archive) as packaged:
+                capabilities = 'xscc-desktop-1.0.0-linux-x86_64/build-capabilities.json'
+                with packaged.extractfile(capabilities) as stream:
+                    self.assertEqual(json.load(stream)['streaming_backend'], 'sunshine')
                 self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/sunshine', packaged.getnames())
                 self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/assets/shaders/opengl/Scene.frag',
                               packaged.getnames())

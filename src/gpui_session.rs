@@ -15,14 +15,6 @@ pub use connection::{connect, connect_direct};
     feature = "gpui-mobile-session"
 ))]
 pub use connection::{connect_direct_mobile, connect_interactive, connect_touch};
-#[cfg(feature = "test-lan-direct")]
-pub use connection::connect_test_lan;
-#[cfg(all(
-    feature = "test-lan-direct",
-    any(target_os = "ios", target_os = "android"),
-    feature = "gpui-mobile-session"
-))]
-pub use connection::connect_test_lan_mobile;
 mod controls;
 mod virtual_display;
 pub use virtual_display::{VirtualDisplayConfiguration, VirtualDisplayMode, VirtualDisplayResult, VirtualDisplayScreen, VirtualDisplayState};
@@ -1172,22 +1164,6 @@ fn take_frame(display: usize, image: &mut scrap::ImageRgb, mailbox: &Mailbox) ->
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "test-lan-direct")]
-    #[test]
-    fn test_ip_view_and_interactive_modes_reject_malformed_targets() {
-        for interactive in [false, true] {
-            for endpoint in [
-                "",
-                "example.com",
-                "192.168.1.2:65536",
-                "[::1]:invalid",
-                "192.168.1.2:0",
-            ] {
-                assert!(super::connection::connect_test_lan_mode(endpoint, interactive).is_err());
-            }
-        }
-    }
-
     use super::*;
     use base::message_proto::option_message::BoolOption;
     #[test]

@@ -14,8 +14,6 @@ on:
       - 'experiments/shared/**'
       - 'src/gpui*'
       - 'src/gpui_session/**'
-      - 'src/test_lan.rs'
-      - 'src/test_lan/**'
       - 'src/client.rs'
       - 'src/client/**'
       - 'src/session_transport.rs'
@@ -81,7 +79,6 @@ jobs:
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
-      XSCC_PACKAGE_MODE: managed
       XSCC_RUST_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
       PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
     steps:
@@ -93,21 +90,9 @@ jobs:
           if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
             throw 'Expected a numeric version such as 1.0.0'
           }
-      - name: Verify beta packager rejects stable versions
+      - name: Test desktop package capability gate
         if: ${{ !inputs.build_only }}
-        run: |
-          $candidateVersion = $env:PACKAGE_VERSION
-          $packageMode = $env:XSCC_PACKAGE_MODE
-          try {
-            $env:PACKAGE_VERSION = '1.0.0'
-            $env:XSCC_PACKAGE_MODE = 'test-lan-direct'
-            try {
-              & ./packaging/gpui-windows/package.ps1
-              throw 'Packager accepted a stable version'
-            } catch {
-              if ($_.Exception.Message -ne 'Invalid candidate version') { throw }
-            }
-          } finally { $env:PACKAGE_VERSION = $candidateVersion; $env:XSCC_PACKAGE_MODE = $packageMode }
+        run: python .github/scripts/test-gpui-package-mode.py
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: 1.99.0
@@ -390,13 +375,6 @@ jobs:
       - name: Test idle host input unblock is a no-op
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::connection::test::unblock_without_owned_input_block_is_a_noop"
-      - name: Compile and test test-only IP role
-        if: ${{ !inputs.build_only }}
-        run: |
-          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features "native-host-vram,test-lan-direct" --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Test-only IP role tests failed' }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram,test-lan-direct" -Filter "test_lan::"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram,test-lan-direct" -Filter "gpui_session::tests::test_ip_view_and_interactive_modes_reject_malformed_targets"
       - name: Prepare disposable virtual display driver check
         if: inputs.validate_virtual_display_driver
         timeout-minutes: 10
@@ -484,7 +462,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-${{ env.XSCC_PACKAGE_MODE }}-unsigned${{ inputs.stream_debug && '-debug' || '' }}
+          name: xscc-desktop-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-managed-unsigned${{ inputs.stream_debug && '-debug' || '' }}
           path: dist/desktop/*
           if-no-files-found: error
           retention-days: 30

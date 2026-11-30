@@ -281,8 +281,6 @@ pub struct Connection {
     timer: crate::RustDeskInterval,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
-    #[cfg(feature = "test-lan-direct")]
-    test_lan: bool,
     #[cfg(all(
         feature = "managed",
         not(any(target_os = "android", target_os = "ios"))
@@ -516,8 +514,6 @@ impl Connection {
             timer: crate::rustdesk_interval(time::interval(SEC30)),
             tx_to_cm,
             authorized: false,
-            #[cfg(feature = "test-lan-direct")]
-            test_lan: meta.test_lan,
             #[cfg(all(
                 feature = "managed",
                 not(any(target_os = "android", target_os = "ios"))
@@ -571,10 +567,6 @@ impl Connection {
             tx_from_authed,
             scope_violation_messages: HashSet::new(),
         };
-        #[cfg(all(feature = "test-lan-direct", target_os = "linux"))]
-        if conn.test_lan {
-            conn.audio = false;
-        }
         let addr = hbb_common::try_into_v4(addr);
         if !conn.on_open(addr).await {
             conn.closed = true;
@@ -1227,10 +1219,6 @@ impl Connection {
 
     #[cfg(feature = "managed")]
     fn session_authority_valid(&self) -> bool {
-        #[cfg(feature = "test-lan-direct")]
-        if self.test_lan {
-            return true;
-        }
         crate::management::permits_host(self.managed_permit.as_ref())
     }
 
@@ -2146,16 +2134,6 @@ impl Connection {
                 return false;
             }
             self.stream.set_send_timeout(SEND_TIMEOUT_VIDEO);
-
-            #[cfg(feature = "test-lan-direct")]
-            if self.test_lan {
-                if !crate::test_lan::is_peer(&lr.username) {
-                    self.send_login_error("Test LAN target is required").await;
-                    return false;
-                }
-                self.require_2fa = None;
-                return self.send_logon_response_and_keep_alive().await;
-            }
 
             #[cfg(all(
                 feature = "managed",

@@ -2,7 +2,7 @@ name: Android actual UI screenshot
 on:
   workflow_dispatch:
   push:
-    branches: [feat/management-prep]
+    branches: [main]
     paths:
       - '.github/workflows/android-ui-screenshot.yml'
       - '.github/scripts/capture-android-ui.sh'
@@ -14,42 +14,63 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      SOURCE_SHA: 112f8b718405f740c1e747f61011f634450753c7
-      SOURCE_RUN: '39096404687'
-      SOURCE_ARTIFACT: '12125290318'
-      SOURCE_ZIP_SHA256: 404714a804bb835f902f4fdb88a2dabae803d01c0be6b7582c21cc883d014f1d
+      ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-      - name: Download and verify the existing ARM64 application
+      - name: Select a successful ARM64 management APK
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p evidence/android-ui source-apk
-          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT" > evidence/android-ui/source-artifact.json
+          gh api "repos/$GH_REPO/actions/workflows/gpui-android-smoke.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0] | {id, head_sha}' > evidence/android-ui/source-run.json
+          source_run=$(jq -er '.id | numbers' evidence/android-ui/source-run.json)
+          gh api "repos/$GH_REPO/actions/runs/$source_run/artifacts" > "$RUNNER_TEMP/android-artifacts.json"
           python3 - <<'PY'
-          import json, os
-          artifact = json.load(open('evidence/android-ui/source-artifact.json'))
-          assert not artifact['expired']
-          assert artifact['id'] == int(os.environ['SOURCE_ARTIFACT'])
-          assert artifact['workflow_run']['id'] == int(os.environ['SOURCE_RUN'])
-          assert artifact['workflow_run']['head_sha'] == os.environ['SOURCE_SHA']
-          assert artifact['name'] == 'xscc-gpui-android-landirect-' + os.environ['SOURCE_SHA']
+          import json, os, re
+          from pathlib import Path
+
+          evidence = Path('evidence/android-ui')
+          run = json.loads((evidence / 'source-run.json').read_text())
+          sha = run['head_sha']
+          assert re.fullmatch('[0-9a-f]{40}', sha)
+          artifacts_file = Path(os.environ['RUNNER_TEMP']) / 'android-artifacts.json'
+          artifacts = json.loads(artifacts_file.read_text())['artifacts']
+          matching = [artifact for artifact in artifacts if not artifact['expired']
+                      and artifact['name'] == f'xscc-gpui-android-management-{sha}']
+          assert len(matching) == 1, 'Successful Android run lacks the managed release APK'
+          artifact = matching[0]
+          assert artifact['workflow_run']['id'] == run['id']
+          assert artifact['workflow_run']['head_sha'] == sha
+          digest = re.fullmatch('sha256:([0-9a-f]{64})', artifact['digest'])
+          assert digest, 'Artifact ZIP digest is missing'
+          (evidence / 'source-artifact.json').write_text(json.dumps(artifact, indent=2) + '\n')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'SOURCE_SHA={sha}\nSOURCE_RUN={run["id"]}\nSOURCE_ARTIFACT={artifact["id"]}\n')
+              env.write(f'SOURCE_ZIP_SHA256={digest[1]}\n')
           PY
+      - name: Check the artifact ZIP and APK integrity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
           gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT/zip" > "$RUNNER_TEMP/android-source.zip"
           echo "$SOURCE_ZIP_SHA256  $RUNNER_TEMP/android-source.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/android-source.zip" -d source-apk
           (cd source-apk && sha256sum --check SHA256SUMS)
           cp source-apk/BUILD-INFO.txt evidence/android-ui/source-BUILD-INFO.txt
           grep -qx "commit=$SOURCE_SHA" evidence/android-ui/source-BUILD-INFO.txt
+          grep -qx 'test_lan_direct=false' evidence/android-ui/source-BUILD-INFO.txt
       - name: Install official emulator and ARM-translation-capable system image
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64' </dev/null
+            'emulator' 'platform-tools' "$ANDROID_SYSTEM_IMAGE" </dev/null
           { id; ls -l /dev/kvm || true; } > evidence/android-ui/kvm-access.txt 2>&1
           if ! test -c /dev/kvm || ! test -r /dev/kvm || ! test -w /dev/kvm; then
             echo 'Existing runner permissions do not allow KVM; no device permissions were changed.' | tee -a evidence/android-ui/kvm-access.txt
@@ -59,13 +80,13 @@ jobs:
       - name: Run the unchanged ARM64 APK and capture the actual Android screen
         run: |
           bash .github/scripts/capture-android-ui.sh \
-            "source-apk/xscc-gpui-android-arm64-TEST-IP-direct-${SOURCE_SHA:0:12}.apk" \
+            "source-apk/xscc-gpui-android-arm64-management-${SOURCE_SHA:0:12}.apk" \
             evidence/android-ui
       - name: Upload actual screenshots and diagnostic evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: android-ui-112f8b718405-emulator-${{ github.run_id }}
+          name: android-ui-management-emulator-${{ github.run_id }}
           path: evidence/android-ui/
           if-no-files-found: error
           retention-days: 14

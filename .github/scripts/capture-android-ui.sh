@@ -6,8 +6,9 @@ OUT=$(realpath -m "${2:?Evidence directory required}")
 SDK=${ANDROID_HOME:?Android SDK required}
 ADB="$SDK/platform-tools/adb"
 EMULATOR="$SDK/emulator/emulator"
-APP=org.sarmg.xscc.gpui.testdirect
+APP=org.sarmg.xscc.gpui.preview
 ACTIVITY=org.xscc.gpui.smoke.SmokeActivity
+SYSTEM_IMAGE=${ANDROID_SYSTEM_IMAGE:-system-images;android-35;google_apis;x86_64}
 SERIAL=emulator-5554
 mkdir -p "$OUT"
 emulator_pid=
@@ -29,14 +30,14 @@ trap finish EXIT
   printf 'source_commit=%s\nsource_run=%s\nsource_artifact=%s\nsource_zip_sha256=%s\n' \
     "$SOURCE_SHA" "$SOURCE_RUN" "$SOURCE_ARTIFACT" "$SOURCE_ZIP_SHA256"
   printf 'capture=actual-Android-emulator-screen\nexecution=ARM64-APK-via-native-bridge-on-x86_64\n'
-  printf 'system_image=system-images;android-30;google_apis;x86_64\ngpu=swiftshader\n'
+  printf 'system_image=%s\ngpu=swiftshader\n' "$SYSTEM_IMAGE"
   printf 'service_enrollment=none\nhost_fixtures=none\nphysical_device=false\n'
   sha256sum "$APK"
   uname -a
   "$EMULATOR" -version
 } > "$OUT/ENVIRONMENT.txt" 2>&1
 printf 'no\n' | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
-  --force --name xscc-ui-capture --package 'system-images;android-30;google_apis;x86_64' --device pixel_5
+  --force --name xscc-ui-capture --package "$SYSTEM_IMAGE" --device pixel_5
 "$EMULATOR" -avd xscc-ui-capture -port 5554 -no-window -no-audio \
   -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader -accel on \
   > "$OUT/emulator.txt" 2>&1 &

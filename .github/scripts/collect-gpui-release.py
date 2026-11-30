@@ -44,13 +44,13 @@ def expected_artifacts(version, sha):
 def required_native_jobs(workflow):
     if workflow == 'gpui-windows-beta.yml':
         common = (
-            'Verify beta packager rejects stable versions', 'Check formatting',
+            'Test desktop package capability gate', 'Check formatting',
             'Lint Windows preview', 'Test Windows preview',
             'Test native session and host regression coverage',
             'Test encrypted management handshake and connection-close errors',
             'Test managed IPC peer authorization',
             'Test native codec probe parser and failure handling',
-            'Compile and test test-only IP role', 'Build standalone executable',
+            'Build standalone executable',
             'Prepare and verify final application manifest',
             'Smoke test release CLI and bounded hardware codec probe',
             'Build vendored Windows Sunshine host',
@@ -76,7 +76,7 @@ def required_native_jobs(workflow):
             ),
         }
     if workflow == 'gpui-unix-beta.yml':
-        common = ('Test package capability and beta-only gates', 'Validate candidate label',
+        common = ('Test desktop package capability gate', 'Validate candidate label',
                   'Lint, test and build native desktop',
                   'Record candidate provenance and validation limits')
         jobs = {}
@@ -145,7 +145,8 @@ def verify_metadata(directory, kind, sha, version):
         if len(records) != 1:
             raise ValueError('Missing unique Windows build metadata')
         info = json.loads(records[0].read_text())
-        valid = info['source_sha'] == sha and info['package_version'] == version and info['package_mode'] == 'managed'
+        valid = (info.get('source_sha') == sha and info.get('package_version') == version
+                 and info.get('package_mode') == 'managed' and info.get('streaming_backend') == 'sunshine')
     elif kind == 'ios':
         info = json.loads((directory / 'build-info.json').read_text())
         valid = (info['source_commit'] == sha and info['test_lan_direct'] is False
@@ -154,15 +155,15 @@ def verify_metadata(directory, kind, sha, version):
         file = 'build-manifest.txt' if kind == 'unix' else 'BUILD-INFO.txt'
         info = dict(line.split('=', 1) for line in (directory / file).read_text().splitlines() if '=' in line)
         if kind == 'unix':
-            valid = (info.get('source') == sha and info.get('package_mode') == 'managed'
-                     and info.get('version') == version)
+            valid = (info.get('source') == sha and info.get('version') == version
+                     and info.get('package_mode') == 'managed' and info.get('streaming_backend') == 'sunshine')
         else:
             badging = (directory / 'manifest-badging.txt').read_text()
             package = re.search(r"^package: .*\bversionName='([^']+)'", badging, re.M)
             valid = (info.get('commit') == sha and info.get('test_lan_direct') == 'false'
                      and package is not None and package[1] == version)
     if not valid:
-        raise ValueError(f'Wrong source revision or test-only capability in {kind} candidate')
+        raise ValueError(f'Wrong source revision, package version, or capabilities in {kind} candidate')
 
 
 def verify_checksums(directory):

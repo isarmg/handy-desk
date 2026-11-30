@@ -178,9 +178,6 @@ jobs:
       - name: Validate and package unsigned preview
         run: |
           python3 .github/scripts/package-gpui-ios.py apps/mobile/target/aarch64-apple-ios/release/xscc-mobile dist-gpui-ios ${{ matrix.package_flags }}
-          if [ "${{ matrix.mode }}" = TEST-IP-direct ]; then
-            cat dist-gpui-ios/TEST-ONLY.txt >> "$GITHUB_STEP_SUMMARY"
-          fi
           cp apps/mobile/README.md dist-gpui-ios/README.md
           echo 'Native GPUI preview with VideoToolbox for supported H.264 and HEVC streams, software video fallback, and direct control or view-only. The remote input field supports user-initiated text paste through the UIKit edit menu. Foreground audio is opt-in, and clipboard synchronization and microphone are disabled. Unsigned IPA requires your own signing and provisioning. Physical-device playback, performance, keyboard and touch input, and audio remain to be verified.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

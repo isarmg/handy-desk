@@ -104,16 +104,5 @@ if [[ $target == x86_64-unknown-linux-gnu ]]; then
         grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing upload tests: $filter" >&2; exit 1; }
     done
 fi
-# Exercise both modes on each native role without doubling release builds.
-cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features,test-lan-direct" --target "$target"
-lan_tests=(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features,test-lan-direct" --target "$target" test_lan::)
-listing=$("${lan_tests[@]}" -- --list)
-grep -Eq '^test_lan::[^ ]+: test$' <<< "$listing" || { echo 'No test-only LAN regression tests matched' >&2; exit 1; }
-"${lan_tests[@]}"
-case "${XSCC_PACKAGE_MODE:-managed}" in
-    managed) ;;
-    test-lan-direct) features+=,test-lan-direct ;;
-    *) echo 'Invalid package mode' >&2; exit 2 ;;
-esac
 cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin xscc-desktop --target "$target"
 python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/xscc-desktop"

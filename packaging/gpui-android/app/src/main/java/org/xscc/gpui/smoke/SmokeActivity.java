@@ -14,7 +14,7 @@ public final class SmokeActivity extends AndroidImeBridge {
 
     @Override
     protected void prepareRenderSurface(SurfaceView surface) {
-        if ("management".equals(BuildConfig.FLAVOR) || "landirect".equals(BuildConfig.FLAVOR)) {
+        if ("management".equals(BuildConfig.FLAVOR)) {
             RemoteVideoLayer.prepareOverlay(surface);
         }
     }
@@ -46,7 +46,7 @@ public final class SmokeActivity extends AndroidImeBridge {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if ("management".equals(BuildConfig.FLAVOR) || "landirect".equals(BuildConfig.FLAVOR)) {
+        if ("management".equals(BuildConfig.FLAVOR)) {
             setVolumeControlStream(AudioManager.STREAM_MUSIC);
         }
     }

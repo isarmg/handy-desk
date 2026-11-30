@@ -2,14 +2,13 @@
 
 ## Scope
 
-Native Linux x86_64, Wayland desktop sessions only. Controller and foreground host
-use the existing managed session transport, codec and portal backends. This is not
-an unattended host installer; no system service, root access, device permissions
-or compositor policy is changed. Keep the host application open.
+The Linux x86_64 package runs in a logged-in Wayland desktop session. Sunshine
+provides capture, encoding, audio and input on the host. The controller uses
+Moonlight for XSCC desktop sessions. Keep the host application open.
 
 The default desktop build includes controller and host mode. Open 被控设置 from
 the controller to launch host mode, or run `./launch.sh --host` after packaging.
-Sign in to each role you use. The application uses CPU-backed BGRA presentation.
+Sign in to each role you use. [Authorized direct connections](../testing/lan-direct.md)
 
 ## Build and package
 
@@ -42,39 +41,28 @@ workflow lists the native build dependencies for the capture engine.
 
 ## Runtime requirements and remaining acceptance
 
-- Start `launch.sh` as the logged-in desktop user. Do not use sudo. The launcher
-  rejects root and a missing Wayland session indicator; it does not prove the
-  compositor or portal is reachable.
-- Host capture requires PipeWire, its GStreamer integration, session D-Bus and
-  a matching xdg-desktop-portal backend supporting ScreenCast/RemoteDesktop.
-  Portal consent remains mandatory. Cancellation must not grant capture/input.
-- Foreground input uses the portal RemoteDesktop session. The legacy `--server`
-  path selects uinput helpers and is outside this package's supported scope.
-- Linux host audio starts the existing `_pa` listener in a dedicated thread at
-  GPUI host initialization, so native capture can feed the existing audio service.
-  It serves the audio service using a PulseAudio monitor source. Playback also
-  uses PulseAudio; PipeWire desktops need PulseAudio compatibility (`pipewire-pulse`).
-  Missing devices and listener errors use the existing backend logging. Thread
-  creation errors are returned to initialization. No audio device is opened until
-  an audio client connects. Existing live listeners are not replaced.
-- Each role uses a private device identity for the signed-in account. No system-level
-  lifecycle or automatic login-screen startup is provided for this package.
-- Hardware codec availability is runtime-probed, not inferred from model names.
-  A successful build does not validate a driver, actual encoder/decoder or display.
-- Existing GPUI limitations include no remote cursor callbacks in its session
-  handler and clipboard integration remaining disabled; do not promise these.
+- Start `launch.sh` as the logged-in desktop user. Keep the `sunshine/` directory
+  beside `xscc-desktop` so the host can find the bundled engine and its shaders.
+- Sunshine selects a capture backend available to the Wayland session. For
+  portal-based capture, use PipeWire, session D-Bus and a matching
+  xdg-desktop-portal ScreenCast backend. Approve screen sharing when prompted.
+- Sunshine uses virtual input devices for remote keyboard and pointer input. The
+  package includes `sunshine/60-sunshine.rules` for the host's udev configuration.
+- Capture and playback use PulseAudio-compatible audio. On PipeWire desktops,
+  use `pipewire-pulse` and verify that the appropriate audio device is available.
+- Each role uses a private device identity for its signed-in account. The host
+  runs for the duration of the foreground application.
+- Hardware codec availability is probed at runtime. Verify the actual capture,
+  encoder and controller decoder on the machines you plan to use.
 
-On physical Linux desktops, accept both controller and foreground host: connect
-and reconnect; approve and cancel portal permission; switch displays; verify
-scaled pointer coordinates; test non-US keyboard layout, held modifiers and focus
-loss; play/capture audio; close the host and verify disconnect. Test both supported
-GNOME/KDE portal implementations available to the deployment rather than treating
-one compositor as proof for another. Verify the package's `ldd` output has no
-missing libraries before launch. Do not add blanket permissions to make a test pass.
+On physical Linux desktops, connect and reconnect, approve and cancel portal
+permission when the portal is used, and verify scaled pointer coordinates, non-US
+keyboard input, held-key release on focus loss, audio capture and playback. Close
+the host and confirm the controller disconnects. Test each compositor you deploy.
+In the extracted package, check native dependencies with `ldd ./xscc-desktop`
+and `ldd ./sunshine/sunshine`.
 
 ## Validation boundary
 
-Native CI compiles and tests the desktop feature set and checks the combined package. Local library tests and archive checks can run without a compositor;
-they do not establish a working Wayland capture or input session. The Linux audio
-listener hook is limited to `gpui-host`; other GPUI platforms retain their own
-native startup and permission paths.
+Native CI compiles and tests the desktop feature set and checks the combined
+package. Wayland capture, input and audio require the physical-device tests above.

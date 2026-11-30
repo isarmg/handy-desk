@@ -89,21 +89,13 @@ impl Connection {
         let target_name = expected_name.clone();
         #[cfg(feature = "managed")]
         let permit = self.managed_permit.clone();
-        #[cfg(all(feature = "managed", feature = "test-lan-direct"))]
-        let test_lan = self.test_lan;
         #[cfg(all(target_os = "macos", feature = "gpui-host"))]
         let connection_id = self.inner.id();
         let result = tokio::task::spawn_blocking(move || -> ResultType<()> {
             let authorize = || -> ResultType<()> {
                 #[cfg(feature = "managed")]
-                {
-                    #[cfg(feature = "test-lan-direct")]
-                    let valid = test_lan || crate::management::permits_host(permit.as_ref());
-                    #[cfg(not(feature = "test-lan-direct"))]
-                    let valid = crate::management::permits_host(permit.as_ref());
-                    if !valid {
-                        bail!("Session authorization expired");
-                    }
+                if !crate::management::permits_host(permit.as_ref()) {
+                    bail!("Session authorization expired");
                 }
                 #[cfg(all(target_os = "macos", feature = "gpui-host"))]
                 if !super::macos_virtual_display::remote_is_connected(connection_id) {
@@ -250,18 +242,10 @@ impl Connection {
         }
         #[cfg(feature = "managed")]
         let permit = self.managed_permit.clone();
-        #[cfg(all(feature = "managed", feature = "test-lan-direct"))]
-        let test_lan = self.test_lan;
         let result = tokio::task::spawn_blocking(move || -> ResultType<()> {
             #[cfg(feature = "managed")]
-            {
-                #[cfg(feature = "test-lan-direct")]
-                let valid = test_lan || crate::management::permits_host(permit.as_ref());
-                #[cfg(not(feature = "test-lan-direct"))]
-                let valid = crate::management::permits_host(permit.as_ref());
-                if !valid {
-                    bail!("Session authorization expired");
-                }
+            if !crate::management::permits_host(permit.as_ref()) {
+                bail!("Session authorization expired");
             }
             if !crate::platform::is_installed()
                 || !virtual_display_manager::is_virtual_display_supported()
@@ -362,22 +346,13 @@ impl Connection {
                 Ok(config) => {
                     #[cfg(feature = "managed")]
                     let permit = self.managed_permit.clone();
-                    #[cfg(all(feature = "managed", feature = "test-lan-direct"))]
-                    let test_lan = self.test_lan;
                     #[cfg(target_os = "macos")]
                     let connection_id = self.inner.id();
                     match tokio::task::spawn_blocking(move || -> ResultType<_> {
                         let authorize = || -> ResultType<()> {
                             #[cfg(feature = "managed")]
-                            {
-                                #[cfg(feature = "test-lan-direct")]
-                                let valid =
-                                    test_lan || crate::management::permits_host(permit.as_ref());
-                                #[cfg(not(feature = "test-lan-direct"))]
-                                let valid = crate::management::permits_host(permit.as_ref());
-                                if !valid {
-                                    bail!("Session authorization expired");
-                                }
+                            if !crate::management::permits_host(permit.as_ref()) {
+                                bail!("Session authorization expired");
                             }
                             #[cfg(target_os = "macos")]
                             if !super::macos_virtual_display::remote_is_connected(connection_id) {

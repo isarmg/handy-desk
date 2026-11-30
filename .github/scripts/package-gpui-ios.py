@@ -8,10 +8,9 @@ import plistlib
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import zipfile
-from gpui_mobile_test_gate import verify_test_capability, WARNING
+from gpui_mobile_test_gate import reject_unauthenticated_artifact
 
 
 def command(*args):
@@ -70,17 +69,12 @@ def preview_capabilities(view_only, playback_preview=False):
     }
 
 
-def package(binary, output, view_only=False, playback_preview=False, test_lan_direct=False):
+def package(binary, output, view_only=False, playback_preview=False):
     require(binary.is_file(), 'Missing built device executable')
-    require(not test_lan_direct or playback_preview, 'Test IP mode requires interactive playback')
-    verify_test_capability(binary.read_bytes(), test_lan_direct)
+    reject_unauthenticated_artifact(binary.read_bytes())
     template = Path(__file__).resolve().parents[2] / 'packaging/gpui-ios/Info.plist'
     info = plistlib.loads(template.read_bytes())
     validate_metadata(info)
-    if test_lan_direct:
-        info['CFBundleIdentifier'] = 'org.sarmg.xscc.gpui.testdirect'
-        info['CFBundleDisplayName'] = 'XSCC TEST IP'
-        info['NSLocalNetworkUsageDescription'] = '仅限测试：通过 IP 连接你明确启用测试监听的主机，无身份认证；局域网连接需系统授权。'
     build = validate_binary(binary)
     sha = os.environ.get('GITHUB_SHA') or command('git', 'rev-parse', 'HEAD')
     require(re.fullmatch('[0-9a-f]{40}', sha), 'Invalid source revision')
@@ -88,12 +82,8 @@ def package(binary, output, view_only=False, playback_preview=False, test_lan_di
     package_version = os.environ.get('PACKAGE_VERSION', info['CFBundleShortVersionString'])
     info['CFBundleShortVersionString'] = bundle_short_version(package_version)
     mode = 'interactive-playback-preview' if playback_preview else ('view-only' if view_only else 'management')
-    if test_lan_direct:
-        mode = 'TEST-IP-direct'
     name = f'xscc-gpui-{mode}-{sha[:12]}-ios26-arm64-unsigned.ipa'
     output.mkdir(parents=True, exist_ok=True)
-    if test_lan_direct:
-        (output / 'TEST-ONLY.txt').write_text(WARNING + '\n')
     ipa = (output / name).resolve()
     with tempfile.TemporaryDirectory(prefix='xscc-gpui-ios-') as temporary:
         payload = Path(temporary) / 'Payload'
@@ -129,9 +119,7 @@ def package(binary, output, view_only=False, playback_preview=False, test_lan_di
                   if view_only else 'GPUI management preview: binding and authorized host list; no video session'),
         'declared_capabilities': preview_capabilities(view_only, playback_preview),
         'audio_default_enabled': bool(playback_preview),
-        'test_lan_direct': test_lan_direct,
-        'test_ip_scope': 'any-reachable-ipv4-or-ipv6' if test_lan_direct else None,
-        'test_warning': WARNING if test_lan_direct else None,
+        'test_lan_direct': False,
         'signing': 'UNSIGNED: requires your own matching provisioning and app signature before installation',
         'verified': ['ARM64 device executable', 'minimum iOS 26.0', 'system dynamic dependencies', 'Payload layout'],
         'not_verified': ['physical-device launch', 'management interaction on device', 'authorized remote connection and first video frame', 'physical-device touch delivery and gestures', 'physical-device software-keyboard input', 'physical-device audio playback, interruptions and route changes', 'signing and provisioning'],
@@ -148,6 +136,5 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--view-only', action='store_true')
     mode.add_argument('--playback-preview', action='store_true')
-    parser.add_argument('--test-lan-direct', action='store_true')
     args = parser.parse_args()
-    package(args.binary, args.output, args.view_only, args.playback_preview, args.test_lan_direct)
+    package(args.binary, args.output, args.view_only, args.playback_preview)

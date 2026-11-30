@@ -1,7 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$' -or
-    ($env:PACKAGE_VERSION -notmatch '-beta\.' -and $env:XSCC_PACKAGE_MODE -ne 'managed')) {
+if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
     throw 'Invalid candidate version'
 }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -53,11 +52,9 @@ Copy-Item "$root/crates/native-ui/assets/fonts/OFL.txt" (Join-Path $payload 'MAP
 Copy-Item "$root/packaging/gpui-windows/README.txt" (Join-Path $payload 'README.txt')
 & "$PSScriptRoot/prepare-gpui-virtual-display.ps1" -PayloadDirectory $payload
 & "$PSScriptRoot/prepare-gpui-vdd.ps1" -PayloadDirectory $payload
-if ($env:XSCC_PACKAGE_MODE -eq 'test-lan-direct') {
-    Get-Content (Join-Path $payload 'TEST-ONLY.txt') | Add-Content (Join-Path $payload 'README.txt')
-}
 $metadata = [ordered]@{
-    package_mode = if ($env:XSCC_PACKAGE_MODE) { $env:XSCC_PACKAGE_MODE } else { 'managed' }
+    package_mode = 'managed'
+    streaming_backend = 'sunshine'
     package_version = $env:PACKAGE_VERSION
     rust_profile = $profile
     source_sha = $env:SOURCE_SHA
@@ -83,9 +80,6 @@ if ((Get-AuthenticodeSignature $installer).Status -ne 'NotSigned') {
 Compress-Archive -Path $payload -DestinationPath (Join-Path $out "$stem-files.zip") -Force
 foreach ($file in @('build-info.json', 'build-capabilities.json', 'README.txt', 'dependencies.txt')) {
     Copy-Item (Join-Path $payload $file) (Join-Path $out "$stem-$file")
-}
-if ($env:XSCC_PACKAGE_MODE -eq 'test-lan-direct') {
-    Copy-Item (Join-Path $payload 'TEST-ONLY.txt') (Join-Path $out "$stem-TEST-ONLY.txt")
 }
 $checksums = "$stem-SHA256SUMS.txt"
 Get-ChildItem $out -File | Where-Object Name -ne $checksums | Sort-Object Name | ForEach-Object {

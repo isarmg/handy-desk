@@ -75,8 +75,6 @@ pub struct ConnectionMeta {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(crate) media_registration: Option<xscc_session_transport::host::Registration>,
 
-    #[cfg(feature = "test-lan-direct")]
-    pub(crate) test_lan: bool,
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
     #[cfg(all(
@@ -179,16 +177,10 @@ pub async fn create_tcp_connection(
     ))]
     let meta = {
         let mut meta = meta;
-        #[cfg(feature = "test-lan-direct")]
-        let requires_managed = !meta.test_lan;
-        #[cfg(not(feature = "test-lan-direct"))]
-        let requires_managed = true;
-        if requires_managed {
-            meta.managed_permit = tokio::select! {
-                result = crate::management::accept(&mut stream, &signing_public) => result?,
-                _ = unauthorized.evicted() => bail!("Unauthenticated connection evicted"),
-            };
-        }
+        meta.managed_permit = tokio::select! {
+            result = crate::management::accept(&mut stream, &signing_public) => result?,
+            _ = unauthorized.evicted() => bail!("Unauthenticated connection evicted"),
+        };
         stream.set_max_packet_length(MAX_UNAUTHORIZED_MESSAGE);
         meta
     };
@@ -419,19 +411,6 @@ pub fn check_zombie() {
 /// * `is_server` - Whether the current client is definitely the server.
 /// If true, the server will be started.
 /// Otherwise, client will check if there's already a server and start one if not.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-#[tokio::main]
-pub async fn start_server(_is_server: bool) {
-    crate::DirectServer::start_all().await;
-}
-
-/// Start the host server that allows the remote peer to control the current machine.
-///
-/// # Arguments
-///
-/// * `is_server` - Whether the current client is definitely the server.
-/// If true, the server will be started.
-/// Otherwise, client will check if there's already a server and start one if not.
 /// * `no_server` - If `is_server` is false, whether to start a server if not found.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main]
@@ -460,25 +439,6 @@ pub async fn start_server(is_server: bool, no_server: bool) {
                 std::process::exit(-1);
             }
         });
-        // Warm the DRM availability cache before any client connects, so the first connection does
-        // not race a cold `_drm` probe and ship an empty display list ("No displays" + retry).
-        // Session identification is retried inside warm_availability because logind may not
-        // have identified the Wayland session yet during boot.
-        #[cfg(all(target_os = "linux", feature = "drm"))]
-        if let Err(err) = std::thread::Builder::new()
-            .name("drm-warm".into())
-            .spawn(drm_capturer::warm_availability)
-        {
-            // Same reason as the root service's startup threads: `thread::spawn` panics on EAGAIN
-            // and that would abort `start_server`. Skipping the warm costs the first session the
-            // cold probe, which is what happened before the warm existed.
-            log::warn!("drm: could not spawn the availability warm ({err}); skipping it");
-        }
-        input_service::fix_key_down_timeout_loop();
-        #[cfg(target_os = "linux")]
-        if input_service::wayland_use_uinput() {
-            allow_err!(input_service::setup_uinput(0, 1920, 0, 1080).await);
-        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         wait_initial_config_sync().await;
         #[cfg(target_os = "windows")]
@@ -499,7 +459,10 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         }
         #[cfg(feature = "managed")]
         crate::management::start().await;
+        #[cfg(feature = "gpui-host")]
         crate::DirectServer::start_all().await;
+        #[cfg(not(feature = "gpui-host"))]
+        std::future::pending::<()>().await;
     } else {
         match crate::ipc::connect(1000, "").await {
             Ok(mut conn) => {

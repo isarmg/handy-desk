@@ -264,11 +264,10 @@ jobs:
           FEATURES=()
           if [ "$FLAVOR" != smoke ]; then
             FEATURES=(--no-default-features --features mobile-management,mobile-session)
-            if [ "$FLAVOR" = landirect ]; then FEATURES=(--no-default-features --features mobile-management,mobile-session,test-lan-direct); fi
             if [ "$XSCC_TEST_UNCAPPED_STREAM" = true ]; then FEATURES+=(--features test-uncapped-stream); fi
             cargo tree --locked --target aarch64-linux-android "${FEATURES[@]}" --edges normal --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/management-dependencies.txt"
             python3 - "$RUNNER_TEMP/management-dependencies.txt" <<'PY'
-          import os, sys
+          import sys
           graph = {}
           for line in open(sys.argv[1]):
               package, features = line.rstrip().split('|', 1)
@@ -278,7 +277,6 @@ jobs:
           assert not ({'flutter_rust_bridge', 'flutter_rust_bridge_macros', 'dart-sys', 'enigo', 'clipboard', 'hwcodec'} & graph.keys()), "Unexpected Flutter/host/FFmpeg dependency"
           assert {'gpui-mobile-session', 'managed', 'mediacodec'} <= graph['rustdesk'], "Missing managed mobile MediaCodec boundary"
           assert not ({'default', 'flutter', 'gpui-host', 'hwcodec', 'vram', 'drm', 'screencapturekit'} & graph['rustdesk']), "Unexpected root capabilities"
-          assert ('test-lan-direct' in graph['rustdesk']) == (os.environ['FLAVOR'] == 'landirect'), "Test-only capability mismatch"
           assert 'mediacodec' in graph['scrap'], "Missing native Android hardware decoder"
           assert not ({'capture', 'wayland', 'drm', 'hwcodec', 'vram', 'quartz', 'x11'} & graph['scrap']), "Unexpected scrap capture/FFmpeg capability"
           PY
@@ -383,9 +381,7 @@ jobs:
           "$TOOLS/aapt" dump badging "$APK" | tee dist/gpui-android/manifest-badging.txt
           "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml > dist/gpui-android/manifest-tree.txt
           grep -q "launchable-activity: name='org.xscc.gpui.smoke.SmokeActivity'" dist/gpui-android/manifest-badging.txt
-          test_args=()
-          if [ "$FLAVOR" = landirect ]; then test_args+=(--test-lan-direct); fi
-          python3 .github/scripts/verify-gpui-android-apk.py "$APK" --expected-package "$APPLICATION_ID" --expected-library "$NATIVE_LIBRARY" --permission-mode "$PERMISSION_MODE" "${test_args[@]}" --badging dist/gpui-android/manifest-badging.txt --manifest-tree dist/gpui-android/manifest-tree.txt | tee dist/gpui-android/native-validation.txt
+          python3 .github/scripts/verify-gpui-android-apk.py "$APK" --expected-package "$APPLICATION_ID" --expected-library "$NATIVE_LIBRARY" --permission-mode "$PERMISSION_MODE" --badging dist/gpui-android/manifest-badging.txt --manifest-tree dist/gpui-android/manifest-tree.txt | tee dist/gpui-android/native-validation.txt
           unzip -p "$APK" "lib/arm64-v8a/lib$NATIVE_LIBRARY.so" > "$RUNNER_TEMP/gpui-smoke.so"
           python3 .github/scripts/check-stream-diagnostics.py "$RUNNER_TEMP/gpui-smoke.so" --profile "$XSCC_RUST_PROFILE" --role "$FLAVOR"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" --dynamic --defined-only "$RUNNER_TEMP/gpui-smoke.so" > "$RUNNER_TEMP/gpui-symbols.txt"
@@ -413,13 +409,7 @@ jobs:
             printf 'session=software-video-pointer-keyboard-audio-preview\ninput_modes=direct-control,view-only\nkeyboard=true\nkeyboard_scope=software-keyboard-text-and-control-keys\nfull_hardware_keyboard=false\nhardware_control_compatibility=unmodified-nonrepeating-enter-tab\nwayland_non_ascii=rejected\naudio=true\naudio_default_enabled=true\naudio_mode=foreground-playback-default-on-with-session-mute\nmicrophone=false\nclipboard=false\nlocal_field_paste=explicit-foreground-text-only\nfirst_frame_test=not-run\nkeyboard_device_test=not-run\naudio_device_test=not-run\n' >> dist/gpui-android/BUILD-INFO.txt
             cp "$RUNNER_TEMP/management-dependencies.txt" dist/gpui-android/
           fi
-          if [ "$FLAVOR" = landirect ]; then
-            python3 -c "import sys; sys.path.insert(0, '.github/scripts'); from gpui_mobile_test_gate import WARNING; print(WARNING)" > dist/gpui-android/TEST-ONLY.txt
-            printf 'test_lan_direct=true\nidentity_authentication=false\nhost_test_opt_in_required=true\ntest_ip_scope=any-reachable-ipv4-or-ipv6\n' >> dist/gpui-android/BUILD-INFO.txt
-            mv "$candidate_apk" "dist/gpui-android/xscc-gpui-android-arm64-TEST-IP-direct-${GITHUB_SHA:0:12}$profile_suffix.apk"
-          else
-            printf 'test_lan_direct=false\n' >> dist/gpui-android/BUILD-INFO.txt
-          fi
+          printf 'test_lan_direct=false\n' >> dist/gpui-android/BUILD-INFO.txt
           (cd dist/gpui-android && sha256sum *.apk Cargo.lock > SHA256SUMS)
 
       - name: Collect failed DEX privacy diagnostics (no installable APK)

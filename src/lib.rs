@@ -52,15 +52,6 @@ pub mod gpui_management;
     )
 ))]
 pub mod gpui_session;
-#[cfg(all(
-    feature = "test-lan-direct",
-    any(
-        feature = "gpui-mobile-session",
-        not(any(target_os = "android", target_os = "ios"))
-    )
-))]
-mod test_lan;
-
 mod client;
 pub(crate) use xscc_session_transport as session_transport;
 

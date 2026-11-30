@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def bundle_info(version):
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-beta\.(\d+))?", version)
-    if not match or (match[2] is None and os.environ.get("XSCC_PACKAGE_MODE", "managed") != "managed"):
-        raise ValueError("Expected a managed release version or a beta version for test-only packages")
+    if not match:
+        raise ValueError("Expected version major.minor.patch or major.minor.patch-beta.revision")
     name = "XSCC"
     info = {
         "CFBundleDevelopmentRegion": "en",

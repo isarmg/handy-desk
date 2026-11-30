@@ -4,23 +4,6 @@ use std::sync::OnceLock;
 
 static HOST_ROLE: OnceLock<bool> = OnceLock::new();
 
-pub fn test_lan_direct_compiled() -> bool {
-    cfg!(feature = "test-lan-direct")
-}
-
-#[cfg(all(
-    target_os = "windows",
-    feature = "gpui-host",
-    feature = "test-lan-direct"
-))]
-mod test_direct;
-#[cfg(all(
-    target_os = "windows",
-    feature = "gpui-host",
-    feature = "test-lan-direct"
-))]
-pub use test_direct::{guard_test_direct_child, test_direct_addresses};
-
 pub fn is_host() -> bool {
     HOST_ROLE.get().copied().unwrap_or(false)
 }
@@ -170,24 +153,6 @@ pub fn handle_background_command() -> bool {
     let Some(argument) = std::env::args().nth(1) else {
         return false;
     };
-    #[cfg(all(feature = "test-lan-direct", feature = "gpui-host"))]
-    if argument == "--test-lan-host" || argument == "--test-lan-host-ui" {
-        #[cfg(windows)]
-        if argument == "--test-lan-host" {
-            crate::platform::windows::alloc_console();
-        }
-        let result = (|| -> hbb_common::ResultType<()> {
-            prepare(true, true).map_err(hbb_common::anyhow::Error::msg)?;
-            let address = crate::test_lan::configured_bind()?;
-            hbb_common::init_log(false, "test-lan-host");
-            crate::test_lan::run_host(address)
-        })();
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-        return true;
-    }
     if !matches!(
         argument.as_str(),
         "--server" | "--service" | "--install-service-only" | "--uninstall-service-only"
