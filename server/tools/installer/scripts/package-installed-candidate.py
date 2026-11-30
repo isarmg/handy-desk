@@ -31,7 +31,7 @@ TARGET = 'x86_64-unknown-linux-gnu'
 # Enable another product only after reviewing its staging/notices/companions.
 # Stager, config sample, exact Cargo version path, original package README.
 PRODUCTS = {
-    'xscs': ('scripts/package-release.py', 'config/config.json.example',
+    'handy-desk-server': ('scripts/package-release.py', 'config/config.json.example',
              ('workspace', 'package', 'version'), 'docs/server-release-readme.md'),
     'xsos': ('scripts/package-server-release.py', 'config/xsos.json.example',
              ('workspace', 'package', 'version'), 'docs/server-release-readme.md'),

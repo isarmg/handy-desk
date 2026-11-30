@@ -86,14 +86,14 @@ $sdkRoot = Join-Path $packages ('Microsoft.Windows.SDK.CPP.' + $kitVersion + '/c
 $vsRoot = [IO.Path]::GetFullPath((Join-Path (Split-Path $msbuild -Parent) '../../../..'))
 $vcVersionFile = Join-Path $vsRoot 'VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt'
 $vcVersion = (Get-Content -LiteralPath $vcVersionFile -Raw).Trim()
-$env:XSCC_DRIVER_WDK_INCLUDE = Join-Path $wdkRoot 'Include'
-$env:XSCC_DRIVER_SDK_INCLUDE = Join-Path $sdkRoot ("Include/" + $kitLayoutVersion)
-$env:XSCC_DRIVER_CRT_INCLUDE = Join-Path $vsRoot ("VC/Tools/MSVC/" + $vcVersion + "/include")
+$env:DRIVER_WDK_INCLUDE = Join-Path $wdkRoot 'Include'
+$env:DRIVER_SDK_INCLUDE = Join-Path $sdkRoot ("Include/" + $kitLayoutVersion)
+$env:DRIVER_CRT_INCLUDE = Join-Path $vsRoot ("VC/Tools/MSVC/" + $vcVersion + "/include")
 $env:LIBCLANG_PATH = Join-Path $env:ProgramFiles 'LLVM/bin'
 foreach ($header in @(
-    (Join-Path $env:XSCC_DRIVER_WDK_INCLUDE 'wdf/umdf/2.25/wdf.h'),
-    (Join-Path $env:XSCC_DRIVER_SDK_INCLUDE 'um/Windows.h'),
-    (Join-Path $env:XSCC_DRIVER_CRT_INCLUDE 'vcruntime.h'),
+    (Join-Path $env:DRIVER_WDK_INCLUDE 'wdf/umdf/2.25/wdf.h'),
+    (Join-Path $env:DRIVER_SDK_INCLUDE 'um/Windows.h'),
+    (Join-Path $env:DRIVER_CRT_INCLUDE 'vcruntime.h'),
     (Join-Path $env:LIBCLANG_PATH 'libclang.dll')
 )) {
     if (-not (Test-Path -LiteralPath $header -PathType Leaf)) { throw ("Required driver build input is missing: " + $header) }
@@ -118,7 +118,7 @@ if ($nativeLibraries.Count -ne 1) {
     throw 'Rust did not report its native library dependencies'
 }
 # The Universal WDK project uses OneCoreUAP for Windows APIs and selects the CRT via /MD.
-$env:XsccRustNativeLibraries = (($nativeLibraries[0].Matches[0].Groups[1].Value.Trim() -split '\s+') |
+$env:DriverRustNativeLibraries = (($nativeLibraries[0].Matches[0].Groups[1].Value.Trim() -split '\s+') |
     Where-Object { $_ -like '*.lib' -and $_ -ine 'kernel32.lib' }) -join ';'
 $rustLibrary = Join-Path $targetDirectory "$target/release/virtual_display_driver.lib"
 if (-not (Test-Path -LiteralPath $rustLibrary -PathType Leaf)) {
@@ -131,9 +131,9 @@ Invoke-LoggedTool $msbuild @(
     (Join-Path $driverRoot 'MttVDD.vcxproj'), '/nologo', '/m', '/t:Build', '/v:normal',
     '/p:Configuration=Release', '/p:Platform=x64', '/p:SignMode=Off',
     '/p:ApiValidator_Enable=true', '/p:SkipPackageVerification=false',
-    ("/p:XsccPackagesRoot=" + $packages + "/"),
-    ("/p:XsccBuildRoot=" + $buildRoot + "/"),
-    ("/p:XsccRustLibrary=" + $rustLibrary)
+    ("/p:DriverPackagesRoot=" + $packages + "/"),
+    ("/p:DriverBuildRoot=" + $buildRoot + "/"),
+    ("/p:DriverRustLibrary=" + $rustLibrary)
 ) $buildLog
 if ((Get-Content -LiteralPath $buildLog -Raw) -notmatch '(?m)VIRTUAL_DISPLAY_DRIVER_API_VALIDATION=passed') {
     throw 'The driver build did not confirm successful API validation'

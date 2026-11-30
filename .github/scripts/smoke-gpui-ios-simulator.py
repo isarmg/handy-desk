@@ -82,7 +82,7 @@ def launch_app(udid, bundle_id, phase, output, report):
                          for suffix in ('.stdout.log', '.stderr.log'))
         # Only retry a first launch with no PID or app output, never an app failure.
         if (phase != 'first-launch' or re.search(r':\s*\d+\s*$', partial, re.MULTILINE)
-                or 'XSCC_GPUI_' in partial or app_output):
+                or 'NATIVE_APP_' in partial or app_output):
             raise
         report['first_attempt_timed_out'] = True
         report['retried'] = True
@@ -105,7 +105,7 @@ def smoke(binary, output, text_input_binary=None):
             raise ValueError('Expected ARM64 simulator executable')
         template = Path(__file__).resolve().parents[2] / 'packaging/gpui-ios/Info.plist'
         info = simulator_metadata(plistlib.loads(template.read_bytes()))
-        app = output / 'XSCCSimulator.app'
+        app = output / 'HandyDeskSimulator.app'
         app.mkdir()
         shutil.copy2(binary, app / info['CFBundleExecutable'])
         (app / 'Info.plist').write_bytes(plistlib.dumps(info))
@@ -115,7 +115,7 @@ def smoke(binary, output, text_input_binary=None):
         types = json.loads(run('xcrun', 'simctl', 'list', 'devicetypes', '-j'))['devicetypes']
         iphones = [d for d in types if d['name'].startswith('iPhone')]
         device = next((d for d in iphones if d['name'] == 'iPhone 16'), iphones[-1])
-        udid = run('xcrun', 'simctl', 'create', 'XSCC management smoke', device['identifier'], runtime)
+        udid = run('xcrun', 'simctl', 'create', 'Handy Desk management smoke', device['identifier'], runtime)
         report.update(runtime=runtime, device=device['name'], udid=udid)
         run('xcrun', 'simctl', 'boot', udid)
         run('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout=600)
@@ -128,7 +128,7 @@ def smoke(binary, output, text_input_binary=None):
             run('xcrun', 'simctl', 'io', udid, 'screenshot', str(output / (phase + '.png')))
             os.kill(pid, 0)
             stderr = (output / (log_prefix + '.stderr.log')).read_text()
-            for marker in ('XSCC_GPUI_LAUNCH_CALLBACK_REACHED', 'XSCC_GPUI_WINDOW_CREATED'):
+            for marker in ('NATIVE_APP_LAUNCH_CALLBACK_REACHED', 'NATIVE_APP_WINDOW_CREATED'):
                 if marker not in stderr:
                     raise ValueError(f'{phase}: missing lifecycle marker {marker}')
             report[phase] = {'pid': pid, 'alive_after_seconds': 8, 'screenshot': phase + '.png',
@@ -159,7 +159,7 @@ def smoke(binary, output, text_input_binary=None):
         if udid:
             for args in [('io', udid, 'screenshot', str(output / 'final-state.png')),
                          ('spawn', udid, 'log', 'show', '--last', '15m', '--style', 'compact',
-                          '--predicate', 'process == "xscc-mobile" OR process == "SpringBoard" OR process == "backboardd" OR process == "launchd_sim"'),
+                          '--predicate', 'process == "handy-desk-mobile" OR process == "SpringBoard" OR process == "backboardd" OR process == "launchd_sim"'),
                          ('shutdown', udid), ('delete', udid)]:
                 try:
                     text = run('xcrun', 'simctl', *args)
@@ -174,7 +174,7 @@ def smoke(binary, output, text_input_binary=None):
             report['result'] = 'failed_temporary_simulator_cleanup'
         (output / 'smoke-result.json').write_text(json.dumps(report, indent=2) + '\n')
         # Only diagnostics/screenshots are artifacts, never a simulator installation package.
-        shutil.rmtree(output / 'XSCCSimulator.app', ignore_errors=True)
+        shutil.rmtree(output / 'HandyDeskSimulator.app', ignore_errors=True)
         if 'delete' in cleanup_errors:
             raise RuntimeError('Could not delete the temporary simulator: ' + udid)
 

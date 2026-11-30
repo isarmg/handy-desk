@@ -1,6 +1,8 @@
 use crate::error::{AppError, AppResult};
+use device_management_protocol::{
+    Backend, Capabilities, DiagnosticSnapshot, HostAddress, InstanceRole,
+};
 use serde::{Deserialize, Serialize};
-use xscs_protocol::{Backend, Capabilities, DiagnosticSnapshot, HostAddress, InstanceRole};
 
 #[derive(Debug, Serialize)]
 pub struct DeviceView {

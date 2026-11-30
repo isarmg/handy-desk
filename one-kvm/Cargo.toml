@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["SilentWind"]
 description = "XSCC bare-metal Web KVM host for Linux and Windows"
 license = "AGPL-3.0-only"
-repository = "https://github.com/isarmg/xscc"
+repository = "https://github.com/isarmg/handy-desk"
 keywords = ["kvm", "ipkvm", "remote-management", "embedded"]
 categories = ["embedded", "network-programming"]
 
@@ -83,13 +83,13 @@ desktop = [
     "dep:one-kvm-management",
     "dep:base",
     "dep:hbb_common",
-    "dep:xscc-session-transport",
+    "dep:session-transport",
     "dep:url",
 ]
 [dependencies]
 base = { path = "../libs/base", optional = true }
 hbb_common = { path = "../libs/hbb_common", optional = true }
-xscc-session-transport = { path = "../crates/session-transport", optional = true }
+session-transport = { path = "../crates/session-transport", optional = true }
 one-kvm-management = { path = "crates/management", optional = true }
 url = { version = "2", optional = true }
 # Async runtime

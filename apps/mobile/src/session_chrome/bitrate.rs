@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use controls::{BitrateRange, format_mbps};
-use xscc_native_ui::bitrate_controls as controls;
+use native_ui::bitrate_controls as controls;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pointer {

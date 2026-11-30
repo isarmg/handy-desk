@@ -11,6 +11,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
 };
 use chrono::Utc;
+use device_management_protocol::{ClientMessage, ManagerMessage, WEBSOCKET_SUBPROTOCOL};
 use http_body_util::BodyExt;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePoolOptions;
@@ -20,7 +21,6 @@ use tower::ServiceExt;
 use xcss::{
     admin_core::AdministratorService, admin_sqlite::SqliteAdministratorStore, error::ErrorEnvelope,
 };
-use xscs_protocol::{ClientMessage, ManagerMessage, WEBSOCKET_SUBPROTOCOL};
 
 #[test]
 fn old_result_cannot_release_a_newly_dispatched_inspection() {
@@ -171,7 +171,7 @@ fn test_static_dir() -> Option<PathBuf> {
 
 fn test_runtime() -> xcss::server_runtime::RuntimeHandle {
     xcss::server_runtime::platform_handle(xcss::server_runtime::ProductDescriptor {
-        id: "xscs".to_owned(),
+        id: "handy-desk-server".to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         common_revision: env!("XCSS_REVISION").to_owned(),
         profile: "server-control-plane".to_owned(),
@@ -262,11 +262,11 @@ async fn request(
     )
 }
 
-async fn policy(app: &Router, token: &str) -> xscs_protocol::AccessPolicy {
+async fn policy(app: &Router, token: &str) -> device_management_protocol::AccessPolicy {
     let (status, payload) = request(
         app,
         Method::GET,
-        xscs_protocol::ACCESS_PATH,
+        device_management_protocol::ACCESS_PATH,
         Some(token),
         None,
     )
@@ -302,7 +302,7 @@ async fn account_device_sharing(compact: bool) {
         let (status, binding) = request(
             app,
             Method::POST,
-            "/xscc/v4/account/enroll",
+            "/device-management/v4/account/enroll",
             None,
             Some(body.clone()),
         )
@@ -311,7 +311,7 @@ async fn account_device_sharing(compact: bool) {
         let retry = request(
             app,
             Method::POST,
-            "/xscc/v4/account/enroll",
+            "/device-management/v4/account/enroll",
             None,
             Some(body),
         )
@@ -506,7 +506,7 @@ async fn account_device_sharing(compact: bool) {
     let renamed = request(
         &app,
         Method::POST,
-        "/xscc/v4/account/enroll",
+        "/device-management/v4/account/enroll",
         None,
         Some(json!({
             "username": "alice@example.test",
@@ -620,9 +620,9 @@ async fn test_device_administrator(
 #[tokio::test]
 async fn grant_capacity_preserves_first_controller_sign_in() {
     use crate::db::accounts;
+    use device_management_protocol::{InstanceRole, MAX_ACCESS_PEERS};
     use serde_json::json;
     use std::collections::HashSet;
-    use xscs_protocol::{InstanceRole, MAX_ACCESS_PEERS};
 
     async fn add_host(state: &WorkerState, owner: &str) -> uuid::Uuid {
         accounts::enroll(
@@ -697,7 +697,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
     let (status, response) = request(
         &app,
         Method::POST,
-        "/xscc/v4/account/enroll",
+        "/device-management/v4/account/enroll",
         None,
         Some(json!({
             "username":"bob@example.test",
@@ -806,7 +806,7 @@ async fn browser_login_supports_http_and_proxy_https_in_all_runtime_modes() {
             );
             if expected == StatusCode::OK {
                 let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-                assert!(cookie.starts_with("admin-xscs-session="));
+                assert!(cookie.starts_with("management-admin-session="));
                 assert!(cookie.contains("; HttpOnly; SameSite=Strict"));
                 assert_eq!(cookie.contains("; Secure"), secure);
             } else {
@@ -919,13 +919,13 @@ fn device_channel_keeps_browser_requests_separate() {
 
 #[tokio::test]
 async fn websocket_publishes_permissions_and_reported_addresses_without_reconnect() {
+    use device_management_protocol::{
+        Backend, Capabilities, ClientOs, ExecutionMode, HostAddress, InstanceRole,
+    };
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{
         connect_async,
         tungstenite::{Message as Frame, client::IntoClientRequest},
-    };
-    use xscs_protocol::{
-        Backend, Capabilities, ClientOs, ExecutionMode, HostAddress, InstanceRole,
     };
     timeout(Duration::from_secs(30), async {
             let pool = SqlitePoolOptions::new()
@@ -974,8 +974,8 @@ async fn websocket_publishes_permissions_and_reported_addresses_without_reconnec
                 axum::serve(listener, router(state, test_runtime()).unwrap()).into_future(),
             );
             let caps = Capabilities {
-                role: xscs_protocol::InstanceRole::Controlled,
-                protocol: xscs_protocol::PROTOCOL.into(),
+                role: device_management_protocol::InstanceRole::Controlled,
+                protocol: device_management_protocol::PROTOCOL.into(),
                 client_version: "test".into(),
                 os: ClientOs::LinuxX86_64,
                 backend: Backend::Rustdesk,
@@ -992,8 +992,8 @@ async fn websocket_publishes_permissions_and_reported_addresses_without_reconnec
                 let mut caps = caps.clone();
                 caps.os = os;
                 caps.backend = backend;
-                caps.role = if binding == &controller_binding { xscs_protocol::InstanceRole::Controller } else { xscs_protocol::InstanceRole::Controlled };
-                let mut request = format!("ws://{address}{}", xscs_protocol::CONNECT_PATH)
+                caps.role = if binding == &controller_binding { device_management_protocol::InstanceRole::Controller } else { device_management_protocol::InstanceRole::Controlled };
+                let mut request = format!("ws://{address}{}", device_management_protocol::CONNECT_PATH)
                     .into_client_request()
                     .unwrap();
                 request.headers_mut().insert(
@@ -1149,14 +1149,14 @@ async fn websocket_publishes_permissions_and_reported_addresses_without_reconnec
                     { break; }
                 }
             }).await.expect("host must observe the controller disconnect");
-            let mut request = format!("ws://{address}{}", xscs_protocol::CONNECT_PATH)
+            let mut request = format!("ws://{address}{}", device_management_protocol::CONNECT_PATH)
                 .into_client_request().unwrap();
             request.headers_mut().insert(header::AUTHORIZATION,
                 format!("Bearer {controller_token}").parse().unwrap());
             request.headers_mut().insert("sec-websocket-protocol", WEBSOCKET_SUBPROTOCOL.parse().unwrap());
             let (mut reconnected, _) = connect_async(request).await.unwrap();
             reconnected.send(Frame::Text(serde_json::to_string(&ClientMessage::Hello {
-                binding: controller_binding.clone(), capabilities: Capabilities { role: xscs_protocol::InstanceRole::Controller, ..caps.clone() }, active_operation: None,
+                binding: controller_binding.clone(), capabilities: Capabilities { role: device_management_protocol::InstanceRole::Controller, ..caps.clone() }, active_operation: None,
             }).unwrap().into())).await.unwrap();
             timeout(Duration::from_secs(1), async {
                 loop {
@@ -1225,7 +1225,7 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
         &pool,
         &secrets,
         "remote backend",
-        xscs_protocol::InstanceRole::Controlled,
+        device_management_protocol::InstanceRole::Controlled,
         "admin",
     )
     .await
@@ -1237,7 +1237,10 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
     let server = tokio::spawn(async move { axum::serve(listener, application).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let pairing = client
-        .post(format!("{base}{}", xscs_protocol::PAIRING_PATH))
+        .post(format!(
+            "{base}{}",
+            device_management_protocol::PAIRING_PATH
+        ))
         .json(&serde_json::json!({"authorization_code": ticket.token}))
         .send()
         .await
@@ -1250,7 +1253,7 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
     let installation = uuid::Uuid::new_v4();
     let credential = db::random_token();
     let enrollment = client
-        .post(format!("{base}{}", xscs_protocol::ENROLL_PATH))
+        .post(format!("{base}{}", device_management_protocol::ENROLL_PATH))
         .json(&serde_json::json!({
             "device_id": ticket.device.id,
             "installation_id": installation,
@@ -1266,7 +1269,10 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
     assert_eq!(binding["installation_id"], installation.to_string());
 
     let identity = client
-        .get(format!("{base}{}", xscs_protocol::IDENTITY_PATH))
+        .get(format!(
+            "{base}{}",
+            device_management_protocol::IDENTITY_PATH
+        ))
         .bearer_auth(&credential)
         .send()
         .await
@@ -1275,21 +1281,24 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
     assert_eq!(identity.json::<Value>().await.unwrap(), binding);
 
     let access = client
-        .get(format!("{base}{}", xscs_protocol::ACCESS_PATH))
+        .get(format!("{base}{}", device_management_protocol::ACCESS_PATH))
         .bearer_auth(&credential)
         .send()
         .await
         .unwrap();
     assert_eq!(access.status(), StatusCode::OK);
     assert_eq!(access.headers()[header::CACHE_CONTROL], "no-store");
-    let policy: xscs_protocol::AccessPolicy = access.json().await.unwrap();
-    assert_eq!(policy.role, xscs_protocol::InstanceRole::Controlled);
+    let policy: device_management_protocol::AccessPolicy = access.json().await.unwrap();
+    assert_eq!(
+        policy.role,
+        device_management_protocol::InstanceRole::Controlled
+    );
     assert!(policy.peers.is_empty());
     for (browser, expected) in [
         (true, StatusCode::FORBIDDEN),
         (false, StatusCode::UNAUTHORIZED),
     ] {
-        let mut request = client.get(format!("{base}{}", xscs_protocol::ACCESS_PATH));
+        let mut request = client.get(format!("{base}{}", device_management_protocol::ACCESS_PATH));
         if browser {
             request = request
                 .bearer_auth(&credential)
@@ -1299,7 +1308,10 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
     }
 
     let connection = client
-        .get(format!("{base}{}", xscs_protocol::CONNECT_PATH))
+        .get(format!(
+            "{base}{}",
+            device_management_protocol::CONNECT_PATH
+        ))
         .bearer_auth(&credential)
         .header(header::CONNECTION, "Upgrade")
         .header(header::UPGRADE, "websocket")
@@ -1344,7 +1356,10 @@ async fn client_websocket_authentication_has_a_distinct_manager_marker() {
         (None, None, StatusCode::UNAUTHORIZED, false),
     ] {
         let mut request = client
-            .get(format!("http://{address}{}", xscs_protocol::CONNECT_PATH))
+            .get(format!(
+                "http://{address}{}",
+                device_management_protocol::CONNECT_PATH
+            ))
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header("sec-websocket-version", "13")
@@ -1483,23 +1498,87 @@ async fn email_field_is_rejected_instead_of_becoming_a_login_alias() {
 
 #[tokio::test]
 async fn old_and_unversioned_api_paths_are_not_routes() {
-    for (method, path) in [
-        (Method::POST, "/api/v0/auth/login"),
-        (Method::POST, "/xscc/v0/pairing"),
-        (Method::POST, "/xscc/v2/enroll"),
-        (Method::POST, "/xscc/v2/pairing"),
-        (Method::GET, "/xscc/v2/identity"),
-        (Method::GET, "/xscc/v2/connect"),
-        (Method::GET, "/xscc/v2/access"),
-        (Method::POST, "/xscc/v2/unbind"),
-        (Method::GET, "/xscc/v0/connect"),
-        (Method::POST, "/xscc/v3/enroll"),
-        (Method::POST, "/xscc/v3/pairing"),
-        (Method::GET, "/xscc/v3/identity"),
-        (Method::GET, "/xscc/v3/connect"),
-        (Method::POST, "/api/v1/rustdesk/operations/removed/retry"),
-        (Method::GET, "/api/services/rustdesk/hosts"),
-        (Method::GET, "/api/rustdesk/hosts"),
+    // Legacy product names enter only the regular Web fallback; deprecated
+    // device paths under the current namespace are explicitly not routed.
+    for (method, path, expected_status) in [
+        (Method::POST, "/api/v0/auth/login", StatusCode::NOT_FOUND),
+        (
+            Method::POST,
+            "/xscc/v4/account/enroll",
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+        (Method::GET, "/xscc/v4/identity", StatusCode::NOT_FOUND),
+        (
+            Method::POST,
+            "/device-management/v0/pairing",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/device-management/v2/enroll",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/device-management/v2/pairing",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v2/identity",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v2/connect",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v2/access",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/device-management/v2/unbind",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v0/connect",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/device-management/v3/enroll",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/device-management/v3/pairing",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v3/identity",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/device-management/v3/connect",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::POST,
+            "/api/v1/rustdesk/operations/removed/retry",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            Method::GET,
+            "/api/services/rustdesk/hosts",
+            StatusCode::NOT_FOUND,
+        ),
+        (Method::GET, "/api/rustdesk/hosts", StatusCode::NOT_FOUND),
     ] {
         let response = test_router()
             .await
@@ -1515,7 +1594,7 @@ async fn old_and_unversioned_api_paths_are_not_routes() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.status(), expected_status, "{path}");
     }
 }
 
@@ -1596,7 +1675,7 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
         .map(|value| value.to_str().unwrap().split(';').next().unwrap())
         .collect::<Vec<_>>()
         .join("; ");
-    assert!(cookie.contains("admin-xscs-session="));
+    assert!(cookie.contains("management-admin-session="));
     assert!(!cookie.contains("rustdesk_csrf="));
     let login_body: Value =
         serde_json::from_slice(&login.into_body().collect().await.unwrap().to_bytes()).unwrap();
@@ -1622,7 +1701,7 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
         .unwrap();
     let session_token = cookie
         .split("; ")
-        .find_map(|value| value.strip_prefix("admin-xscs-session="))
+        .find_map(|value| value.strip_prefix("management-admin-session="))
         .unwrap();
     assert_eq!(stored_hash.len(), 32);
     assert_eq!(
@@ -1802,8 +1881,8 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
 
 #[tokio::test]
 async fn compact_rule_changes_and_revoke_notify_without_waking_legacy() {
+    use device_management_protocol::InstanceRole;
     use futures_util::FutureExt;
-    use xscs_protocol::InstanceRole;
 
     let state = test_state().await.with_compact_policy();
     let app = router(state.clone(), test_runtime()).unwrap();
@@ -1872,8 +1951,8 @@ async fn compact_rule_changes_and_revoke_notify_without_waking_legacy() {
 }
 
 #[tokio::test]
-async fn compact_subprotocol_is_advertised_only_for_authenticated_xscc() {
-    use xscs_protocol::{
+async fn compact_subprotocol_is_advertised_only_for_authenticated_devices() {
+    use device_management_protocol::{
         Backend, Binding, IDENTITY_PATH, InstanceRole,
         compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
     };
@@ -1945,8 +2024,8 @@ async fn compact_subprotocol_is_advertised_only_for_authenticated_xscc() {
 
 #[tokio::test]
 async fn compact_credential_commits_wake_only_registered_policy_consumers() {
+    use device_management_protocol::InstanceRole;
     use futures_util::FutureExt;
-    use xscs_protocol::InstanceRole;
 
     let state = test_state().await.with_compact_policy();
     let app = router(state.clone(), test_runtime()).unwrap();
@@ -2059,7 +2138,7 @@ async fn compact_credential_commits_wake_only_registered_policy_consumers() {
     let detached = request(
         &app,
         Method::POST,
-        xscs_protocol::UNBIND_PATH,
+        device_management_protocol::UNBIND_PATH,
         Some(token),
         None,
     )
@@ -2076,8 +2155,8 @@ async fn compact_credential_commits_wake_only_registered_policy_consumers() {
 #[tokio::test]
 async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
     use crate::db::accounts;
+    use device_management_protocol::InstanceRole;
     use futures_util::FutureExt;
-    use xscs_protocol::InstanceRole;
 
     let state = test_state().await.with_compact_policy();
     let app = router(state.clone(), test_runtime()).unwrap();
@@ -2123,7 +2202,7 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
         request(
             &app,
             Method::POST,
-            "/xscc/v4/account/enroll",
+            "/device-management/v4/account/enroll",
             None,
             Some(payload),
         )
@@ -2145,16 +2224,16 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
 
 #[tokio::test]
 async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::{
-        connect_async,
-        tungstenite::{Message as Frame, client::IntoClientRequest},
-    };
-    use xscs_protocol::{
+    use device_management_protocol::{
         Backend, Capabilities, ClientOs, ExecutionMode, HostAddress, InstanceRole, PROTOCOL,
         compact_access::{
             COMPACT_WEBSOCKET_SUBPROTOCOL, KnownSnapshot, PendingRenewal, RenewalMessage,
         },
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{Message as Frame, client::IntoClientRequest},
     };
 
     timeout(Duration::from_secs(10), async {
@@ -2203,7 +2282,7 @@ async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
             axum::serve(listener, router(state, test_runtime()).unwrap()).into_future(),
         );
         let connect = |token: &str, subprotocol: &str| {
-            let mut request = format!("ws://{address}{}", xscs_protocol::CONNECT_PATH)
+            let mut request = format!("ws://{address}{}", device_management_protocol::CONNECT_PATH)
                 .into_client_request()
                 .unwrap();
             request.headers_mut().insert(
@@ -2215,7 +2294,7 @@ async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
                 .insert("sec-websocket-protocol", subprotocol.parse().unwrap());
             connect_async(request)
         };
-        let hello = |binding: &xscs_protocol::Binding, role| {
+        let hello = |binding: &device_management_protocol::Binding, role| {
             Frame::Text(
                 serde_json::to_string(&ClientMessage::Hello {
                     binding: binding.clone(),
@@ -2245,7 +2324,8 @@ async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
             .unwrap();
         let frame = legacy.next().await.unwrap().unwrap();
         assert!(matches!(
-            xscs_protocol::decode_manager_message(frame.to_text().unwrap().as_bytes()).unwrap(),
+            device_management_protocol::decode_manager_message(frame.to_text().unwrap().as_bytes())
+                .unwrap(),
             ManagerMessage::AccessPolicy { .. }
         ));
         legacy

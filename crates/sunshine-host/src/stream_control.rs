@@ -1,4 +1,4 @@
-//! Launch the pinned Sunshine desktop after XSCC authorizes and provisions the peer.
+//! Launch the pinned Sunshine desktop after Handy Desk authorizes and provisions the peer.
 
 use crate::PinnedLeaf;
 use reqwest::{Client, RequestBuilder, StatusCode, header, redirect, retry};
@@ -89,8 +89,8 @@ struct LaunchResponse {
 }
 
 impl StreamControl {
-    /// Endpoints and host leaf must come from the authenticated XSCC control session.
-    /// The caller provisions the controller leaf and keeps the current XSCC lease.
+    /// Endpoints and host leaf must come from the authenticated Handy Desk control session.
+    /// The caller provisions the controller leaf and keeps the current Handy Desk lease.
     pub fn new(
         https: SocketAddr,
         rtsp_port: NonZeroU16,
@@ -136,7 +136,7 @@ impl StreamControl {
         })
     }
 
-    /// Prepare a desktop stream over the XSCC control endpoint.
+    /// Prepare a desktop stream over the Handy Desk control endpoint.
     pub async fn launch(&self, mode: VideoMode) -> Result<PreparedStream, Error> {
         let rng = SystemRandom::new();
         let mut input_key = Zeroizing::new([0; 16]);
@@ -148,7 +148,7 @@ impl StreamControl {
         let key_hex = Zeroizing::new(hex_key(&input_key));
         let request = self
             .client
-            .post(format!("https://{}/xscc/stream", self.https))
+            .post(format!("https://{}/managed/stream", self.https))
             .header(header::CONNECTION, "close")
             .json(&LaunchRequest {
                 width: mode.width.get(),
@@ -311,7 +311,7 @@ mod tests {
             let mut stream = BufReader::new(tls);
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert_eq!(line, "POST /xscc/stream HTTP/1.1\r\n");
+            assert_eq!(line, "POST /managed/stream HTTP/1.1\r\n");
             let mut length = None;
             let mut content_type = None;
             loop {

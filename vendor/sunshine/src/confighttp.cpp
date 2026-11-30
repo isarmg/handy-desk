@@ -1,6 +1,6 @@
 /**
  * @file src/confighttp.cpp
- * @brief Private HTTPS administration API for the XSCC-managed Sunshine host.
+ * @brief Private HTTPS administration API for the Handy Desk-managed Sunshine host.
  */
 #include "confighttp.h"
 
@@ -102,7 +102,7 @@ namespace confighttp {
      */
     void send_unauthorized(const resp_https_t &response, const req_https_t &request) {
       auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-      BOOST_LOG(info) << "XSCC admin: ["sv << address << "] -- not authorized"sv;
+      BOOST_LOG(info) << "Handy Desk admin: ["sv << address << "] -- not authorized"sv;
 
       constexpr auto code = SimpleWeb::StatusCode::client_error_unauthorized;
 
@@ -130,7 +130,7 @@ namespace confighttp {
     bool authenticate(const resp_https_t &response, const req_https_t &request) {
       const auto address = net::normalize_address(request->remote_endpoint().address());
       if (!address.is_loopback()) {
-        BOOST_LOG(info) << "XSCC admin: ["sv << address << "] -- denied"sv;
+        BOOST_LOG(info) << "Handy Desk admin: ["sv << address << "] -- denied"sv;
         response->write(SimpleWeb::StatusCode::client_error_forbidden);
         return false;
       }
@@ -302,7 +302,7 @@ namespace confighttp {
 
       if (token_it == csrf_tokens.end()) {
         auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-        BOOST_LOG(error) << "XSCC admin: ["sv << address << "] -- CSRF token validation failed: no token found for client"sv;
+        BOOST_LOG(error) << "Handy Desk admin: ["sv << address << "] -- CSRF token validation failed: no token found for client"sv;
         bad_request(response, "Invalid CSRF token");
         return false;
       }
@@ -310,14 +310,14 @@ namespace confighttp {
       if (const auto now = std::chrono::steady_clock::now(); token_it->second.expiration < now) {
         csrf_tokens.erase(token_it);
         auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-        BOOST_LOG(error) << "XSCC admin: ["sv << address << "] -- CSRF token validation failed: token expired"sv;
+        BOOST_LOG(error) << "Handy Desk admin: ["sv << address << "] -- CSRF token validation failed: token expired"sv;
         bad_request(response, "CSRF token expired");
         return false;
       }
 
       if (token_it->second.token != provided_token) {
         auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-        BOOST_LOG(error) << "XSCC admin: ["sv << address << "] -- CSRF token validation failed: token mismatch"sv;
+        BOOST_LOG(error) << "Handy Desk admin: ["sv << address << "] -- CSRF token validation failed: token mismatch"sv;
         bad_request(response, "Invalid CSRF token");
         return false;
       }
@@ -374,7 +374,7 @@ namespace confighttp {
         const auto query_it = query_params.find("csrf_token");
         if (query_it == query_params.end()) {
           auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
-          BOOST_LOG(error) << "XSCC admin: ["sv << address << "] -- CSRF protection blocked request from origin: "sv << blocked_origin;
+          BOOST_LOG(error) << "Handy Desk admin: ["sv << address << "] -- CSRF protection blocked request from origin: "sv << blocked_origin;
           bad_request(response, "Missing CSRF token");
           return false;
         }
@@ -489,9 +489,9 @@ namespace confighttp {
     /**
      * @brief Update the managed stream lease for one paired client.
      *
-     * @api_examples{/api/xscc/lease| POST| {"uuid":"<uuid>","lease_ms":5000}}
+     * @api_examples{/api/managed/lease| POST| {"uuid":"<uuid>","lease_ms":5000}}
      */
-    void setXsccLease(const resp_https_t &response, const req_https_t &request) {
+    void setStreamLease(const resp_https_t &response, const req_https_t &request) {
       if (!check_content_type(response, request, "application/json") ||
           !authenticate(response, request) ||
           !validate_csrf_token(response, request, get_client_id(request))) {
@@ -503,7 +503,7 @@ namespace confighttp {
         const auto &uuid = body.at("uuid");
         const auto &lease = body.at("lease_ms");
         if (!uuid.is_string() || !lease.is_number_integer() ||
-            lease.get<std::uint64_t>() > static_cast<std::uint64_t>(nvhttp::MAX_XSCC_LEASE.count())) {
+            lease.get<std::uint64_t>() > static_cast<std::uint64_t>(nvhttp::MAX_STREAM_LEASE.count())) {
           bad_request(response, "Expected a client UUID and an integer lease_ms from 0 to 5000");
           return;
         }
@@ -516,12 +516,12 @@ namespace confighttp {
         }
         send_response(response, nlohmann::json {{"status", updated}});
       } catch (const nlohmann::json::exception &) {
-        bad_request(response, "Invalid XSCC stream lease");
+        bad_request(response, "Invalid Handy Desk stream lease");
       }
     }
 
     /**
-     * @brief Get the effective streaming prerequisites checked by XSCC.
+     * @brief Get the effective streaming prerequisites checked by Handy Desk.
      * @param response The HTTP response object.
      * @param request The HTTP request object.
      *
@@ -573,7 +573,7 @@ namespace confighttp {
     }
   }  // namespace
 
-  void configure_xscc_admin(https_server_t &server) {
+  void configure_managed_admin(https_server_t &server) {
     server.config.address = "127.0.0.1";
     server.config.max_request_streambuf_size = 128 * 1024;
 
@@ -585,12 +585,12 @@ namespace confighttp {
     server.resource["^/api/clients/update$"]["POST"] = disableClient;
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/csrf-token$"]["GET"] = getCSRFToken;
-    server.resource["^/api/xscc/clients$"]["POST"] = registerClient;
-    server.resource["^/api/xscc/lease$"]["POST"] = setXsccLease;
+    server.resource["^/api/managed/clients$"]["POST"] = registerClient;
+    server.resource["^/api/managed/lease$"]["POST"] = setStreamLease;
   }
 
   /**
-   * @brief Start the private XSCC administration server.
+   * @brief Start the private Handy Desk administration server.
    */
   void start() {
     platf::set_thread_name("confighttp");
@@ -598,7 +598,7 @@ namespace confighttp {
 
     const auto port_https = net::map_port(PORT_HTTPS);
     https_server_t server {config::nvhttp.cert, config::nvhttp.pkey};
-    configure_xscc_admin(server);
+    configure_managed_admin(server);
     server.config.reuse_address = true;
     server.config.port = port_https;
 
@@ -606,7 +606,7 @@ namespace confighttp {
       try {
         platf::set_thread_name("confighttp::tcp");
         server->start([server](const unsigned short port) {
-          BOOST_LOG(info) << "XSCC administration API listening at [https://"sv << server->config.address << ":" << port << "]";
+          BOOST_LOG(info) << "Handy Desk administration API listening at [https://"sv << server->config.address << ":" << port << "]";
         });
       } catch (boost::system::system_error &err) {
         // It's possible the exception gets thrown after calling server->stop() from a different thread
@@ -614,7 +614,7 @@ namespace confighttp {
           return;
         }
 
-        BOOST_LOG(fatal) << "Couldn't start the XSCC administration HTTPS server on port ["sv << port_https << "]: "sv << err.what();
+        BOOST_LOG(fatal) << "Couldn't start the Handy Desk administration HTTPS server on port ["sv << port_https << "]: "sv << err.what();
         shutdown_event->raise(true);
         return;
       }

@@ -31,15 +31,15 @@ MACOS = load('package_gpui_macos', PACKAGING / 'gpui-macos/package.py')
 class PackageModeTests(unittest.TestCase):
     def test_managed_host_binary_reports_sunshine(self):
         with patch.object(GATE.subprocess, 'run', return_value=subprocess.CompletedProcess(
-                [], 0, 'XSCC_MANAGED_SUNSHINE_V1=1\n', '')):
+                [], 0, 'MANAGED_SUNSHINE_V1=1\n', '')):
             metadata = GATE.check(Path('binary'))
         self.assertEqual(metadata['mode'], 'managed')
         self.assertEqual(metadata['streaming_backend'], 'sunshine')
 
     def test_missing_malformed_and_failed_capability_are_rejected(self):
-        for status, output in ((0, ''), (0, 'XSCC_MANAGED_SUNSHINE_V1=0'),
-                               (0, 'XSCC_MANAGED_SUNSHINE_V1=1\nextra'),
-                               (1, 'XSCC_MANAGED_SUNSHINE_V1=1')):
+        for status, output in ((0, ''), (0, 'MANAGED_SUNSHINE_V1=0'),
+                               (0, 'MANAGED_SUNSHINE_V1=1\nextra'),
+                               (1, 'MANAGED_SUNSHINE_V1=1')):
             with self.subTest(status=status, output=output), patch.object(
                     GATE.subprocess, 'run', return_value=subprocess.CompletedProcess([], status, output, '')):
                 with self.assertRaises(ValueError):
@@ -67,9 +67,9 @@ class PackageModeTests(unittest.TestCase):
             root = Path(temporary)
             tools = root / 'tools'
             tools.mkdir()
-            binary = root / 'xscc-desktop'
+            binary = root / 'handy-desk'
             for path, script in (
-                (binary, 'printf "XSCC_MANAGED_SUNSHINE_V1=1\\n"'),
+                (binary, 'printf "MANAGED_SUNSHINE_V1=1\\n"'),
                 (tools / 'file', 'printf "ELF 64-bit LSB executable, x86-64\\n"'),
                 (tools / 'tar', 'printf "interrupted archive" > "$2"\nexit 1'),
             ):
@@ -84,22 +84,22 @@ class PackageModeTests(unittest.TestCase):
             (sunshine / 'sunshine').chmod(0o755)
             command = ['bash', str(LINUX), '1.0.0', str(binary), str(output)]
             environment = dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}',
-                               XSCC_SUNSHINE_STAGE=str(sunshine))
+                               SUNSHINE_STAGE=str(sunshine))
             result = subprocess.run(command, env=environment, capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(output.iterdir()), [])
 
             (tools / 'tar').unlink()
             subprocess.run(command, env=environment, capture_output=True, check=True)
-            archive = output / 'xscc-desktop-1.0.0-linux-x86_64.tar.gz'
+            archive = output / 'handy-desk-1.0.0-linux-x86_64.tar.gz'
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             self.assertEqual(archive.with_suffix('.gz.sha256').read_text().split(), [digest, archive.name])
             with tarfile.open(archive) as packaged:
-                capabilities = 'xscc-desktop-1.0.0-linux-x86_64/build-capabilities.json'
+                capabilities = 'handy-desk-1.0.0-linux-x86_64/build-capabilities.json'
                 with packaged.extractfile(capabilities) as stream:
                     self.assertEqual(json.load(stream)['streaming_backend'], 'sunshine')
-                self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/sunshine', packaged.getnames())
-                self.assertIn('xscc-desktop-1.0.0-linux-x86_64/sunshine/assets/shaders/opengl/Scene.frag',
+                self.assertIn('handy-desk-1.0.0-linux-x86_64/sunshine/sunshine', packaged.getnames())
+                self.assertIn('handy-desk-1.0.0-linux-x86_64/sunshine/assets/shaders/opengl/Scene.frag',
                               packaged.getnames())
 
 

@@ -1,5 +1,5 @@
 [package]
-name = "xscc-native-ui"
+name = "native-ui"
 version = "4.0.0"
 edition = "2024"
 rust-version = "1.99.0"
@@ -8,5 +8,5 @@ publish = false
 
 [dependencies]
 gpui = { package = "gpui_platform", path = "../../vendor/gpui/crates/gpui_platform", default-features = false, features = ["font-kit"] }
-xscc-session-model = { path = "../session-model" }
+session-model = { path = "../session-model" }
 unicode-segmentation = "1.12"

@@ -19,7 +19,7 @@ mod panel;
 #[cfg(feature = "mobile-session")]
 mod pointer_input;
 #[cfg(feature = "mobile-session")]
-use xscc_native_ui::presentation;
+use native_ui::presentation;
 #[cfg(feature = "mobile-session")]
 mod remote_cursor;
 #[cfg(feature = "mobile-session")]
@@ -34,8 +34,8 @@ mod session_input;
 mod session_layout;
 #[cfg(feature = "mobile-session")]
 mod session_view;
-use xscc_native_ui::text_field;
-use xscc_native_ui::theme;
+use native_ui::text_field;
+use native_ui::theme;
 #[cfg(feature = "mobile-session")]
 mod touch_input;
 
@@ -45,7 +45,7 @@ use gpui::{App, AppContext, WindowOptions};
 fn android_main(app: gpui::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_tag("XSCC-GPUI")
+            .with_tag("NativeClient")
             .with_max_level(log::LevelFilter::Info),
     );
     if let Err(error) = run(app) {

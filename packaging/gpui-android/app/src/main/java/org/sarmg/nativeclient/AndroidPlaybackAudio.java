@@ -1,4 +1,4 @@
-package org.xscc.gpui;
+package org.sarmg.nativeclient;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

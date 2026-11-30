@@ -2,7 +2,7 @@
 
 pub const EMAIL_MAX_BYTES: usize = 64;
 
-/// XSCS accepts dot-separated lowercase ASCII letters/digits on each side of the at sign.
+/// Handy Desk Server accepts dot-separated lowercase ASCII letters/digits on each side of the at sign.
 #[must_use]
 pub fn valid_email(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {

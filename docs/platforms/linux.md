@@ -4,7 +4,7 @@
 
 The Linux x86_64 package runs in a logged-in Wayland desktop session. Sunshine
 provides capture, encoding, audio and input on the host. The controller uses
-Moonlight for XSCC desktop sessions. Keep the host application open.
+Moonlight for Handy Desk desktop sessions. Keep the host application open.
 
 The default desktop build includes controller and host mode. Open 被控设置 from
 the controller to launch host mode, or run `./launch.sh --host` after packaging.
@@ -29,8 +29,8 @@ From the repository root:
 cargo build --locked --release --manifest-path apps/desktop/Cargo.toml
 python3 .github/scripts/build-gpui-sunshine.py --platform linux-x86_64 \
   --build "$PWD/target/sunshine-build" --output "$PWD/target/sunshine-package"
-XSCC_SUNSHINE_STAGE="$PWD/target/sunshine-package" \
-  packaging/gpui-linux/package.sh 4.0.0-beta.1 /path/to/release/xscc-desktop /path/to/artifacts
+SUNSHINE_STAGE="$PWD/target/sunshine-package" \
+  packaging/gpui-linux/package.sh 4.0.0-beta.1 /path/to/release/handy-desk /path/to/artifacts
 ```
 
 The same executable serves both roles. The archive contains the capture engine,
@@ -42,7 +42,7 @@ workflow lists the native build dependencies for the capture engine.
 ## Runtime requirements and remaining acceptance
 
 - Start `launch.sh` as the logged-in desktop user. Keep the `sunshine/` directory
-  beside `xscc-desktop` so the host can find the bundled engine and its shaders.
+  beside `handy-desk` so the host can find the bundled engine and its shaders.
 - Sunshine selects a capture backend available to the Wayland session. For
   portal-based capture, use PipeWire, session D-Bus and a matching
   xdg-desktop-portal ScreenCast backend. Approve screen sharing when prompted.
@@ -59,7 +59,7 @@ On physical Linux desktops, connect and reconnect, approve and cancel portal
 permission when the portal is used, and verify scaled pointer coordinates, non-US
 keyboard input, held-key release on focus loss, audio capture and playback. Close
 the host and confirm the controller disconnects. Test each compositor you deploy.
-In the extracted package, check native dependencies with `ldd ./xscc-desktop`
+In the extracted package, check native dependencies with `ldd ./handy-desk`
 and `ldd ./sunshine/sunshine`.
 
 ## Validation boundary

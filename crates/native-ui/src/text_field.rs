@@ -1,6 +1,6 @@
 // Native input integration adapted from Zed's GPUI input example (Apache-2.0):
 // https://github.com/zed-industries/zed/blob/28d0a3547f16b9609b301b48ab363bfca649c864/crates/gpui/examples/input.rs
-// XSCC adds bounded single-line editing, protected secret fields and caret scrolling.
+// Handy Desk adds bounded single-line editing, protected secret fields and caret scrolling.
 use crate::theme;
 use gpui::{
     App, Bounds, ClickEvent, ClipboardItem, ContentMask, Context, CursorStyle, ElementInputHandler,
@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 4096;
 const MASK: &str = "•";
 
 actions!(
-    xscc_text_field,
+    native_text_field,
     [
         Backspace,
         Delete,
@@ -36,7 +36,7 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
-    let context = Some("XsccTextField");
+    let context = Some("NativeTextField");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
@@ -523,7 +523,7 @@ impl Render for TextField {
             .id("text-input")
             .w_full()
             .min_w_0()
-            .key_context("XsccTextField")
+            .key_context("NativeTextField")
             .track_focus(&self.focus)
             .tab_index(0)
             .cursor(CursorStyle::IBeam)

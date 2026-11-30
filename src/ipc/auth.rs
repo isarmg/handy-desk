@@ -46,10 +46,10 @@ pub(crate) fn verify_managed_owner(stream: &ConnectionTmpl<parity_tokio_ipc::Con
         if crate::gpui_host::is_host() {
             crate::gpui_host::windows_host::verify_owner(pid)?;
         } else {
-            xscc_native_management::private_fs::verify_process_owner(pid)?;
+            native_management::private_fs::verify_process_owner(pid)?;
         }
         #[cfg(not(feature = "gpui-host"))]
-        xscc_native_management::private_fs::verify_process_owner(pid)?;
+        native_management::private_fs::verify_process_owner(pid)?;
         ensure_peer_executable_matches_current_by_pid_opt(Some(pid), "")
     }
 }
@@ -68,10 +68,10 @@ pub(crate) fn authorize_managed_client(stream: &Connection) -> ResultType<()> {
         if crate::gpui_host::is_host() {
             crate::gpui_host::windows_host::verify_client(pid)?;
         } else {
-            xscc_native_management::private_fs::verify_process_owner(pid)?;
+            native_management::private_fs::verify_process_owner(pid)?;
         }
         #[cfg(not(feature = "gpui-host"))]
-        xscc_native_management::private_fs::verify_process_owner(pid)?;
+        native_management::private_fs::verify_process_owner(pid)?;
         ensure_peer_executable_matches_current_by_pid_opt(Some(pid), "")
     }
 }

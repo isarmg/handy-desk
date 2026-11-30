@@ -28,8 +28,8 @@ DEPS = "xscc:\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit (
 class MacOSPackageTests(unittest.TestCase):
     def test_bundle_contains_controller_and_host_permissions(self):
         desktop = PACKAGE.bundle_info("0.1.0-beta.1")
-        self.assertEqual(desktop["CFBundleIdentifier"], "com.xscc.gpui.desktop")
-        self.assertEqual(desktop["CFBundleExecutable"], "xscc-desktop")
+        self.assertEqual(desktop["CFBundleIdentifier"], "org.sarmg.handydesk.desktop")
+        self.assertEqual(desktop["CFBundleExecutable"], "handy-desk")
         self.assertEqual(desktop["LSMinimumSystemVersion"], "26.0")
         self.assertEqual(desktop["LSArchitecturePriority"], ["arm64"])
         self.assertIn("NSLocalNetworkUsageDescription", desktop)

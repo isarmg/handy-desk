@@ -7,6 +7,12 @@ use crate::{
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, NaiveDate, Utc};
+#[cfg(test)]
+use device_management_protocol::PROTOCOL;
+use device_management_protocol::{
+    Binding, Capabilities, Command, DiagnosticSnapshot, MAX_REPORT_BYTES, Permission, Report,
+    TASK_PROTOCOL, Task,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, FromRow};
@@ -20,12 +26,6 @@ use uuid::Uuid;
 pub use xcss::operations::OperationState;
 use xcss::operations::{
     EnqueueOutcome, NewOperation, SqliteOperationStore, StoredOperation, Transition,
-};
-#[cfg(test)]
-use xscs_protocol::PROTOCOL;
-use xscs_protocol::{
-    Binding, Capabilities, Command, DiagnosticSnapshot, MAX_REPORT_BYTES, Permission, Report,
-    TASK_PROTOCOL, Task,
 };
 
 const RESTART_EXECUTION_WINDOW_MICROS: i64 = 15 * 60 * 1_000_000;
@@ -243,7 +243,7 @@ struct Payload {
     actor: String,
     request_ciphertext: String,
 }
-type Request = xscs_protocol::StoredRequest;
+type Request = device_management_protocol::StoredRequest;
 #[derive(Serialize)]
 pub struct OperationView {
     pub operation_id: String,
@@ -450,21 +450,21 @@ async fn record_diagnostics(
 }
 
 fn namespace(device_id: &str, installation_id: &Uuid, resource: &str) -> String {
-    format!("xscc.client.v2.{device_id}.{installation_id}.{resource}")
+    format!("device.client.v2.{device_id}.{installation_id}.{resource}")
 }
 // Startup validates every task's exact namespace against its canonical binding.
 // This device prefix includes historical installations without scanning other devices.
 fn device_namespace_range(device_id: &str) -> (String, String) {
     (
-        format!("xscc.client.v2.{device_id}."),
-        format!("xscc.client.v2.{device_id}/"),
+        format!("device.client.v2.{device_id}."),
+        format!("device.client.v2.{device_id}/"),
     )
 }
 fn resource(command: &Command) -> &'static str {
-    xscs_protocol::command_storage_contract(command).resource
+    device_management_protocol::command_storage_contract(command).resource
 }
 pub fn action(command: &Command) -> &'static str {
-    xscs_protocol::command_storage_contract(command).action
+    device_management_protocol::command_storage_contract(command).action
 }
 fn permission(_command: &Command) -> Permission {
     Permission::ReadDiagnostics
@@ -477,7 +477,7 @@ fn payload(stored: &StoredOperation) -> AppResult<Payload> {
     serde_json::from_slice(&stored.request_payload).map_err(internal)
 }
 pub fn decode_task(secrets: &SecretBox, stored: &StoredOperation) -> AppResult<Task> {
-    if stored.request_payload.len() > xscs_protocol::MAX_MESSAGE_BYTES * 2 {
+    if stored.request_payload.len() > device_management_protocol::MAX_MESSAGE_BYTES * 2 {
         return Err(AppError::Crypto);
     }
     let payload = payload(stored)?;
@@ -486,7 +486,7 @@ pub fn decode_task(secrets: &SecretBox, stored: &StoredOperation) -> AppResult<T
         &stored.action,
         &payload.request_ciphertext,
     )?;
-    if plaintext.len() > xscs_protocol::MAX_MESSAGE_BYTES {
+    if plaintext.len() > device_management_protocol::MAX_MESSAGE_BYTES {
         return Err(AppError::Crypto);
     }
     if !constant_time_equal_32(
@@ -753,7 +753,7 @@ impl OperationManager {
         };
         if let Err(error) = check_history_capacity(&mut tx, &value, self.history_capacity).await {
             if matches!(error, AppError::HistoryCapacity) {
-                tracing::warn!(event = "xscs.instance.task_capacity_exhausted", instance_id = %id, instance_type = capabilities.backend.as_str(), error_code = "history_capacity_exhausted", "Task not accepted: history capacity exhausted");
+                tracing::warn!(event = "management.instance.task_capacity_exhausted", instance_id = %id, instance_type = capabilities.backend.as_str(), error_code = "history_capacity_exhausted", "Task not accepted: history capacity exhausted");
             }
             return Err(error);
         }
@@ -1021,14 +1021,14 @@ impl OperationManager {
     // first fences interrupted leases as unknown; close only the read lane with
     // its explicit unable-to-confirm outcome, preserving reports and audit history.
     async fn release_uncertain_reads(&self) -> AppResult<()> {
-        let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _common_operations WHERE namespace LIKE 'xscc.client.v2.%.read' AND state='unknown' AND state IN ('running','unknown'))")
+        let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _common_operations WHERE namespace LIKE 'device.client.v2.%.read' AND state='unknown' AND state IN ('running','unknown'))")
             .fetch_one(&self.pool).await?;
         if !pending {
             return Ok(());
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT operation_id FROM _common_operations WHERE namespace LIKE 'xscc.client.v2.%.read' AND state='unknown' AND state IN ('running','unknown')",
+            "SELECT operation_id FROM _common_operations WHERE namespace LIKE 'device.client.v2.%.read' AND state='unknown' AND state IN ('running','unknown')",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -1339,7 +1339,7 @@ impl OperationManager {
                     };
                     completed_retries += 1;
                     tracing::warn!(
-                        event = "xscs.operation.maintenance_locked",
+                        event = "management.operation.maintenance_locked",
                         retry = completed_retries,
                         delay_ms = delay.as_millis() as u64,
                         error = %format!("{error:#}"),
@@ -1361,7 +1361,7 @@ pub fn validate_diagnostics(snapshot: &DiagnosticSnapshot) -> AppResult<()> {
 }
 
 fn validate_report(command: &Command, report: &Report) -> AppResult<()> {
-    xscs_protocol::validate_report(command, report)
+    device_management_protocol::validate_report(command, report)
         .map_err(|_| AppError::BadRequest("Client 结果与业务指令不符".into()))
 }
 
@@ -1587,7 +1587,7 @@ mod capacity_tests {
             pool,
             &SecretBox::new("test", [7; 32]).unwrap(),
             "测试设备",
-            xscs_protocol::InstanceRole::Controlled,
+            device_management_protocol::InstanceRole::Controlled,
             "admin",
         )
         .await
@@ -1603,12 +1603,12 @@ mod capacity_tests {
         .await
         .unwrap();
         let capabilities = Capabilities {
-            role: xscs_protocol::InstanceRole::Controlled,
+            role: device_management_protocol::InstanceRole::Controlled,
             protocol: PROTOCOL.into(),
             client_version: "test".into(),
-            os: xscs_protocol::ClientOs::LinuxX86_64,
-            backend: xscs_protocol::Backend::Rustdesk,
-            execution_mode: xscs_protocol::ExecutionMode::Embedded,
+            os: device_management_protocol::ClientOs::LinuxX86_64,
+            backend: device_management_protocol::Backend::Rustdesk,
+            execution_mode: device_management_protocol::ExecutionMode::Embedded,
             diagnostics: true,
         };
         sqlx::query("UPDATE devices SET capabilities_json=? WHERE device_id=?")
@@ -1687,7 +1687,7 @@ mod capacity_tests {
                 &stored,
                 "session",
                 Report::Rejected {
-                    reason: xscs_protocol::Rejection::RustdeskUnavailable,
+                    reason: device_management_protocol::Rejection::RustdeskUnavailable,
                 },
             )
             .await;
@@ -1834,7 +1834,7 @@ mod capacity_tests {
             .store
             .claim_next(
                 &format!(
-                    "xscc.client.v2.{first}.{}.read",
+                    "device.client.v2.{first}.{}.read",
                     db::get_device(&manager.pool, &first)
                         .await
                         .unwrap()

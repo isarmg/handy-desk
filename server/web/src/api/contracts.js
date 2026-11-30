@@ -27,7 +27,7 @@ export function isDevice(value) {
     && timestamp(value.addresses_at_micros) && timestamp(value.last_seen_at_micros)
     && (value.diagnostics === null || isDiagnostics(value.diagnostics) && value.diagnostics.backend === value.backend)
     && (capabilities === null || record(capabilities) && string(capabilities.client_version) && string(capabilities.os)
-      && capabilities.protocol === 'xscs-management/4' && capabilities.backend === value.backend && capabilities.role === value.role
+      && capabilities.protocol === 'device-management/4' && capabilities.backend === value.backend && capabilities.role === value.role
       && capabilities.execution_mode === 'embedded' && capabilities.diagnostics === true);
 }
 

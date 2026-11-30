@@ -1,4 +1,4 @@
-use xscs_protocol::*;
+use device_management_protocol::*;
 
 #[test]
 fn user_addresses_normalize_to_managed_host_and_port() {

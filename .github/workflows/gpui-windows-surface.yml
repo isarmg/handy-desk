@@ -22,7 +22,7 @@ jobs:
       - name: Check out experiment
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: xscc
+          path: app-source
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
@@ -31,9 +31,9 @@ jobs:
       - name: Build the maintained GPUI integration example (no GUI run)
         run: |
           Write-Host 'Compile-only experimental surface proof. No display, physical-GPU, decoder, latency, or zero-copy validation is claimed.'
-          & ./xscc/experiments/windows-texture-bridge/gpui-surface/check.ps1 -Mode Build
+          & ./app-source/experiments/windows-texture-bridge/gpui-surface/check.ps1 -Mode Build
       - name: Test owned image lifetime and atlas replacement fallback
-        working-directory: xscc/vendor/gpui
+        working-directory: app-source/vendor/gpui
         run: |
           foreach ($filter in @('atlas_tests', 'assets::tests')) {
             $output = & cargo +1.99.0 test --locked -p gpui --no-default-features --lib $filter 2>&1
@@ -45,12 +45,12 @@ jobs:
             }
           }
       - name: Build the private WARP draw test without running it
-        working-directory: xscc/vendor/gpui
+        working-directory: app-source/vendor/gpui
         run: |
           cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib --no-run
           if ($LASTEXITCODE -ne 0) { throw "WARP test build failed with exit code $LASTEXITCODE" }
       - name: Verify actual GPUI WARP shader pixels (not physical GPU or presentation)
-        working-directory: xscc/vendor/gpui
+        working-directory: app-source/vendor/gpui
         timeout-minutes: 2
         run: |
           $TestName = 'directx_renderer::windows_surface_tests::windows_surface_warp_draw_pixels'

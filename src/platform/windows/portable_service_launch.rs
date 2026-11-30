@@ -52,7 +52,7 @@ pub(super) fn start(is_setup: bool, shared_memory_name: Option<&str>) -> ResultT
         Some(Apartment)
     };
 
-    let task_name = BSTR::from(format!("XSCC-PortableService-{}", uuid::Uuid::new_v4()));
+    let task_name = BSTR::from(format!("HandyDesk-PortableService-{}", uuid::Uuid::new_v4()));
     let empty = VARIANT::default();
     let system = VARIANT::from("SYSTEM");
     let task_access = VARIANT::from("D:P(A;;GA;;;SY)(A;;GA;;;BA)");

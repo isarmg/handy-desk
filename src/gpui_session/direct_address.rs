@@ -1,7 +1,7 @@
 use base::direct_transport::client::DIRECT_PORT;
 use device_management::protocol::{HostAddress, InstanceRole};
 use hbb_common::{ResultType, anyhow::Context, bail};
-use xscc_native_management::manager::Status;
+use native_management::manager::Status;
 
 pub fn parse_direct_address(endpoint: &str) -> ResultType<HostAddress> {
     HostAddress::parse(endpoint, DIRECT_PORT)
@@ -27,7 +27,7 @@ pub fn direct_device(status: &Status, endpoint: &str) -> ResultType<uuid::Uuid> 
 mod tests {
     use super::*;
     use device_management::protocol::Binding;
-    use xscc_native_management::manager::PeerView;
+    use native_management::manager::PeerView;
 
     #[test]
     fn endpoint_must_identify_one_online_authorized_device() {

@@ -818,7 +818,7 @@ mod tests {
             ("GITHUB_ACTIONS", "true"),
             ("RUNNER_ENVIRONMENT", "github-hosted"),
             ("RUNNER_OS", "Windows"),
-            ("XSCC_VALIDATE_VIRTUAL_DISPLAY_DRIVER", "true"),
+            ("VALIDATE_VIRTUAL_DISPLAY_DRIVER", "true"),
         ] {
             if std::env::var(name).as_deref() != Ok(expected) {
                 bail!("Hardware check requires an explicitly enabled disposable Windows runner");

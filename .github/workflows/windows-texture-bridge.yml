@@ -38,5 +38,5 @@ jobs:
         timeout-minutes: 2
         run: |
           Write-Host 'WARP software-only D3D11 API/pixel verification. This does not validate physical GPU decoding, GPUI display, presentation, or zero-copy.'
-          & "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/xscc-windows-texture-bridge.exe" --warp
+          & "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/windows-texture-bridge.exe" --warp
           if ($LASTEXITCODE -ne 0) { throw "WARP probe failed with exit code $LASTEXITCODE" }

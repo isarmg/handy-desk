@@ -271,13 +271,13 @@ namespace platf {
   }
 
   fs::path appdata() {
-    if (std::string profile; lizardbyte::common::get_env("XSCC_SUNSHINE_PROFILE", profile) && !profile.empty()) {
+    if (std::string profile; lizardbyte::common::get_env("SUNSHINE_PROFILE", profile) && !profile.empty()) {
       return fs::path {profile};
     }
 #ifdef SUNSHINE_TESTS
     return fs::path {SUNSHINE_TEST_BIN_DIR};
 #else
-    throw std::logic_error {"Missing the validated XSCC streaming profile"};
+    throw std::logic_error {"Missing the validated Handy Desk streaming profile"};
 #endif
   }
 

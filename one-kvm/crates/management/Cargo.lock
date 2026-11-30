@@ -240,6 +240,7 @@ name = "device-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management-protocol",
  "futures-util",
  "log",
  "serde",
@@ -248,8 +249,19 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
- "xscs-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "device-management-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -742,6 +754,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "device-management",
+ "hex",
+ "hmac",
+ "libc",
+ "rand 0.10.3",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+ "windows",
+ "zeroize",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -757,6 +791,7 @@ dependencies = [
  "futures-util",
  "hex",
  "log",
+ "native-management",
  "rand 0.10.3",
  "serde",
  "serde_json",
@@ -767,7 +802,6 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
- "xscc-native-management",
  "zeroize",
 ]
 
@@ -1923,40 +1957,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "xscc-native-management"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "device-management",
- "hex",
- "hmac",
- "libc",
- "rand 0.10.3",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "url",
- "uuid",
- "windows",
- "zeroize",
-]
-
-[[package]]
-name = "xscs-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "uuid",
-]
 
 [[package]]
 name = "yoke"

@@ -2,4 +2,4 @@
 pub mod engine;
 pub mod host;
 pub mod transport;
-pub use xscs_protocol as protocol;
+pub use device_management_protocol as protocol;

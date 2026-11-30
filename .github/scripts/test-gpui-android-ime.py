@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BRIDGE = ROOT / 'packaging/gpui-android/app/src/main/java/org/xscc/gpui/AndroidImeBridge.java'
+BRIDGE = ROOT / 'packaging/gpui-android/app/src/main/java/org/sarmg/nativeclient/AndroidImeBridge.java'
 METHODS = '''
 boolean beginBatchEdit()
 boolean clearMetaKeyStates(int states)
@@ -56,7 +56,7 @@ TextSnapshot takeSnapshot()
 STUBS = {
 # The real native widget is compiled by Gradle against Android. This host test
 # continues exercising the existing connection/session gate without UI emulation.
-'org.xscc.gpui.AndroidTextEditor': '''public class AndroidTextEditor extends android.view.View {
+'org.sarmg.nativeclient.AndroidTextEditor': '''public class AndroidTextEditor extends android.view.View {
     public AndroidTextEditor(AndroidImeBridge owner) { super(owner); }
     void configure(long g, int t, int a, int o, com.google.androidgamesdk.gametextinput.State s,
         float x, float y, float w, float h, float size, int color, int weight,
@@ -215,7 +215,7 @@ STUBS['com.google.androidgamesdk.gametextinput.State'] = '''public final class S
 }'''
 
 TEST = r'''
-package org.xscc.gpui;
+package org.sarmg.nativeclient;
 import android.view.*;
 import android.view.inputmethod.*;
 import com.google.androidgamesdk.gametextinput.State;
@@ -329,11 +329,11 @@ public final class BridgeTest extends AndroidImeBridge {
 C = '''#include <stdint.h>
 static int64_t generation;
 static int count, action;
-void Java_org_xscc_gpui_AndroidImeBridge_nativeTextChanged(void *env, void *cls, int64_t gen, void *text, int ss, int se, int cs, int ce) { generation = gen; ++count; }
-void Java_org_xscc_gpui_AndroidImeBridge_nativeAction(void *env, void *cls, int64_t gen, int value) { generation = gen; action = value; ++count; }
-int64_t Java_org_xscc_gpui_BridgeTest_lastGeneration(void *env, void *cls) { return generation; }
-int Java_org_xscc_gpui_BridgeTest_callbacks(void *env, void *cls) { return count; }
-int Java_org_xscc_gpui_BridgeTest_lastAction(void *env, void *cls) { return action; }
+void Java_org_sarmg_nativeclient_AndroidImeBridge_nativeTextChanged(void *env, void *cls, int64_t gen, void *text, int ss, int se, int cs, int ce) { generation = gen; ++count; }
+void Java_org_sarmg_nativeclient_AndroidImeBridge_nativeAction(void *env, void *cls, int64_t gen, int value) { generation = gen; action = value; ++count; }
+int64_t Java_org_sarmg_nativeclient_BridgeTest_lastGeneration(void *env, void *cls) { return generation; }
+int Java_org_sarmg_nativeclient_BridgeTest_callbacks(void *env, void *cls) { return count; }
+int Java_org_sarmg_nativeclient_BridgeTest_lastAction(void *env, void *cls) { return action; }
 '''
 
 def main():
@@ -348,7 +348,7 @@ def main():
             path = root / (name.replace('.', '/') + '.java')
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('package ' + name.rsplit('.', 1)[0] + ';\n' + body)
-        test = root / 'org/xscc/gpui/BridgeTest.java'
+        test = root / 'org/sarmg/nativeclient/BridgeTest.java'
         test.parent.mkdir(parents=True, exist_ok=True)
         test.write_text(TEST)
         (root / 'callbacks.c').write_text(C)
@@ -356,7 +356,7 @@ def main():
         subprocess.run([cc, '-shared', '-fPIC', '-o', str(library), str(root / 'callbacks.c')], check=True)
         subprocess.run([java, 'com.sun.tools.javac.Main', '-source', '17', '-target', '17', '-Xlint:-options', '-d', str(root / 'classes'),
                         *map(str, root.rglob('*.java')), str(BRIDGE)], check=True)
-        subprocess.run([java, '-cp', str(root / 'classes'), 'org.xscc.gpui.BridgeTest', str(library)], check=True)
+        subprocess.run([java, '-cp', str(root / 'classes'), 'org.sarmg.nativeclient.BridgeTest', str(library)], check=True)
 
 if __name__ == '__main__':
     main()

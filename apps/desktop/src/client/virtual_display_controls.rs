@@ -1,4 +1,4 @@
-pub(super) use xscc_native_ui::virtual_display_controls as form;
+pub(super) use native_ui::virtual_display_controls as form;
 
 use super::{ManagementPanel, Reply, toolbar_controls::ToolbarMenu};
 use crate::theme;

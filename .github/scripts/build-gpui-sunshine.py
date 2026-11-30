@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and stage the vendored Sunshine engine for a native XSCC desktop package."""
+"""Build and stage the vendored Sunshine engine for a native Handy Desk desktop package."""
 
 import argparse
 import os
@@ -31,7 +31,7 @@ def stage(build, output, platform, runtime=None):
     if output.exists() or output.is_symlink():
         raise ValueError(f'Sunshine output must be new: {output}')
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='xscc-sunshine-', dir=output.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix='sunshine-stage-', dir=output.parent) as directory:
         staged = Path(directory) / 'payload'
         staged.mkdir()
         if platform == 'macos-arm64':
@@ -40,8 +40,8 @@ def stage(build, output, platform, runtime=None):
             app = staged / 'Sunshine.app'
             info_path = app / 'Contents/Info.plist'
             info = plistlib.loads(info_path.read_bytes())
-            info.update(CFBundleIdentifier='com.xscc.gpui.sunshine',
-                        CFBundleDisplayName='XSCC Streaming Host')
+            info.update(CFBundleIdentifier='org.sarmg.handydesk.streaming-host',
+                        CFBundleDisplayName='Handy Desk Streaming Host')
             info_path.write_bytes(plistlib.dumps(info))
             resources = app / 'Contents/Resources'
             copy_licenses(resources)
@@ -80,8 +80,8 @@ def main():
         os.environ.pop('GH_TOKEN', None)
         config = [
             '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTS=OFF', '-DCUDA_FAIL_ON_MISSING=OFF',
-            '-DSUNSHINE_PUBLISHER_NAME=XSCC', '-DSUNSHINE_PUBLISHER_WEBSITE=https://github.com/isarmg/xscc',
-            '-DSUNSHINE_PUBLISHER_ISSUE_URL=https://github.com/isarmg/xscc/issues',
+            '-DSUNSHINE_PUBLISHER_NAME=Handy Desk', '-DSUNSHINE_PUBLISHER_WEBSITE=https://github.com/isarmg/handy-desk',
+            '-DSUNSHINE_PUBLISHER_ISSUE_URL=https://github.com/isarmg/handy-desk/issues',
             f'-DFFMPEG_PREPARED_BINARIES={ffmpeg.as_posix()}',
         ]
         run('cmake', '-S', SOURCE.as_posix(), '-B', build.as_posix(), '-G', 'Ninja',

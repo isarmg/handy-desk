@@ -1,12 +1,12 @@
-package org.xscc.gpui.smoke;
+package org.sarmg.nativeclient.smoke;
 
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.view.SurfaceView;
 
-import org.xscc.gpui.AndroidImeBridge;
-import org.xscc.gpui.RemoteSessionPresentation;
-import org.xscc.gpui.RemoteVideoLayer;
+import org.sarmg.nativeclient.AndroidImeBridge;
+import org.sarmg.nativeclient.RemoteSessionPresentation;
+import org.sarmg.nativeclient.RemoteVideoLayer;
 
 public final class SmokeActivity extends AndroidImeBridge {
     private final RemoteSessionPresentation sessionPresentation = new RemoteSessionPresentation(this);

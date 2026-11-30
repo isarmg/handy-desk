@@ -9,7 +9,7 @@ Linux 回环测试使用实际 Sunshine 接收并解码了 H.264 视频，也验
 从主仓库根目录使用 Rust 1.99、CMake、C 工具链和 Perl 执行离线验证。OpenSSL 由 Cargo 按锁定的源码版本构建，Moonlight 复用该目标平台的 OpenSSL。
 
 ```sh
-cargo --config .cargo/native-offline.toml test --locked --offline -p xscc-moonlight-client
+cargo --config .cargo/native-offline.toml test --locked --offline -p moonlight-client
 ```
 
 Android 构建使用 `ANDROID_NDK_HOME` 指定的 NDK，目标为 ARM64 和 API 35。iOS 构建使用 Xcode 的设备或模拟器 SDK，最低版本为 26.0。可用 `CMAKE` 指定 CMake 可执行文件。[依赖源码、版本与许可证](upstream/PROVENANCE.md)

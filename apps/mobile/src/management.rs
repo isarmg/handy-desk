@@ -3,13 +3,13 @@ use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{DiagnosticSnapshot, HostAddress},
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::sync::{Notify, mpsc, watch};
-use xscc_native_management::{
+use native_management::{
     enrollment::EnrollmentError,
     manager::{Error as ManagementError, NativeHost, NativeManager, Status},
     private_fs::PrivateDirectory,
 };
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::sync::{Notify, mpsc, watch};
 
 pub enum Command {
     SignIn {
@@ -46,8 +46,8 @@ impl RustDeskHost for Controller {
 }
 #[async_trait]
 impl NativeHost for Controller {
-    fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
-        xscc_native_management::identity::ApplicationIdentity {
+    fn identity(&self) -> native_management::identity::ApplicationIdentity {
+        native_management::identity::ApplicationIdentity {
             backend: device_management::protocol::Backend::Rustdesk,
             role: device_management::protocol::InstanceRole::Controller,
         }
@@ -78,7 +78,7 @@ pub fn application_directory() -> Result<PathBuf, String> {
 }
 
 fn open(directory: PathBuf) -> Result<Arc<NativeManager>, String> {
-    let root = PrivateDirectory::create(&directory, "xscc-managed")
+    let root = PrivateDirectory::create(&directory, "handy-desk-management")
         .map_err(|error| format!("Private management directory unavailable: {error}"))?;
     let manager = NativeManager::open(root, Arc::new(Controller))
         .map_err(|error| format!("Management store initialization failed: {error}"))?;
@@ -89,7 +89,7 @@ fn open(directory: PathBuf) -> Result<Arc<NativeManager>, String> {
     librustdesk::platform::gpui_mobile::initialize(&directory, manager.clone())
         .map_err(|error| format!("Remote session initialization failed: {error}"))?;
     #[cfg(target_os = "android")]
-    log::info!("XSCC protected management storage ready");
+    log::info!("Handy Desk protected management storage ready");
     Ok(manager)
 }
 
@@ -211,7 +211,7 @@ mod tests {
     async fn android_session_owner_releases_private_directory_on_activity_drop() {
         let temporary = tempfile::tempdir().unwrap();
         let manager = NativeManager::open(
-            PrivateDirectory::create(temporary.path(), "xscc-managed").unwrap(),
+            PrivateDirectory::create(temporary.path(), "handy-desk-management").unwrap(),
             Arc::new(Controller),
         )
         .unwrap();
@@ -222,7 +222,7 @@ mod tests {
         ));
         let other_directory = tempfile::tempdir().unwrap();
         let other = NativeManager::open(
-            PrivateDirectory::create(other_directory.path(), "xscc-managed").unwrap(),
+            PrivateDirectory::create(other_directory.path(), "handy-desk-management").unwrap(),
             Arc::new(Controller),
         )
         .unwrap();
@@ -234,7 +234,7 @@ mod tests {
         drop(other);
         assert!(
             NativeManager::open(
-                PrivateDirectory::create(temporary.path(), "xscc-managed").unwrap(),
+                PrivateDirectory::create(temporary.path(), "handy-desk-management").unwrap(),
                 Arc::new(Controller),
             )
             .is_err()
@@ -243,7 +243,7 @@ mod tests {
         drop(manager);
         assert!(android_session_owner::get().is_err());
         let reopened = NativeManager::open(
-            PrivateDirectory::create(temporary.path(), "xscc-managed").unwrap(),
+            PrivateDirectory::create(temporary.path(), "handy-desk-management").unwrap(),
             Arc::new(Controller),
         )
         .unwrap();
@@ -259,7 +259,9 @@ mod tests {
     async fn reopening_preserves_installation_identity_and_single_owner() {
         let temporary = tempfile::tempdir().unwrap();
         let manager = open(temporary.path().to_owned()).unwrap();
-        let path = temporary.path().join("xscc-managed/installation.uuid");
+        let path = temporary
+            .path()
+            .join("handy-desk-management/installation.uuid");
         let identity = std::fs::read(&path).unwrap();
         assert!(open(temporary.path().to_owned()).is_err());
         manager.shutdown().await.unwrap();

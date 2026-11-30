@@ -1,5 +1,5 @@
-#ifndef XSCC_GPU_RETIREMENT_H
-#define XSCC_GPU_RETIREMENT_H
+#ifndef GPU_RETIREMENT_H
+#define GPU_RETIREMENT_H
 
 #include <algorithm>
 #include <chrono>

@@ -1,6 +1,6 @@
 # 会话码率与完整显示模式
 
-本文记录 XSCC 切换到 Sunshine 和 Moonlight 之前的显示控制实现、候选版本和实测结果。[当前串流架构](streaming.md)
+本文记录 Handy Desk 切换到 Sunshine 和 Moonlight 之前的显示控制实现、候选版本和实测结果。[当前串流架构](streaming.md)
 
 ## 2026-11-16：退出控制端保留虚拟屏
 
@@ -11,7 +11,7 @@ Windows 4.0.0-beta.8 已在本机验证断开、退出及直接关闭正在远�
 
 ## 2026-11-02：虚拟屏完整配置
 
-新 Host 在会话中公告版本化的虚拟屏配置能力。Windows 被控端顶部的“显示设置”可在连接前查询、准备签名驱动并配置；桌面和移动控制端的虚拟显示器菜单可设置总数量、分辨率、精确 Hz，以及长期保留或最后一个会话正常断开后移除。策略作用于整组 XSCC 虚拟屏。
+新 Host 在会话中公告版本化的虚拟屏配置能力。Windows 被控端顶部的“显示设置”可在连接前查询、准备签名驱动并配置；桌面和移动控制端的虚拟显示器菜单可设置总数量、分辨率、精确 Hz，以及长期保留或最后一个会话正常断开后移除。策略作用于整组 Handy Desk 虚拟屏。
 
 主机分别回报配置数量、PnP 实际识别数量、活动且可捕获数量、稳定屏幕标识和当前模式。操作带关联 ID，返回实际结果并先刷新屏幕列表；超时表示尚未确认，操作可能仍在 Windows 执行。新增屏幕只在可捕获后自动切换。删除当前屏幕后使用仍可捕获的屏幕。只修改保留策略不清除当前视频。
 
@@ -95,7 +95,7 @@ Windows 虚拟屏设备的停用、重初始化和回滚之前，现在先申请
 
 移动端鼠标模式绘制独立的 24 逻辑像素箭头，复用实际点击位置，不依赖远端光标是否隐藏、透明或尚无形状；边缘翻转箭头使其仍可见。触控模式保留原远端光标行为。远程画面外的全屏留空区域为纯黑。Android 会话申请当前物理尺寸下系统枚举的最高刷新率，退出或进入后台恢复原窗口首选模式及刷新率；系统节电、温度等策略仍可决定最终刷新率。
 
-验证边界：本轮未使用 USB 调试，未执行 Android 实机验证。现场残留屏已通过正常 Windows 管理员确认，在服务及捕获进程全部退出后仅停用 XSCC 所有的 MTT 设备；物理屏保留，其他应用的虚拟驱动未变更。未对已报告卡死的机器重复执行创建/撤销压力测试，不能据源码或交叉编译宣称内核卡死已实测消除。新版本需要真实 Windows 原生编译、Android 包构建及安装后验收。
+验证边界：本轮未使用 USB 调试，未执行 Android 实机验证。现场残留屏已通过正常 Windows 管理员确认，在服务及捕获进程全部退出后仅停用 Handy Desk 所有的 MTT 设备；物理屏保留，其他应用的虚拟驱动未变更。未对已报告卡死的机器重复执行创建/撤销压力测试，不能据源码或交叉编译宣称内核卡死已实测消除。新版本需要真实 Windows 原生编译、Android 包构建及安装后验收。
 
 必要的既有运行路径变更：
 
@@ -106,7 +106,7 @@ Windows 虚拟屏设备的停用、重初始化和回滚之前，现在先申请
 | `libs/base/src/session_protocol.rs`、`src/gpui_session.rs`、`src/client/io_loop.rs`、`src/client/streaming.rs`、`src/server/video_qos.rs`、`libs/scrap/src/common/codec.rs` | 原有 FPS 选项的合法范围及原生目标类型；沿用消息格式、QoS 和解码反馈；旧非流模式偏好范围保留。 |
 | `apps/desktop/src/client.rs`、`client/toolbar_controls.rs`、`remote_video.rs`、`remote_video/media_controls.rs` | 真实 Hz、显示器下拉及实际模式确认后的目标同步；删除旧手动 FPS 入口。 |
 | `apps/mobile/src/remote_cursor.rs`、`session_view.rs`、`session_chrome.rs` | 可见本地指针、同坐标点击、真实 Hz/显示器菜单及纯黑留空；主页配色不变。 |
-| `packaging/gpui-android/app/src/main/java/org/xscc/gpui/RemoteSessionPresentation.java`、`app/build.gradle` | 会话内临时高刷新率请求及恢复、beta20 包版本；签名、包名和绑定格式不变。 |
+| `packaging/gpui-android/app/src/main/java/org/sarmg/nativeclient/RemoteSessionPresentation.java`、`app/build.gradle` | 会话内临时高刷新率请求及恢复、beta20 包版本；签名、包名和绑定格式不变。 |
 | Windows 工作流及既有 FPS/菜单测试 | 将生命周期释放和任意合法目标 FPS 回归纳入原生构建验证，避免空测试过滤通过。 |
 
 

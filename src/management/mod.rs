@@ -1,5 +1,5 @@
 //! In-process management lifecycle and native session authorization.
-pub use xscc_native_management::{binding_store as store, enrollment};
+pub use native_management::{binding_store as store, enrollment};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod owner;
@@ -18,7 +18,7 @@ pub(crate) use transport::{check_controller, connect};
 mod mobile;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) use mobile::start_runtime as initialize_mobile;
-pub use xscc_native_management::{
+pub use native_management::{
     manager::{Reply, Request},
     session::SessionPermit,
 };
@@ -37,9 +37,9 @@ use device_management::{
     },
 };
 #[cfg(any(target_os = "android", target_os = "ios"))]
-use xscc_native_management::manager::NativeManager;
+use native_management::manager::NativeManager;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use xscc_native_management::{
+use native_management::{
     manager::{NativeHost, NativeManager},
     private_fs,
 };
@@ -98,8 +98,8 @@ impl RustDeskHost for Host {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[async_trait]
 impl NativeHost for Host {
-    fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
-        xscc_native_management::identity::ApplicationIdentity {
+    fn identity(&self) -> native_management::identity::ApplicationIdentity {
+        native_management::identity::ApplicationIdentity {
             backend: device_management::protocol::Backend::Rustdesk,
             role: if crate::gpui_host::is_host() {
                 device_management::protocol::InstanceRole::Controlled

@@ -12,8 +12,8 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const COMPACT_WEBSOCKET_SUBPROTOCOL: &str = "xscs-management.v5";
-pub const MANAGEMENT_SUBPROTOCOL_HEADER: &str = "x-xscs-management-subprotocol";
+pub const COMPACT_WEBSOCKET_SUBPROTOCOL: &str = "device-management.v5";
+pub const MANAGEMENT_SUBPROTOCOL_HEADER: &str = "x-device-management-subprotocol";
 const MAX_PEER_FRESHNESS_MS: u16 = 45_000;
 pub const MIN_PROOF_INTERVAL: Duration = Duration::from_secs(5);
 

@@ -24,7 +24,7 @@ impl Connection {
     fn open() -> ResultType<Self> {
         let mainloop =
             Mainloop::new().ok_or_else(|| anyhow!("could not create audio event loop"))?;
-        let context = Context::new(&mainloop, "XSCC audio input")
+        let context = Context::new(&mainloop, "Handy Desk audio input")
             .ok_or_else(|| anyhow!("could not create audio context"))?;
         let mut connection = Self { context, mainloop };
         connection.context.connect(None, FlagSet::NOFLAGS, None)?;

@@ -1,6 +1,6 @@
 /**
  * @file src/httpcommon.cpp
- * @brief Load the streaming credentials provisioned by XSCC.
+ * @brief Load the streaming credentials provisioned by Handy Desk.
  */
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 

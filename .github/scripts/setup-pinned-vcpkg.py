@@ -19,10 +19,10 @@ WINDOWS_BYTES = 6745912
 def prepare_root(root):
     if root.resolve() == SOURCE:
         raise RuntimeError("Choose a build directory outside the repository build scripts")
-    if root.exists() and any(root.iterdir()) and not (root / ".xscc-native-build").is_file():
+    if root.exists() and any(root.iterdir()) and not (root / ".native-build").is_file():
         raise RuntimeError("Refusing to initialize a nonempty native package directory")
     shutil.copytree(SOURCE, root, dirs_exist_ok=True)
-    (root / ".xscc-native-build").touch()
+    (root / ".native-build").touch()
 
 
 def tool_spec(metadata, system, machine):

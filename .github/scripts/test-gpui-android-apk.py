@@ -49,7 +49,7 @@ class AlignmentTests(unittest.TestCase):
                             module.verify(apk)
 
     def test_permission_modes_are_explicit(self):
-        package = "org.sarmg.xscc.gpui.preview"
+        package = "org.sarmg.handydesk.preview"
         badging = ("package: name='" + package + "'\nsdkVersion:'35'\n"
                    "targetSdkVersion:'36'\nnative-code: 'arm64-v8a'\n"
                    "uses-permission: name='android.permission.INTERNET'\n")
@@ -66,7 +66,7 @@ class AlignmentTests(unittest.TestCase):
                                   tree, package, "management")
 
     def test_internal_permission_requires_exact_signature_and_backup_disabled(self):
-        package = "org.xscc.gpui.smoke"
+        package = "org.sarmg.handydesk.smoke"
         permission = package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         badging = ("package: name='" + package + "'\nsdkVersion:'35'\n"
                    "targetSdkVersion:'36'\nnative-code: 'arm64-v8a'\n"

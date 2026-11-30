@@ -163,7 +163,7 @@ pub struct AccessPeer {
 pub struct AccessPolicy {
     pub binding: Binding,
     pub role: InstanceRole,
-    /// Refreshed by xscs every five seconds. Host must fail closed after this lease.
+    /// Refreshed by handy-desk-server every five seconds. Host must fail closed after this lease.
     pub valid_for_ms: u64,
     pub peers: Vec<AccessPeer>,
 }

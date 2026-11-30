@@ -43,8 +43,8 @@ unsafe extern "C" {
     fn was_connection_terminated() -> bool;
     #[link_name = "LiRequestIdrFrame"]
     fn request_idr_frame();
-    fn xscc_moonlight_start(launch: *const NativeLaunch, audio: *const NativeAudioSink) -> c_int;
-    fn xscc_moonlight_poll_video(
+    fn moonlight_start(launch: *const NativeLaunch, audio: *const NativeAudioSink) -> c_int;
+    fn moonlight_poll_video(
         buffer: *mut u8,
         capacity: usize,
         length: *mut usize,
@@ -52,7 +52,7 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-/// Values from the authorization-checked XSCC launch response.
+/// Values from the authorization-checked Handy Desk launch response.
 pub struct StreamLaunch<'a> {
     pub host: &'a CStr,
     pub app_version: &'a CStr,
@@ -161,7 +161,7 @@ impl Connection {
         let sink = audio.sink();
         // Startup copies the callback table. The boxed audio context stays alive until
         // the engine has stopped on either failure or Connection::drop.
-        let result = unsafe { xscc_moonlight_start(&native, &sink) };
+        let result = unsafe { moonlight_start(&native, &sink) };
         if result != 0 {
             return Err(StartError::Engine(result));
         }
@@ -180,7 +180,7 @@ impl Connection {
         let mut key_frame = false;
         // The bridge copies into the supplied capacity and releases the engine frame before return.
         let result = unsafe {
-            xscc_moonlight_poll_video(
+            moonlight_poll_video(
                 buffer.as_mut_ptr(),
                 buffer.len(),
                 &mut length,
@@ -261,7 +261,7 @@ mod tests {
             input_iv: [0; 16],
         };
         // Moonlight rejects an empty capability mask before starting its network stack.
-        assert_ne!(unsafe { xscc_moonlight_start(&native, ptr::null()) }, 0);
+        assert_ne!(unsafe { moonlight_start(&native, ptr::null()) }, 0);
     }
 
     #[test]

@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 # todo - set this conditionally
 
 project(Sunshine VERSION 2026.914.233613
-        DESCRIPTION "XSCC native streaming host")
+        DESCRIPTION "Handy Desk native streaming host")
 
 # Minimum separately installed Virtual HID Driver version supported by this build.
 set(LIBVIRTUALHID_MINIMUM_VERSION "2026.914.1218.10")

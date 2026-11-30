@@ -10,10 +10,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use std::{collections::HashSet, num::NonZeroU64, time::Duration};
-use tokio::time::{Instant, timeout};
-use xcss::server_cli::ContractJson;
-use xscs_protocol::{
+use device_management_protocol::{
     Backend, Binding, ClientMessage, DeliveryMode, EnrollmentRequest, HostAddress,
     MAX_MESSAGE_BYTES, ManagerMessage, PairingRequest, WEBSOCKET_SUBPROTOCOL,
     compact_access::{
@@ -21,6 +18,9 @@ use xscs_protocol::{
         RenewalMessage, RenewalRequest,
     },
 };
+use std::{collections::HashSet, num::NonZeroU64, time::Duration};
+use tokio::time::{Instant, timeout};
+use xcss::server_cli::ContractJson;
 
 pub(super) async fn client_access(
     State(state): State<WorkerState>,
@@ -159,13 +159,13 @@ pub(super) async fn client_connect(
             let _permit = permit;
             let mut pending = None;
             let session = uuid::Uuid::new_v4().to_string();
-            tracing::info!(event = "xscs.instance.connected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
+            tracing::info!(event = "management.instance.connected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
             if let Err(error) = serve_client(&state, socket, device, &binding, &authenticated_credential_hash, SocketSession { id: &session, compact }, &mut pending).await {
-                tracing::warn!(event = "xscs.instance.connection_failed", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str(), error = ?error, "client session ended with an error");
+                tracing::warn!(event = "management.instance.connection_failed", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str(), error = ?error, "client session ended with an error");
             }
             if let Some(operation) = pending
                 && let Err(error) = state.operations.disconnected(&operation).await {
-                tracing::warn!(event = "xscs.instance.cleanup_failed", phase = "operation_disconnect",
+                tracing::warn!(event = "management.instance.cleanup_failed", phase = "operation_disconnect",
                     instance_id = %binding.device_id, task_id = session.as_str(),
                     request_id = request_id.as_str(), error = ?error,
                     "pending operation cleanup failed");
@@ -182,14 +182,14 @@ pub(super) async fn client_connect(
                     wake_presence_peers(&state, &id).await;
                 }
                 Err(error) => {
-                    tracing::warn!(event = "xscs.instance.cleanup_failed", phase = "session_clear",
+                    tracing::warn!(event = "management.instance.cleanup_failed", phase = "session_clear",
                         instance_id = %binding.device_id, task_id = session.as_str(),
                         request_id = request_id.as_str(), error = ?error,
                         "session presence cleanup failed");
                 }
                 _ => {}
             }
-            tracing::info!(event = "xscs.instance.disconnected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
+            tracing::info!(event = "management.instance.disconnected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
         }))
 }
 async fn receive(socket: &mut WebSocket) -> AppResult<ClientMessage> {
@@ -572,13 +572,13 @@ async fn serve_client(
                                 // Liveness evidence does not extend the fixed 90s execution budget/120s lease.
                             }
                             ClientMessage::Result{operation_id,report}=>{
-                                if let xscs_protocol::Report::DiagnosticsRead { snapshot } = &report
+                                if let device_management_protocol::Report::DiagnosticsRead { snapshot } = &report
                                     && snapshot.backend != capabilities.backend {
                                     return Err(AppError::BadRequest("Client 诊断类型与实例不匹配".into()));
                                 }
                                 let operation = if let Some(operation)=pending.as_ref().filter(|op|op.operation.operation_id==operation_id){operation.clone()}else{state.operations.receipt_operation(&operation_id,binding).await?};
                                 let fingerprint=state.operations.task(&operation)?.fingerprint().map_err(|_|AppError::Unauthorized)?;
-                                let report_digest=xscs_protocol::report_digest(&report).map_err(|_|AppError::Unauthorized)?;
+                                let report_digest=device_management_protocol::report_digest(&report).map_err(|_|AppError::Unauthorized)?;
                                 state.operations.accept_replayed_result(&operation,session,report).await?;
                                 if result_completes_pending(pending.as_ref().map(|op|op.operation.operation_id.as_str()), awaiting_inspection_start, &operation_id){*pending=None;wake.notify_one();}
                                 // Only acknowledge after the transaction has durably committed.

@@ -66,7 +66,7 @@ fn validate_configuration(config: &VirtualDisplayConfiguration) -> ResultType<()
         bail!("macOS virtual displays are available for the current host process only");
     }
     if config.count > MAX_DISPLAYS || config.modes.len() > MAX_MODES {
-        bail!("macOS supports up to {MAX_DISPLAYS} XSCC virtual displays and {MAX_MODES} modes");
+        bail!("macOS supports up to {MAX_DISPLAYS} Handy Desk virtual displays and {MAX_MODES} modes");
     }
     for mode in &config.modes {
         if !(320..=7680).contains(&mode.width)
@@ -321,7 +321,7 @@ pub(crate) fn configure_session_displays(
             serial
         };
         created.push(Arc::new(VirtualDisplay::create(
-            &format!("XSCC Virtual Display {}", index + 1),
+            &format!("Handy Desk Virtual Display {}", index + 1),
             serial,
             &native_modes,
         )?));

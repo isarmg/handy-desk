@@ -13,23 +13,23 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid package version' }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$profileSuffix = if ($env:XSCC_RUST_PROFILE -eq 'stream-debug') { '-debug' } else { '' }
-$installer = Join-Path $root "dist/desktop/xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.exe"
-$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'XSCC'
-$exe = Join-Path $installed 'xscc-desktop.exe'
-$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\XSCC'
+$profileSuffix = if ($env:NATIVE_BUILD_PROFILE -eq 'stream-debug') { '-debug' } else { '' }
+$installer = Join-Path $root "dist/desktop/handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.exe"
+$installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Handy Desk'
+$exe = Join-Path $installed 'handy-desk.exe'
+$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk'
 $systemProfile = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\S-1-5-18').ProfileImagePath)
-$state = Join-Path $systemProfile 'AppData/Local/xscc-managed-host'
+$state = Join-Path $systemProfile 'AppData/Local/handy-desk-host'
 $identity = Join-Path $state 'installation.uuid'
 $sentinel = Join-Path $installed 'preserve-smoke-test.txt'
 $servicesBefore = @(Get-CimInstance Win32_Service | Select-Object -ExpandProperty Name)
 $driversBefore = @(Get-CimInstance Win32_SystemDriver | Select-Object -ExpandProperty Name)
 $sunshine = Join-Path $installed 'sunshine\sunshine.exe'
-$firewallNames = @('XSCC Host TCP', 'XSCC Host UDP', 'XSCC Sunshine TCP', 'XSCC Sunshine UDP')
+$firewallNames = @('Handy Desk Host TCP', 'Handy Desk Host UDP', 'Handy Desk Sunshine TCP', 'Handy Desk Sunshine UDP')
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
-    throw 'Refusing to test over existing XSCC firewall rules'
+    throw 'Refusing to test over existing Handy Desk firewall rules'
 }
-if ('XSCC Host' -in $servicesBefore -or (Test-Path $installed) -or (Test-Path $key) -or (Test-Path $state)) {
+if ('Handy Desk Host' -in $servicesBefore -or (Test-Path $installed) -or (Test-Path $key) -or (Test-Path $state)) {
     throw 'Refusing to test over an existing host installation or management identity'
 }
 if (-not (Test-Path $installer)) { throw 'Host candidate installer is missing' }
@@ -45,18 +45,18 @@ function Invoke-Installer([string] $Path) {
     } finally { $process.Dispose() }
 }
 function Get-HostService {
-    Get-CimInstance Win32_Service -Filter "Name='XSCC Host'"
+    Get-CimInstance Win32_Service -Filter "Name='Handy Desk Host'"
 }
 function Write-RemainingPackageProcesses {
     try {
-        $running = @(Get-CimInstance Win32_Process -Filter "Name='xscc-desktop.exe' OR Name='sunshine.exe'" -ErrorAction Stop |
+        $running = @(Get-CimInstance Win32_Process -Filter "Name='handy-desk.exe' OR Name='sunshine.exe'" -ErrorAction Stop |
             Where-Object { ([string]$_.ExecutablePath).Replace('\\?\', '') -in @($exe, $sunshine) })
     } catch {
-        Write-Warning 'Could not query installed XSCC processes'
+        Write-Warning 'Could not query installed Handy Desk processes'
         return
     }
     if ($running.Count -eq 0) {
-        Write-Warning 'No running process matching the installed XSCC executable paths was found'
+        Write-Warning 'No running process matching the installed Handy Desk executable paths was found'
     }
     foreach ($item in $running) {
         $role = [regex]::Match([string]$item.CommandLine, '\s(--(?:service|server|xscc-managed))$').Groups[1].Value
@@ -80,16 +80,16 @@ try {
         -not (Test-Path (Join-Path $installed 'sunshine/assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
         throw 'Embedded Sunshine or its Windows capture shaders are missing'
     }
-    $sunshineProfile = $env:XSCC_SUNSHINE_PROFILE
+    $sunshineProfile = $env:SUNSHINE_PROFILE
     try {
-        $env:XSCC_SUNSHINE_PROFILE = Join-Path $env:RUNNER_TEMP 'sunshine-embedded-smoke'
+        $env:SUNSHINE_PROFILE = Join-Path $env:RUNNER_TEMP 'sunshine-embedded-smoke'
         $sunshineVersion = & $sunshine --version 2>&1
         if ($LASTEXITCODE -ne 0 -or ($sunshineVersion | Out-String) -notmatch 'Sunshine version:\s+\d+\.\d+\.\d+') {
             throw 'Installed Sunshine failed to start with its packaged dependencies'
         }
-    } finally { $env:XSCC_SUNSHINE_PROFILE = $sunshineProfile }
+    } finally { $env:SUNSHINE_PROFILE = $sunshineProfile }
     Write-Host 'HOST_CI_STAGE=verify-service'
-    foreach ($program in @(@{ Name = 'XSCC Host'; Path = $exe }, @{ Name = 'XSCC Sunshine'; Path = $sunshine })) {
+    foreach ($program in @(@{ Name = 'Handy Desk Host'; Path = $exe }, @{ Name = 'Handy Desk Sunshine'; Path = $sunshine })) {
         foreach ($protocol in @('TCP', 'UDP')) {
             $name = "$($program.Name) $protocol"
             $rules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -eq $name)
@@ -122,11 +122,11 @@ try {
 [System.Runtime.InteropServices.DllImport("kernel32.dll")]
 public static extern uint WTSGetActiveConsoleSessionId();
 '@
-    $console = [Xscc.HostInstallerSession]::WTSGetActiveConsoleSessionId()
+    $console = [HandyDesk.HostInstallerSession]::WTSGetActiveConsoleSessionId()
     if ($console -ne [uint32]::MaxValue -and $console -ne 0) {
         $deadline = (Get-Date).AddSeconds(20)
         do {
-            $desktopServer = Get-CimInstance Win32_Process -Filter "Name='xscc-desktop.exe' AND SessionId=$console" |
+            $desktopServer = Get-CimInstance Win32_Process -Filter "Name='handy-desk.exe' AND SessionId=$console" |
                 Where-Object { $_.ParentProcessId -eq $service.ProcessId -and
                     ([string]$_.ExecutablePath).Replace('\\?\', '') -ieq $exe -and
                     $_.CommandLine -match '\s--server$' }
@@ -138,7 +138,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
         Write-Warning 'Desktop process check skipped because the disposable runner has no active console session'
     }
     $added = @(Get-CimInstance Win32_Service | Where-Object Name -notin $servicesBefore | Select-Object -ExpandProperty Name)
-    if ($added.Count -ne 1 -or $added[0] -ne 'XSCC Host') { throw 'Unexpected service registrations were observed' }
+    if ($added.Count -ne 1 -or $added[0] -ne 'Handy Desk Host') { throw 'Unexpected service registrations were observed' }
     if (@(Get-CimInstance Win32_SystemDriver | Where-Object Name -notin $driversBefore).Count -gt 0) { throw 'Unexpected driver registration was observed' }
     $deadline = (Get-Date).AddSeconds(60)
     while ((-not (Test-Path $identity) -or -not (Test-Path (Join-Path $state 'management'))) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
@@ -146,7 +146,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
     Assert-Unbound
     try { $identityHash = (Get-FileHash $identity -Algorithm SHA256).Hash }
     catch [System.UnauthorizedAccessException] { Write-Warning 'Identity contents are inaccessible; no ACL changes will be made' }
-    if ($env:XSCC_VALIDATE_VIRTUAL_DISPLAY_DRIVER -eq 'true') {
+    if ($env:VALIDATE_VIRTUAL_DISPLAY_DRIVER -eq 'true') {
         $driver = Get-Content -Raw (Join-Path $root 'packaging/gpui-windows/virtual-display-vdd-driver.json') | ConvertFrom-Json
         $catalog = Join-Path $installed 'mtt_vdd/mttvdd.cat'
         if ((Get-FileHash $catalog -Algorithm SHA256).Hash.ToLowerInvariant() -cne $driver.files.'mttvdd.cat') {
@@ -167,7 +167,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
             }
         } finally { $store.Close() }
         Write-Host 'VDD_CI_STAGE=read-test-artifact'
-        $buildLog = Join-Path $env:RUNNER_TEMP 'xscc-vdd-test-build.jsonl'
+        $buildLog = Join-Path $env:RUNNER_TEMP 'vdd-test-build.jsonl'
         if (-not (Test-Path -LiteralPath $buildLog)) { throw 'Prepared native test build manifest is missing' }
         $buildOutput = Get-Content -LiteralPath $buildLog
         $testArtifacts = @($buildOutput | ForEach-Object {
@@ -178,20 +178,20 @@ public static extern uint WTSGetActiveConsoleSessionId();
         })
         if ($testArtifacts.Count -ne 1) { throw 'Expected exactly one native root test executable' }
         Write-Host 'VDD_CI_STAGE=stop-service'
-        Stop-Service -Name 'XSCC Host' -ErrorAction Stop
-        (Get-Service -Name 'XSCC Host').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        Stop-Service -Name 'Handy Desk Host' -ErrorAction Stop
+        (Get-Service -Name 'Handy Desk Host').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         $stopDeadline = (Get-Date).AddSeconds(30)
-        while (@(Get-Process -Name 'xscc-desktop' -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $stopDeadline) {
+        while (@(Get-Process -Name 'handy-desk' -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $stopDeadline) {
             Start-Sleep -Milliseconds 250
         }
-        if (@(Get-Process -Name 'xscc-desktop' -ErrorAction SilentlyContinue).Count -gt 0) {
+        if (@(Get-Process -Name 'handy-desk' -ErrorAction SilentlyContinue).Count -gt 0) {
             throw 'Installed host did not exit normally before the disposable VDD test'
         }
-        $releaseBackup = Join-Path $env:RUNNER_TEMP "xscc-host-before-vdd-$env:GITHUB_RUN_ID.exe"
+        $releaseBackup = Join-Path $env:RUNNER_TEMP "host-before-vdd-$env:GITHUB_RUN_ID.exe"
         if (Test-Path $releaseBackup) { throw 'Refusing to overwrite an existing host backup' }
         $releaseHash = (Get-FileHash $exe -Algorithm SHA256).Hash
         Copy-Item -LiteralPath $exe -Destination $releaseBackup -ErrorAction Stop
-        $driverLogDirectory = Join-Path $env:RUNNER_TEMP 'xscc-vdd-diagnostics'
+        $driverLogDirectory = Join-Path $env:RUNNER_TEMP 'vdd-diagnostics'
         New-Item -ItemType Directory -Path $driverLogDirectory -Force | Out-Null
         $driverLog = Join-Path $driverLogDirectory 'driver-check.log'
         Set-Content -LiteralPath $driverLog -Value '' -NoNewline -Encoding utf8
@@ -209,8 +209,8 @@ public static extern uint WTSGetActiveConsoleSessionId();
             Write-Host 'VDD_CI_STAGE=restore-host'
             Copy-Item -LiteralPath $releaseBackup -Destination $exe -Force -ErrorAction Stop
             if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $releaseHash) { throw 'Release host restoration checksum differs' }
-            Start-Service -Name 'XSCC Host' -ErrorAction Stop
-            (Get-Service -Name 'XSCC Host').WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+            Start-Service -Name 'Handy Desk Host' -ErrorAction Stop
+            (Get-Service -Name 'Handy Desk Host').WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
         }
         $driverOutput = Get-Content -LiteralPath $driverLog -Raw
         if ($driverExit -ne 0 -or $driverOutput -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;' -or
@@ -262,7 +262,7 @@ if ((Get-HostService) -or (Test-Path $key)) {
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'
 }
-foreach ($name in @('xscc-desktop.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
+foreach ($name in @('handy-desk.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
     if (Test-Path (Join-Path $installed $name)) {
         Write-RemainingPackageProcesses
         throw "Known package file was not removed: $name"

@@ -1,4 +1,4 @@
-"""Deterministic current-schema composer for XSCS."""
+"""Deterministic current-schema composer for Handy Desk Server."""
 
 from __future__ import annotations
 

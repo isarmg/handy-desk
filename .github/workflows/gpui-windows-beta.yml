@@ -79,7 +79,7 @@ jobs:
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
-      XSCC_RUST_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
+      NATIVE_BUILD_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
       PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -120,8 +120,8 @@ jobs:
           set -euo pipefail
           export CC=gcc CXX=g++
           python .github/scripts/build-gpui-sunshine.py --platform windows-amd64 \
-            --build "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine-build")" \
-            --output "$(cygpath -m "$RUNNER_TEMP/xscc-sunshine")" \
+            --build "$(cygpath -m "$RUNNER_TEMP/sunshine-build")" \
+            --output "$(cygpath -m "$RUNNER_TEMP/sunshine-stage")" \
             --windows-runtime "$(cygpath -m /ucrt64/bin)"
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
@@ -136,7 +136,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned asset download regression failed' }
           python .github/scripts/test-setup-pinned-vcpkg.py
           if ($LASTEXITCODE -ne 0) { throw 'Pinned native setup regression failed' }
-          python .github/scripts/setup-pinned-vcpkg.py --root "$env:RUNNER_TEMP/xscc-vcpkg"
+          python .github/scripts/setup-pinned-vcpkg.py --root "$env:RUNNER_TEMP/native-vcpkg"
           if ($LASTEXITCODE -ne 0) { throw 'Pinned native tool setup failed' }
       - name: Record hosted native toolchain image
         id: native-toolchain
@@ -167,7 +167,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native codec dependency build failed' }
       - name: Test AMF asynchronous input and retirement
         env:
-          XSCC_BUILD_ONLY: ${{ inputs.build_only }}
+          NATIVE_BUILD_ONLY: ${{ inputs.build_only }}
         run: |
           $nativeDependencies = Join-Path $env:VCPKG_ROOT 'installed/x64-windows-static'
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -179,7 +179,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'AMF asynchronous input regression failed' }
           python .github/scripts/test-gpui-gpu-retirement.py --cxx cl.exe
           if ($LASTEXITCODE -ne 0) { throw 'GPU retirement regression failed' }
-          if ($env:XSCC_BUILD_ONLY -ne 'true') {
+          if ($env:NATIVE_BUILD_ONLY -ne 'true') {
             $env:PKG_CONFIG_PATH = Join-Path $nativeDependencies 'lib/pkgconfig'
             $pkgconf = Join-Path $nativeDependencies 'tools/pkgconf/pkgconf.exe'
             python ./.github/scripts/test-gpui-amf-frame-owner.py --cc "$env:ProgramFiles/LLVM/bin/clang.exe" --cxx cl.exe --pkg-config $pkgconf
@@ -213,7 +213,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Desktop application tests failed' }
-          cargo test --locked -p xscc-native-ui --target x86_64-pc-windows-msvc
+          cargo test --locked -p native-ui --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI tests failed' }
       - name: Test pointer click positioning
         if: ${{ !inputs.build_only }}
@@ -326,7 +326,7 @@ jobs:
               throw "UDP test failed or matched zero tests: $($case[1])"
             }
           }
-          cargo test --locked -p xscc-session-transport --target x86_64-pc-windows-msvc
+          cargo test --locked -p session-transport --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
           foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::connection::tests', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
             ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
@@ -396,13 +396,13 @@ jobs:
         if: inputs.validate_virtual_display_driver
         timeout-minutes: 10
         run: |
-          cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc --no-run --message-format=json > (Join-Path $env:RUNNER_TEMP 'xscc-vdd-test-build.jsonl')
+          cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc --no-run --message-format=json > (Join-Path $env:RUNNER_TEMP 'vdd-test-build.jsonl')
           if ($LASTEXITCODE -ne 0) { throw 'Native VDD test executable build failed' }
       - name: Build standalone executable
         run: |
           $features = 'native-host-vram'
-          cargo build --locked --profile $env:XSCC_RUST_PROFILE --manifest-path apps/desktop/Cargo.toml --features $features --bin xscc-desktop --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "Build failed for profile $env:XSCC_RUST_PROFILE" }
+          cargo build --locked --profile $env:NATIVE_BUILD_PROFILE --manifest-path apps/desktop/Cargo.toml --features $features --bin handy-desk --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Build failed for profile $env:NATIVE_BUILD_PROFILE" }
       - name: Prepare and verify final application manifest
         run: ./.github/scripts/prepare-gpui-manifest.ps1
       - name: Verify existing elevated runner token for host CLI
@@ -431,25 +431,25 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           RUN_ID: ${{ github.run_id }}
-          XSCC_SUNSHINE_STAGE: ${{ runner.temp }}/xscc-sunshine
+          SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: ./packaging/gpui-windows/package.ps1
       - name: Smoke test host service install and uninstall on disposable runner
         if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}
         timeout-minutes: 10
         env:
-          XSCC_VALIDATE_VIRTUAL_DISPLAY_DRIVER: ${{ inputs.validate_virtual_display_driver }}
+          VALIDATE_VIRTUAL_DISPLAY_DRIVER: ${{ inputs.validate_virtual_display_driver }}
         run: ./.github/scripts/test-gpui-host-installer.ps1 -ApprovedDisposableRunner
       - name: Save disposable-driver diagnostics
         if: always() && inputs.validate_virtual_display_driver
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-host-vdd-diagnostics-${{ github.run_id }}
-          path: ${{ runner.temp }}/xscc-vdd-diagnostics/driver-check.log
+          name: host-vdd-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/vdd-diagnostics/driver-check.log
           if-no-files-found: ignore
           retention-days: 14
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-managed-unsigned${{ inputs.stream_debug && '-debug' || '' }}
+          name: handy-desk-${{ inputs.package_version || '4.0.0-beta.1' }}-windows11-x86_64-managed-unsigned${{ inputs.stream_debug && '-debug' || '' }}
           path: dist/desktop/*
           if-no-files-found: error
           retention-days: 30

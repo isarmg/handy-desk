@@ -1,12 +1,12 @@
 # TCP management and UDP media
 
 One-KVM native sessions and explicit LAN diagnostics use the transport in
-`crates/session-transport`. XSCC desktop and mobile sessions to XSCC hosts use
+`crates/session-transport`. Handy Desk desktop and mobile sessions to Handy Desk hosts use
 Sunshine and Moonlight. [Native streaming](streaming.md)
 
 ## Network layout
 
-- xscs management, authentication and authorization: existing HTTP/WebSocket
+- account-server management, authentication and authorization: existing HTTP/WebSocket
   over TCP. HTTPS termination remains a deployment concern for Caddy or another
   reverse proxy; no new TLS requirement is introduced by this change.
 - Direct session login, keyboard/buttons, cursor metadata, clipboard and other
@@ -19,7 +19,7 @@ The Host binds TCP and UDP to the same configured direct port (default 21118).
 The controller uses the IP and port of its actual connected TCP socket, not a
 second DNS lookup or the Host's local port. NAT deployments must forward both
 protocols on that external numeric port. An HTTP reverse proxy or management
-tunnel alone does not forward session media. No new xscs media relay is added.
+tunnel alone does not forward session media. No new account-server media relay is added.
 The Windows Host installer owns program-scoped TCP/UDP inbound rules; portable
 or other-platform deployments must permit the same direct port themselves.
 

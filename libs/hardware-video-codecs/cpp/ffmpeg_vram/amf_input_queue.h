@@ -1,5 +1,5 @@
-#ifndef XSCC_AMF_INPUT_QUEUE_H
-#define XSCC_AMF_INPUT_QUEUE_H
+#ifndef AMF_INPUT_QUEUE_H
+#define AMF_INPUT_QUEUE_H
 
 #include <array>
 #include <cstddef>

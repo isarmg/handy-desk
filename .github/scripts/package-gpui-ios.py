@@ -29,8 +29,8 @@ def bundle_short_version(package_version):
 
 
 def validate_metadata(info):
-    require(info.get('CFBundleIdentifier') == 'org.sarmg.xscc.gpui.preview', 'Unexpected bundle ID')
-    require(info.get('CFBundleExecutable') == 'xscc-mobile', 'Unexpected executable')
+    require(info.get('CFBundleIdentifier') == 'org.sarmg.handydesk.preview', 'Unexpected bundle ID')
+    require(info.get('CFBundleExecutable') == 'handy-desk-mobile', 'Unexpected executable')
     require(info.get('CFBundlePackageType') == 'APPL', 'Not an app')
     require(info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'Not a device app')
     require(info.get('MinimumOSVersion') == '26.0', 'Expected minimum iOS 26.0')
@@ -82,12 +82,12 @@ def package(binary, output, view_only=False, playback_preview=False):
     package_version = os.environ.get('PACKAGE_VERSION', info['CFBundleShortVersionString'])
     info['CFBundleShortVersionString'] = bundle_short_version(package_version)
     mode = 'interactive-playback-preview' if playback_preview else ('view-only' if view_only else 'management')
-    name = f'xscc-gpui-{mode}-{sha[:12]}-ios26-arm64-unsigned.ipa'
+    name = f'handy-desk-{mode}-{sha[:12]}-ios26-arm64-unsigned.ipa'
     output.mkdir(parents=True, exist_ok=True)
     ipa = (output / name).resolve()
-    with tempfile.TemporaryDirectory(prefix='xscc-gpui-ios-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='handy-desk-ios-') as temporary:
         payload = Path(temporary) / 'Payload'
-        app = payload / 'XSCC.app'
+        app = payload / 'HandyDesk.app'
         app.mkdir(parents=True)
         executable = app / info['CFBundleExecutable']
         shutil.copy2(binary, executable)
@@ -102,7 +102,7 @@ def package(binary, output, view_only=False, playback_preview=False):
         (app / 'Info.plist').write_bytes(plistlib.dumps(info))
         subprocess.run(['ditto', '-c', '-k', '--keepParent', '--norsrc', str(payload), str(ipa)], check=True)
     with zipfile.ZipFile(ipa) as zipped:
-        require(f'Payload/XSCC.app/{info["CFBundleExecutable"]}' in zipped.namelist(), 'Missing executable')
+        require(f'Payload/HandyDesk.app/{info["CFBundleExecutable"]}' in zipped.namelist(), 'Missing executable')
         require(all(n == 'Payload' or n.startswith('Payload/') for n in zipped.namelist()), 'Invalid IPA root')
         require(not any(n.endswith('embedded.mobileprovision') or '/_CodeSignature/' in n
                         for n in zipped.namelist()), 'Unexpected signing material')

@@ -17,13 +17,15 @@ def direct_dependencies(relative):
 
 def check():
     assert not direct_dependencies('crates/session-model'), 'Frame contract must be platform-independent'
-    assert direct_dependencies('crates/native-ui') == {'gpui', 'xscc-session-model', 'unicode-segmentation'}
-    assert not ({'scrap', 'librustdesk', 'rustdesk', 'gpui', 'xscc-native-ui'} & direct_dependencies('crates/session-transport'))
+    assert direct_dependencies('crates/native-ui') == {'gpui', 'session-model', 'unicode-segmentation'}
+    assert not ({'scrap', 'librustdesk', 'rustdesk', 'gpui', 'native-ui'} & direct_dependencies('crates/session-transport'))
     for product in ('apps/desktop', 'apps/mobile'):
-        assert 'xscc-native-ui' in direct_dependencies(product), product
+        assert 'native-ui' in direct_dependencies(product), product
         assert not (ROOT / product / 'Cargo.lock').exists(), product
+    kvm_transport = manifest('one-kvm')['dependencies']['session-transport']
+    assert (ROOT / 'one-kvm' / kvm_transport['path']).resolve() == ROOT / 'crates/session-transport'
     kvm = manifest('one-kvm/crates/management')['dependencies']
-    for key, destination in [('device-management', 'crates/management'), ('xscc-native-management', 'crates/native-management')]:
+    for key, destination in [('device-management', 'crates/management'), ('native-management', 'crates/native-management')]:
         assert (ROOT / 'one-kvm/crates/management' / kvm[key]['path']).resolve() == ROOT / destination
     for retired in ('src/session_transport.rs', 'src/udp_host.rs',
                     'src/client/udp_media.rs', 'src/server/video_pipeline.rs',
@@ -31,12 +33,12 @@ def check():
         assert not (ROOT / retired).exists(), retired
     core = manifest('.')
     assert 'experimental-quic' not in core['features']
-    assert core['dependencies']['xscc-session-transport']['path'] == 'crates/session-transport'
-    protocol = manifest('crates/management')['dependencies']['xscs-protocol']
+    assert core['dependencies']['session-transport']['path'] == 'crates/session-transport'
+    protocol = manifest('crates/management')['dependencies']['device-management-protocol']
     server_workspace = manifest('server')['workspace']
     shared_protocol = ROOT / 'server/crates/protocol'
     assert (ROOT / 'crates/management' / protocol['path']).resolve() == shared_protocol
-    assert (ROOT / 'server' / server_workspace['dependencies']['xscs-protocol']['path']).resolve() == shared_protocol
+    assert (ROOT / 'server' / server_workspace['dependencies']['device-management-protocol']['path']).resolve() == shared_protocol
     assert protocol['default-features'] is False
     assert manifest('crates/management')['package']['name'] == 'device-management'
     assert core['dependencies']['device-management']['path'] == 'crates/management'

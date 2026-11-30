@@ -1,8 +1,8 @@
 //! Typed management operations for native UI callers; authorization stays with the owner.
 use device_management::protocol::HostAddress;
 use hbb_common::ResultType;
-use xscc_native_management::manager::Request;
-pub use xscc_native_management::manager::Status;
+use native_management::manager::Request;
+pub use native_management::manager::Status;
 
 pub enum Command {
     SignIn {

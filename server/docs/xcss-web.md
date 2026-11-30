@@ -12,7 +12,7 @@ npm run build --prefix web
 npm run dev --prefix web
 ```
 
-需要 Node.js 20.19 或 22.12 及以上版本。生成的 `web/dist` 由 Axum 编译进服务端二进制。Vite 开发服务器将 `/api` 代理到 `http://127.0.0.1:18104`，需要连接其他本地实例时可设置 `XSCS_WEB_API_ORIGIN`。
+需要 Node.js 20.19 或 22.12 及以上版本。生成的 `web/dist` 由 Axum 编译进服务端二进制。Vite 开发服务器将 `/api` 代理到 `http://127.0.0.1:18104`，需要连接其他本地实例时可设置 `HANDY_DESK_SERVER_WEB_API_ORIGIN`。
 
 ```sh
 npm --prefix web exec playwright install --with-deps chromium firefox

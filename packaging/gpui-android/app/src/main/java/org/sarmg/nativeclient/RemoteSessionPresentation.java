@@ -1,4 +1,4 @@
-package org.xscc.gpui;
+package org.sarmg.nativeclient;
 
 import android.content.pm.ActivityInfo;
 import android.os.Build;

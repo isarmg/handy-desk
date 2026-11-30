@@ -62,10 +62,11 @@ env:
   GRADLE_VERSION: '9.8.1'
   GRADLE_SHA256: dce76f55f8e251a3a1f130eb120f30b3d271de2b76c9b0729d316b5a1b6dc01f
   PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.27' }}
-  XSCC_RUST_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
-  XSCC_TEST_UNCAPPED_STREAM: ${{ inputs.test_uncapped_stream && 'true' || 'false' }}
+  NATIVE_BUILD_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
+  TEST_UNCAPPED_STREAM: ${{ inputs.test_uncapped_stream && 'true' || 'false' }}
 jobs:
   android:
+    name: Android (${{ matrix.flavor }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -75,14 +76,14 @@ jobs:
           - flavor: smoke
             variant: Smoke
             workspace: experiments/gpui-android-smoke
-            library: xscc_gpui_android_smoke
-            package: org.xscc.gpui.smoke
+            library: android_smoke
+            package: org.sarmg.handydesk.smoke
             permission_mode: smoke
           - flavor: management
             variant: Management
             workspace: apps/mobile
-            library: xscc_gpui_android_management
-            package: org.sarmg.xscc.gpui.preview
+            library: android_client
+            package: org.sarmg.handydesk.preview
             permission_mode: management
     env:
       FLAVOR: ${{ matrix.flavor }}
@@ -166,7 +167,7 @@ jobs:
       - name: Test the uncapped Android stream request
         if: inputs.test_uncapped_stream
         run: |
-          test "$XSCC_RUST_PROFILE" = stream-debug
+          test "$NATIVE_BUILD_PROFILE" = stream-debug
           rustc --edition 2024 --test --cfg 'feature="test-uncapped-stream"' apps/mobile/src/display_state.rs -o "$RUNNER_TEMP/uncapped-stream-tests"
           output=$("$RUNNER_TEMP/uncapped-stream-tests" --exact display_tests::uncapped_debug_stream_requests_the_remote_rate_on_a_120hz_phone)
           printf '%s\n' "$output"
@@ -242,13 +243,13 @@ jobs:
           CARGO_BUILD_JOBS: '4'
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test --locked -p xscc-native-management --lib account_
+        run: cargo test --locked -p native-management --lib account_
 
       - name: Test MediaCodec Surface scheduling
         if: ${{ matrix.flavor == 'management' && !inputs.build_only }}
         run: |
-          rustc --edition 2021 --test libs/scrap/src/common/mediacodec/surface_pacing.rs -o "$RUNNER_TEMP/xscc-surface-pacing-tests"
-          "$RUNNER_TEMP/xscc-surface-pacing-tests" --nocapture
+          rustc --edition 2021 --test libs/scrap/src/common/mediacodec/surface_pacing.rs -o "$RUNNER_TEMP/surface-pacing-tests"
+          "$RUNNER_TEMP/surface-pacing-tests" --nocapture
 
       - name: Cross-compile the selected GPUI library
         env:
@@ -264,7 +265,7 @@ jobs:
           FEATURES=()
           if [ "$FLAVOR" != smoke ]; then
             FEATURES=(--no-default-features --features mobile-management,mobile-session)
-            if [ "$XSCC_TEST_UNCAPPED_STREAM" = true ]; then FEATURES+=(--features test-uncapped-stream); fi
+            if [ "$TEST_UNCAPPED_STREAM" = true ]; then FEATURES+=(--features test-uncapped-stream); fi
             cargo tree --locked --target aarch64-linux-android "${FEATURES[@]}" --edges normal --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/management-dependencies.txt"
             python3 - "$RUNNER_TEMP/management-dependencies.txt" <<'PY'
           import sys
@@ -272,7 +273,7 @@ jobs:
           for line in open(sys.argv[1]):
               package, features = line.rstrip().split('|', 1)
               graph.setdefault(package.split()[0], set()).update(filter(None, features.removesuffix(' (*)').split(',')))
-          assert {'rustdesk', 'scrap', 'xscc-moonlight-client', 'openssl-sys'} <= graph.keys(), "Missing real native-video client or target TLS"
+          assert {'rustdesk', 'scrap', 'moonlight-client', 'openssl-sys'} <= graph.keys(), "Missing real native-video client or target TLS"
           assert 'vendored' in graph['openssl-sys'], "Missing vendored Android OpenSSL"
           assert not ({'flutter_rust_bridge', 'flutter_rust_bridge_macros', 'dart-sys', 'enigo', 'clipboard', 'hwcodec'} & graph.keys()), "Unexpected Flutter/host/FFmpeg dependency"
           assert {'gpui-mobile-session', 'managed', 'mediacodec'} <= graph['rustdesk'], "Missing managed mobile MediaCodec boundary"
@@ -284,12 +285,12 @@ jobs:
           if [ "$FLAVOR" != smoke ]; then
             bindgen_args="$(cargo ndk-env --platform 35 --target aarch64-linux-android --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android"])')"
             env "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android=$bindgen_args --target=aarch64-linux-android35" \
-              cargo ndk -t arm64-v8a --platform 35 build --lib --profile "$XSCC_RUST_PROFILE" --locked "${FEATURES[@]}"
+              cargo ndk -t arm64-v8a --platform 35 build --lib --profile "$NATIVE_BUILD_PROFILE" --locked "${FEATURES[@]}"
           else
-            cargo ndk -t arm64-v8a --platform 35 build --lib --profile "$XSCC_RUST_PROFILE" --locked
+            cargo ndk -t arm64-v8a --platform 35 build --lib --profile "$NATIVE_BUILD_PROFILE" --locked
           fi
           target_dir="$(cargo metadata --locked --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
-          cp "$target_dir/aarch64-linux-android/$XSCC_RUST_PROFILE/lib$NATIVE_LIBRARY.so" "$JNI_LIBS/arm64-v8a/"
+          cp "$target_dir/aarch64-linux-android/$NATIVE_BUILD_PROFILE/lib$NATIVE_LIBRARY.so" "$JNI_LIBS/arm64-v8a/"
           cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI_LIBS/arm64-v8a/"
 
       - name: Download pinned Temurin 27 archive
@@ -319,7 +320,7 @@ jobs:
         id: maven-tools-cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: ${{ runner.temp }}/xscc-android-tools
+          path: ${{ runner.temp }}/android-tools
           key: gpui-android-maven-${{ runner.os }}-${{ hashFiles('packaging/gpui-android/toolchain-maven.sha256') }}
 
       - name: Install pinned Gradle, Android SDK, and Maven build tools
@@ -332,35 +333,35 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
-          android_tool_maven="$RUNNER_TEMP/xscc-android-tools"
+          android_tool_maven="$RUNNER_TEMP/android-tools"
           python3 .github/scripts/prepare-gpui-android-toolchain.py "$android_tool_maven"
-          echo "XSCC_ANDROID_TOOL_MAVEN=$android_tool_maven" >> "$GITHUB_ENV"
+          echo "ANDROID_TOOL_MAVEN=$android_tool_maven" >> "$GITHUB_ENV"
 
       - name: Cache verified Android Maven tools
         if: steps.android-build-tools.outcome == 'success' && steps.maven-tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: ${{ runner.temp }}/xscc-android-tools
+          path: ${{ runner.temp }}/android-tools
           key: ${{ steps.maven-tools-cache.outputs.cache-primary-key }}
 
       - name: Prepare stable management-preview signature
         if: matrix.flavor == 'management'
         env:
-          XSCC_PREVIEW_KEYSTORE_B64: ${{ secrets.XSCC_ANDROID_PREVIEW_KEYSTORE_B64 }}
+          ANDROID_PREVIEW_KEYSTORE_B64: ${{ secrets.XSCC_ANDROID_PREVIEW_KEYSTORE_B64 }}
         run: |
           set -euo pipefail
-          test -n "$XSCC_PREVIEW_KEYSTORE_B64"
+          test -n "$ANDROID_PREVIEW_KEYSTORE_B64"
           umask 077
-          printf '%s' "$XSCC_PREVIEW_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/xscc-preview.jks"
+          printf '%s' "$ANDROID_PREVIEW_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/android-preview.jks"
 
       - name: Assemble optimized release APK
         env:
-          XSCC_ANDROID_PREVIEW_PASSWORD: ${{ secrets.XSCC_ANDROID_PREVIEW_PASSWORD }}
+          ANDROID_PREVIEW_PASSWORD: ${{ secrets.XSCC_ANDROID_PREVIEW_PASSWORD }}
         run: |
           set -euo pipefail
           if [ "$FLAVOR" = management ]; then
-            test -n "$XSCC_ANDROID_PREVIEW_PASSWORD"
-            export XSCC_ANDROID_PREVIEW_KEYSTORE="$RUNNER_TEMP/xscc-preview.jks"
+            test -n "$ANDROID_PREVIEW_PASSWORD"
+            export ANDROID_PREVIEW_KEYSTORE="$RUNNER_TEMP/android-preview.jks"
           fi
           (cd packaging/gpui-android/vendor/maven && sha256sum --check --quiet SHA256SUMS)
           gradle --offline --no-daemon -p packaging/gpui-android \
@@ -380,13 +381,13 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 -v 4 "$APK" > dist/gpui-android/zip-alignment.txt
           "$TOOLS/aapt" dump badging "$APK" | tee dist/gpui-android/manifest-badging.txt
           "$TOOLS/aapt" dump xmltree "$APK" AndroidManifest.xml > dist/gpui-android/manifest-tree.txt
-          grep -q "launchable-activity: name='org.xscc.gpui.smoke.SmokeActivity'" dist/gpui-android/manifest-badging.txt
+          grep -q "launchable-activity: name='org.sarmg.nativeclient.smoke.SmokeActivity'" dist/gpui-android/manifest-badging.txt
           python3 .github/scripts/verify-gpui-android-apk.py "$APK" --expected-package "$APPLICATION_ID" --expected-library "$NATIVE_LIBRARY" --permission-mode "$PERMISSION_MODE" --badging dist/gpui-android/manifest-badging.txt --manifest-tree dist/gpui-android/manifest-tree.txt | tee dist/gpui-android/native-validation.txt
           unzip -p "$APK" "lib/arm64-v8a/lib$NATIVE_LIBRARY.so" > "$RUNNER_TEMP/gpui-smoke.so"
-          python3 .github/scripts/check-stream-diagnostics.py "$RUNNER_TEMP/gpui-smoke.so" --profile "$XSCC_RUST_PROFILE" --role "$FLAVOR"
+          python3 .github/scripts/check-stream-diagnostics.py "$RUNNER_TEMP/gpui-smoke.so" --profile "$NATIVE_BUILD_PROFILE" --role "$FLAVOR"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" --dynamic --defined-only "$RUNNER_TEMP/gpui-smoke.so" > "$RUNNER_TEMP/gpui-symbols.txt"
-          grep -Eq ' T Java_org_xscc_gpui_AndroidImeBridge_nativeTextChanged$' "$RUNNER_TEMP/gpui-symbols.txt"
-          grep -Eq ' T Java_org_xscc_gpui_AndroidImeBridge_nativeAction$' "$RUNNER_TEMP/gpui-symbols.txt"
+          grep -Eq ' T Java_org_sarmg_nativeclient_AndroidImeBridge_nativeTextChanged$' "$RUNNER_TEMP/gpui-symbols.txt"
+          grep -Eq ' T Java_org_sarmg_nativeclient_AndroidImeBridge_nativeAction$' "$RUNNER_TEMP/gpui-symbols.txt"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" --dynamic --undefined-only "$RUNNER_TEMP/gpui-smoke.so" > "$RUNNER_TEMP/gpui-imports.txt"
           grep -Eq ' U AChoreographer_postVsyncCallback(@[^[:space:]]+)?$' "$RUNNER_TEMP/gpui-imports.txt"
           game_activity_aar=packaging/gpui-android/vendor/maven/google/androidx/games/games-activity/4.4.0/games-activity-4.4.0.aar
@@ -394,8 +395,8 @@ jobs:
           if [ "$FLAVOR" != smoke ]; then privacy_args+=(--management); fi
           python3 .github/scripts/verify-gpui-android-privacy.py "$APK" "$game_activity_aar" "${privacy_args[@]}" | tee dist/gpui-android/dex-privacy.txt
           profile_suffix=
-          if [ "$XSCC_RUST_PROFILE" = stream-debug ]; then profile_suffix=-debug; fi
-          candidate_apk="dist/gpui-android/xscc-gpui-android-arm64-$FLAVOR-${GITHUB_SHA:0:12}$profile_suffix.apk"
+          if [ "$NATIVE_BUILD_PROFILE" = stream-debug ]; then profile_suffix=-debug; fi
+          candidate_apk="dist/gpui-android/handy-desk-android-arm64-$FLAVOR-${GITHUB_SHA:0:12}$profile_suffix.apk"
           cp "$APK" "$candidate_apk"
           cp packaging/gpui-android/README.md dist/gpui-android/
           cp "$GITHUB_WORKSPACE/Cargo.lock" dist/gpui-android/
@@ -404,7 +405,7 @@ jobs:
           if [ "$FLAVOR" = management ]; then signing=repository-preview-key; fi
           if [ "$FLAVOR" != smoke ]; then scope=software-video-pointer-keyboard-audio-preview; fi
           printf 'commit=%s\nui=GPUI\nscope=%s\nmin_sdk=35\ntarget_sdk=36\nabi=arm64-v8a\nsigning=%s\ndevice_test=not-run\n' "$GITHUB_SHA" "$scope" "$signing"             > dist/gpui-android/BUILD-INFO.txt
-          printf 'rust_profile=%s\n' "$XSCC_RUST_PROFILE" >> dist/gpui-android/BUILD-INFO.txt
+          printf 'rust_profile=%s\n' "$NATIVE_BUILD_PROFILE" >> dist/gpui-android/BUILD-INFO.txt
           if [ "$FLAVOR" != smoke ]; then
             printf 'session=software-video-pointer-keyboard-audio-preview\ninput_modes=direct-control,view-only\nkeyboard=true\nkeyboard_scope=software-keyboard-text-and-control-keys\nfull_hardware_keyboard=false\nhardware_control_compatibility=unmodified-nonrepeating-enter-tab\nwayland_non_ascii=rejected\naudio=true\naudio_default_enabled=true\naudio_mode=foreground-playback-default-on-with-session-mute\nmicrophone=false\nclipboard=false\nlocal_field_paste=explicit-foreground-text-only\nfirst_frame_test=not-run\nkeyboard_device_test=not-run\naudio_device_test=not-run\n' >> dist/gpui-android/BUILD-INFO.txt
             cp "$RUNNER_TEMP/management-dependencies.txt" dist/gpui-android/
@@ -437,7 +438,7 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-gpui-android-${{ matrix.flavor }}-${{ github.sha }}${{ inputs.stream_debug && '-debug' || '' }}${{ inputs.test_uncapped_stream && matrix.flavor == 'management' && '-uncapped-stream' || '' }}
+          name: handy-desk-android-${{ matrix.flavor }}-${{ github.sha }}${{ inputs.stream_debug && '-debug' || '' }}${{ inputs.test_uncapped_stream && matrix.flavor == 'management' && '-uncapped-stream' || '' }}
           path: dist/gpui-android/*
           if-no-files-found: error
           retention-days: 14

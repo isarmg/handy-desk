@@ -14,7 +14,7 @@ edition = "2024"
 rust-version = "1.99"
 authors = ["sarmg <isarmg@163.com>"]
 license = "Apache-2.0"
-repository = "https://github.com/isarmg/xscc"
+repository = "https://github.com/isarmg/handy-desk"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -34,13 +34,13 @@ http-body-util = { version = "0.1.5" }
 rand = { version = "0.10.3" }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rustix = { version = "1.1.5", features = ["fs", "process"] }
-xcss = { package = "xscs-foundation", path = "crates/foundation", version = "=1.0.0", features = ["tracing"] }
+xcss = { package = "server-foundation", path = "crates/foundation", version = "=1.0.0", features = ["tracing"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151" }
 sha2 = { version = "0.11.0" }
 sqlx = { version = "=0.9.1", default-features = false, features = ["chrono", "derive", "json", "macros", "sqlite-bundled", "runtime-tokio", "uuid"] }
 subtle = { version = "=2.6.1" }
-xscs-protocol = { path = "crates/protocol" }
+device-management-protocol = { path = "crates/protocol" }
 tempfile = { version = "3.27.0" }
 thiserror = { version = "2.0.21" }
 tokio = { version = "1.53.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

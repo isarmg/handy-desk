@@ -23,10 +23,10 @@ python3 .github/scripts/build-gpui-sunshine.py --platform macos-arm64 \
   --cmake-arg="-DICU_ROOT=$(brew --prefix icu4c@78)" \
   --cmake-arg="-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" \
   --cmake-arg="-DOpus_ROOT_DIR=$(brew --prefix opus)"
-XSCC_SUNSHINE_STAGE="$PWD/target/sunshine-package" python3 packaging/gpui-macos/package.py \
-  --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" \
+SUNSHINE_STAGE="$PWD/target/sunshine-package" python3 packaging/gpui-macos/package.py \
+  --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/handy-desk" \
   --version 4.0.0-beta.1 \
-  --output "$PWD/dist/XSCC.app"
+  --output "$PWD/dist/HandyDesk.app"
 ```
 
 The macOS native core dependency enables `screencapturekit` for system audio.
@@ -37,7 +37,7 @@ The packager checks the actual Mach-O executable, arm64-only architecture,
 macOS deployment target 26.0 and linked native library paths before creating
 an app. Non-system dylibs fail packaging rather than producing a bundle that
 only runs on the build machine. Build static codec dependencies. The combined
-bundle uses identifier `com.xscc.gpui.desktop` and executable `xscc-desktop`, with
+bundle uses identifier `org.sarmg.handydesk.desktop` and executable `handy-desk`, with
 the capture engine nested at `Contents/Helpers/Sunshine.app`. The beta revision
 plus one is the bundle build counter, while the three-component release version
 is the short version. The output must not already exist.
@@ -48,7 +48,7 @@ is not a distribution-ready release.
 
 ## Permissions and lifecycle
 
-Open 被控设置 from XSCC to start host mode. Keep that window open in the
+Open 被控设置 from Handy Desk to start host mode. Keep that window open in the
 logged-in desktop session. There is no GPUI macOS launchd installer or
 login-window host support. Do not reuse the legacy RustDesk service/update
 installer: use the GPUI desktop bundle.
@@ -77,11 +77,11 @@ display picker.
 In the running Host, open **虚拟显示器** and use **+** or **−** to change the
 display count. An authorized desktop or mobile controller with control
 permission can use the same count controls in its session display settings to
-manage the Host's XSCC virtual displays.
+manage the Host's Handy Desk virtual displays.
 
 The default is manual removal. Displays remain available after the last
 controller disconnects. Reduce the count to remove displays or set it to zero
-to remove all XSCC virtual displays. Exiting the Host releases the native
+to remove all Handy Desk virtual displays. Exiting the Host releases the native
 display objects.
 
 With the graphical Host running in the same desktop session, use the executable
@@ -89,7 +89,7 @@ from that installation to query, create, or remove displays. Pass
 `"persistent": false` for a configuration scoped to the running Host.
 
 ```sh
-host="/Applications/XSCC.app/Contents/MacOS/xscc-desktop"
+host="/Applications/HandyDesk.app/Contents/MacOS/handy-desk"
 "$host" --virtual-display-status
 "$host" --virtual-display-configure '{"count":1,"modes":[],"persistent":false}'
 "$host" --virtual-display-configure '{"count":0,"modes":[],"persistent":false}'

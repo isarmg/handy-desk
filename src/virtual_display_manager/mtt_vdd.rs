@@ -51,7 +51,7 @@ use winreg::{
 pub(super) const DEVICE_STRING: &str = "Virtual Display Driver\0";
 const HARDWARE_ID: &str = r"Root\MttVDD";
 const REGISTRY: &str = r"SOFTWARE\MikeTheTech\VirtualDisplayDriver";
-const OWNER: &[u8] = b"XSCC owns this VDD configuration v1\n";
+const OWNER: &[u8] = b"Handy Desk owns this VDD configuration v1\n";
 const MANIFEST: &str = include_str!("../../packaging/gpui-windows/virtual-display-vdd-driver.json");
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -304,7 +304,7 @@ fn owned_folder(bundle: &Path, present: bool) -> ResultType<PathBuf> {
             .trim_end_matches(['\\', '/'])
             .eq_ignore_ascii_case(&ordinary_path(&path))
     }) {
-        bail!("The existing VDD configuration is managed outside XSCC; refusing to replace it");
+        bail!("The existing VDD configuration is managed outside Handy Desk; refusing to replace it");
     }
     let marker = path.join("owner.txt");
     if path.exists() {
@@ -314,7 +314,7 @@ fn owned_folder(bundle: &Path, present: bool) -> ResultType<PathBuf> {
         }
     } else {
         if present || registered.is_some() {
-            bail!("Existing VDD device has no XSCC ownership evidence");
+            bail!("Existing VDD device has no Handy Desk ownership evidence");
         }
         fs::create_dir(&path)?;
         let mut file = OpenOptions::new()

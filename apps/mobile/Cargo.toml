@@ -1,13 +1,18 @@
 [package]
-name = "xscc-mobile"
+name = "mobile-app"
+autobins = false
 version = "4.0.0"
 edition = "2024"
 rust-version = "1.99"
 license = "AGPL-3.0-only"
 publish = false
 
+[[bin]]
+name = "handy-desk-mobile"
+path = "src/main.rs"
+
 [lib]
-name = "xscc_gpui_android_management"
+name = "android_client"
 path = "src/android.rs"
 crate-type = ["cdylib"]
 
@@ -20,10 +25,10 @@ test-uncapped-stream = ["mobile-session"]
 live-session = []
 
 [dependencies]
-xscc-native-ui = { path = "../../crates/native-ui" }
+native-ui = { path = "../../crates/native-ui" }
 gpui = { package = "gpui_platform", path = "../../vendor/gpui/crates/gpui_platform", default-features = false, features = ["font-kit"] }
 device-management = { path = "../../crates/management" }
-xscc-native-management = { path = "../../crates/native-management" }
+native-management = { path = "../../crates/native-management" }
 async-trait = "0.1"
 tokio = { version = "~1.53.2", features = ["rt-multi-thread", "sync", "time", "macros"] }
 unicode-segmentation = "1.12"

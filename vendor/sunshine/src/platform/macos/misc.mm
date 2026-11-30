@@ -103,7 +103,7 @@ namespace platf {
   }
 
   fs::path appdata() {
-    if (const auto *profile = std::getenv("XSCC_SUNSHINE_PROFILE"); profile && *profile) {
+    if (const auto *profile = std::getenv("SUNSHINE_PROFILE"); profile && *profile) {
       return fs::path {profile};
     }
     const char *homedir;

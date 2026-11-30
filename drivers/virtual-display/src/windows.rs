@@ -94,7 +94,7 @@ fn load_profile() -> io::Result<Arc<Profile>> {
 }
 
 fn diagnostic(message: &str) {
-    let text: Vec<_> = "XSCC virtual display: "
+    let text: Vec<_> = "Handy Desk virtual display: "
         .encode_utf16()
         .chain(message.encode_utf16())
         .chain([10, 0])

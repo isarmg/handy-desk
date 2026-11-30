@@ -1468,6 +1468,7 @@ name = "device-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management-protocol",
  "futures-util",
  "log",
  "serde",
@@ -1476,8 +1477,19 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
- "xscs-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "device-management-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3179,6 +3191,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "device-management",
+ "hex",
+ "hmac 0.13.0",
+ "libc",
+ "rand 0.10.3",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+ "windows 0.61.3",
+ "zeroize",
+]
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3613,6 +3647,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "session-transport",
  "sha2 0.11.0",
  "sodiumoxide",
  "sqlx",
@@ -3636,7 +3671,6 @@ dependencies = [
  "video-codec-backends",
  "webrtc",
  "windows-sys 0.61.2",
- "xscc-session-transport",
  "xxhash-rust",
 ]
 
@@ -3648,6 +3682,7 @@ dependencies = [
  "device-management",
  "hex",
  "log",
+ "native-management",
  "rand 0.10.3",
  "serde",
  "sha2 0.11.0",
@@ -3655,7 +3690,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
- "xscc-native-management",
  "zeroize",
 ]
 
@@ -4966,6 +5000,17 @@ dependencies = [
  "scopeguard",
  "unescaper",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "session-transport"
+version = "4.0.0"
+dependencies = [
+ "base",
+ "hbb_common",
+ "serde",
+ "serde_json",
+ "winapi",
 ]
 
 [[package]]
@@ -7321,51 +7366,6 @@ name = "xkeysym"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
-
-[[package]]
-name = "xscc-native-management"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "device-management",
- "hex",
- "hmac 0.13.0",
- "libc",
- "rand 0.10.3",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "uuid",
- "windows 0.61.3",
- "zeroize",
-]
-
-[[package]]
-name = "xscc-session-transport"
-version = "4.0.0"
-dependencies = [
- "base",
- "hbb_common",
- "serde",
- "serde_json",
- "winapi",
-]
-
-[[package]]
-name = "xscs-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "thiserror 2.0.21",
- "uuid",
-]
 
 [[package]]
 name = "xxhash-rust"

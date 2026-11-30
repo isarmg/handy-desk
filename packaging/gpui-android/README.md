@@ -3,10 +3,10 @@
 The ARM64/Android 15+ (API 35+) smoke flavor exercises the experimental GPUI Android window,
 touch input and activity/surface lifecycle. It is not a remote-control client:
 no management login, remote stream, host service or network permission is added.
-Its package is `org.xscc.gpui.smoke`; the controller product uses the management flavor below.
+Its package is `org.sarmg.handydesk.smoke`; the controller product uses the management flavor below.
 
 CI builds the independent `experiments/gpui-android-smoke` Rust workspace and
-packages its actual `libxscc_gpui_android_smoke.so` with GameActivity 4.4.0.
+packages its actual `libandroid_smoke.so` with GameActivity 4.4.0.
 Rust android-activity 0.6.1 supplies the native GameActivity glue; Gradle supplies
 the matching Java side, without a second Prefab/CMake native implementation.
 
@@ -20,8 +20,8 @@ With the JDK, Gradle, Android SDK and build-tools 36.0.0 installed, run these
 commands from the repository root.
 
 ```sh
-export XSCC_ANDROID_TOOL_MAVEN="${GRADLE_USER_HOME:-$HOME/.gradle}/xscc-android-tools"
-python3 .github/scripts/prepare-gpui-android-toolchain.py "$XSCC_ANDROID_TOOL_MAVEN"
+export ANDROID_TOOL_MAVEN="${GRADLE_USER_HOME:-$HOME/.gradle}/android-tools"
+python3 .github/scripts/prepare-gpui-android-toolchain.py "$ANDROID_TOOL_MAVEN"
 gradle --offline --no-daemon -p packaging/gpui-android \
   -Pandroid.aapt2FromMavenOverride="$ANDROID_HOME/build-tools/36.0.0/aapt2" \
   :app:assembleSmokeRelease
@@ -77,8 +77,8 @@ alone is not evidence. Physical-device IME behavior and logcat still need testin
 
 ## Management preview flavor
 
-The management flavor uses `org.sarmg.xscc.gpui.preview` and displays
-“XSCC 控制端预览”. It builds the Android library from
+The management flavor uses `org.sarmg.handydesk.preview` and displays
+“Handy Desk 控制端预览”. It builds the Android library from
 `apps/mobile` with `mobile-management,mobile-session`, reusing the
 native management UI. XSCS authorizes connections to registered desktops when selected
 from the device list or entered by IP address. Android uses Moonlight with MediaCodec
@@ -123,8 +123,8 @@ handshake timeout.
 Android creation of protected management files uses atomic no-replace rename
 rather than hard links, which the application SELinux domain does not permit.
 
-For an authorized local signed build, set `XSCC_ANDROID_PREVIEW_KEYSTORE` to the
-private keystore path and `XSCC_ANDROID_PREVIEW_PASSWORD` in the process environment.
+For an authorized local signed build, set `ANDROID_PREVIEW_KEYSTORE` to the
+private keystore path and `ANDROID_PREVIEW_PASSWORD` in the process environment.
 The key alias is `xscc-preview`. CI obtains the keystore from the encrypted Actions
 secret `XSCC_ANDROID_PREVIEW_KEYSTORE_B64`; neither key material nor passwords belong
 in source or distributable artifacts. Device acceptance still checks first launch,

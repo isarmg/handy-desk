@@ -1,6 +1,6 @@
 #![cfg(target_os = "android")]
 
-use xscc_native_ui::{text_field, theme};
+use native_ui::{text_field, theme};
 
 use gpui::{Context, Entity, Window, WindowOptions, div, prelude::*, px, rgb};
 
@@ -87,7 +87,7 @@ impl Render for Smoke {
 fn android_main(app: gpui::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_tag("XSCC-GPUI")
+            .with_tag("NativeClient")
             .with_max_level(log::LevelFilter::Info),
     );
     let application = match gpui::android(app) {

@@ -12,6 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use device_management_protocol::{InstanceRole, MAX_ACCESS_PEERS};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use xcss::{
@@ -19,7 +20,6 @@ use xcss::{
     admin_core::AuthenticationStateError,
     server_cli::{ContractJson, ContractPath},
 };
-use xscs_protocol::{InstanceRole, MAX_ACCESS_PEERS};
 
 pub(super) fn web_router() -> Router<WorkerState> {
     Router::new()

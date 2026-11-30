@@ -85,7 +85,7 @@ impl AsRef<[u8]> for Frame {
         &self.bgra
     }
 }
-impl xscc_session_model::FrameBuffer for Frame {
+impl session_model::FrameBuffer for Frame {
     fn extent(&self) -> (u32, u32) {
         (self.width, self.height)
     }

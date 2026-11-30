@@ -21,7 +21,7 @@ export default defineConfig(async () => ({
   server: {
     proxy: {
       '/api': {
-        target: process.env.XSCS_WEB_API_ORIGIN || 'http://127.0.0.1:18104',
+        target: process.env.HANDY_DESK_SERVER_WEB_API_ORIGIN || 'http://127.0.0.1:18104',
         // The server compares the incoming Host and Origin on admin writes.
         changeOrigin: false,
       },

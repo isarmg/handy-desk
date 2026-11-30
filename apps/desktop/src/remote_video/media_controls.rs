@@ -11,7 +11,7 @@ pub(super) fn display_target_fps(
     local_interval: Option<Duration>,
 ) -> Option<TargetFps> {
     TargetFps::new(
-        xscc_native_ui::presentation::stream_fps(remote_hz, local_interval)
+        native_ui::presentation::stream_fps(remote_hz, local_interval)
             .min(base::session_protocol::MAX_SESSION_FPS),
     )
 }

@@ -764,12 +764,12 @@ pub fn session_cookie_name(
 ) -> Result<String, Error> {
     require_product_id(product_id)?;
     let prefix = match mode {
-        AdministratorOriginMode::ProductionHttps => "__Host-admin-",
+        AdministratorOriginMode::ProductionHttps => "__Host-",
         AdministratorOriginMode::LoopbackDevelopmentHttp | AdministratorOriginMode::SameOrigin => {
-            "admin-"
+            ""
         }
     };
-    Ok(format!("{prefix}{product_id}-session"))
+    Ok(format!("{prefix}{product_id}-admin-session"))
 }
 
 pub fn session_set_cookie(
@@ -901,7 +901,7 @@ mod tests {
             )
             .unwrap(),
             format!(
-                "__Host-admin-example-product-session={token}; Path=/; HttpOnly; Secure; SameSite=Strict"
+                "__Host-example-product-admin-session={token}; Path=/; HttpOnly; Secure; SameSite=Strict"
             )
         );
         assert!(

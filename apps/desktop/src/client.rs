@@ -22,13 +22,13 @@ use librustdesk::{
     gpui_management::{self, Command, Status},
     gpui_session,
 };
+use native_management::{
+    account::{valid_email, valid_password},
+    manager::ACCOUNT_EMAIL_REQUIRED,
+};
 use std::{
     sync::{Arc, Mutex, mpsc},
     time::Duration,
-};
-use xscc_native_management::{
-    account::{valid_email, valid_password},
-    manager::ACCOUNT_EMAIL_REQUIRED,
 };
 
 enum Reply {
@@ -1665,7 +1665,14 @@ pub fn run(
                     appears_transparent: true,
                     traffic_light_position: cfg!(target_os = "macos")
                         .then_some(point(px(16.), px(9.))),
-                    title: Some(if host { "XSCC · 被控设置" } else { "XSCC" }.into()),
+                    title: Some(
+                        if host {
+                            "Handy Desk · 被控设置"
+                        } else {
+                            "Handy Desk"
+                        }
+                        .into(),
+                    ),
                 }),
                 ..Default::default()
             },

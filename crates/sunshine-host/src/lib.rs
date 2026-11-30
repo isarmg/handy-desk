@@ -158,7 +158,7 @@ impl Admin {
         Ok(response.named_certs)
     }
 
-    /// Register the client certificate whose fingerprint XSCC has already authenticated.
+    /// Register the client certificate whose fingerprint Handy Desk has already authenticated.
     pub async fn register_client(
         &mut self,
         expected_certificate_sha256: &str,
@@ -171,7 +171,7 @@ impl Admin {
             certificate_sha256: expected_certificate_sha256,
         };
         request.validate()?;
-        let registration: Registration = self.post_json("/api/xscc/clients", &request).await?;
+        let registration: Registration = self.post_json("/api/managed/clients", &request).await?;
         check_status(registration.status)?;
         let uuid = registration
             .uuid
@@ -211,7 +211,7 @@ impl Admin {
         if lease_ms > MAX_LEASE_MS {
             return Err(Error::LeaseDuration);
         }
-        self.post("/api/xscc/lease", &SetLease { uuid, lease_ms })
+        self.post("/api/managed/lease", &SetLease { uuid, lease_ms })
             .await
     }
 

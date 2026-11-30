@@ -40,7 +40,7 @@ export default function SignIn({ onLogin, expired }) {
     <section className="login-card" aria-labelledby="login-title">
       <div className="login-heading">
         <span className="brand-mark" aria-hidden="true"><span /></span>
-        <h1 id="login-title">远程设备管理</h1>
+        <h1 id="login-title">Handy Desk Server</h1>
       </div>
       <div className="tabs" aria-label="登录方式">
         {Object.entries(labels).map(([key, label]) => <button key={key} type="button" className="tab" aria-pressed={mode === key}

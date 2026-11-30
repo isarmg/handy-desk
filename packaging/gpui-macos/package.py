@@ -17,11 +17,11 @@ def bundle_info(version):
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-beta\.(\d+))?", version)
     if not match:
         raise ValueError("Expected version major.minor.patch or major.minor.patch-beta.revision")
-    name = "XSCC"
+    name = "Handy Desk"
     info = {
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleExecutable": "xscc-desktop",
-        "CFBundleIdentifier": "com.xscc.gpui.desktop",
+        "CFBundleExecutable": "handy-desk",
+        "CFBundleIdentifier": "org.sarmg.handydesk.desktop",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": name,
         "CFBundleDisplayName": name,
@@ -72,9 +72,9 @@ def package(binary, output, version):
         raise ValueError("Expected a regular native executable")
     if output.exists() or output.is_symlink() or output.suffix != ".app":
         raise ValueError("Output must be a new .app path")
-    staged_sunshine = os.environ.get("XSCC_SUNSHINE_STAGE")
+    staged_sunshine = os.environ.get("SUNSHINE_STAGE")
     if not staged_sunshine:
-        raise ValueError("Set XSCC_SUNSHINE_STAGE to the staged Sunshine engine")
+        raise ValueError("Set SUNSHINE_STAGE to the staged Sunshine engine")
     sunshine = Path(staged_sunshine) / "Sunshine.app"
     if not all(path.is_file() for path in (sunshine / "Contents/MacOS/Sunshine",
                                            sunshine / "Contents/Info.plist",
@@ -88,7 +88,7 @@ def package(binary, output, version):
                            run("otool", "-l", str(binary)),
                            run("otool", "-L", str(binary)))
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="xscc-bundle-", dir=output.parent) as staging:
+    with tempfile.TemporaryDirectory(prefix="app-bundle-", dir=output.parent) as staging:
         app = Path(staging) / output.name
         contents = app / "Contents"
         executable = contents / "MacOS" / info["CFBundleExecutable"]

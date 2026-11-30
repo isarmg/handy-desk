@@ -23,7 +23,7 @@ def prepareGameActivity = tasks.register('prepareGameActivity', Exec) {
 android {
     sourceSets.main.java.srcDir '../vendor/game-text-input/src/main/java'
     sourceSets.main.assets.srcDir rootProject.file('../../crates/native-ui/assets/fonts')
-    namespace 'org.xscc.gpui.smoke'
+    namespace 'org.sarmg.nativeclient.smoke'
     compileSdk 36
     buildFeatures {
         buildConfig = true
@@ -32,22 +32,22 @@ android {
     productFlavors {
         smoke {
             dimension 'client'
-            applicationId 'org.xscc.gpui.smoke'
-            buildConfigField 'String', 'NATIVE_LIBRARY', '"xscc_gpui_android_smoke"'
-            manifestPlaceholders = [nativeLibrary: 'xscc_gpui_android_smoke', appLabel: 'XSCC GPUI Smoke']
+            applicationId 'org.sarmg.handydesk.smoke'
+            buildConfigField 'String', 'NATIVE_LIBRARY', '"android_smoke"'
+            manifestPlaceholders = [nativeLibrary: 'android_smoke', appLabel: 'Handy Desk GPUI Smoke']
         }
         management {
             dimension 'client'
-            applicationId 'org.sarmg.xscc.gpui.preview'
+            applicationId 'org.sarmg.handydesk.preview'
             versionCode 40027
             versionName System.getenv('PACKAGE_VERSION') ?: '4.0.0-beta.27'
-            buildConfigField 'String', 'NATIVE_LIBRARY', '"xscc_gpui_android_management"'
-            manifestPlaceholders = [nativeLibrary: 'xscc_gpui_android_management', appLabel: 'XSCC 控制端预览']
+            buildConfigField 'String', 'NATIVE_LIBRARY', '"android_client"'
+            manifestPlaceholders = [nativeLibrary: 'android_client', appLabel: 'Handy Desk 控制端预览']
         }
     }
 
     defaultConfig {
-        applicationId 'org.xscc.gpui.smoke'
+        applicationId 'org.sarmg.handydesk.smoke'
         minSdk 35
         targetSdk 36
         versionCode 1
@@ -61,19 +61,19 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     signingConfigs {
-        if (System.getenv('XSCC_ANDROID_PREVIEW_KEYSTORE')) {
+        if (System.getenv('ANDROID_PREVIEW_KEYSTORE')) {
             previewRelease {
-                storeFile file(System.getenv('XSCC_ANDROID_PREVIEW_KEYSTORE'))
-                storePassword System.getenv('XSCC_ANDROID_PREVIEW_PASSWORD')
+                storeFile file(System.getenv('ANDROID_PREVIEW_KEYSTORE'))
+                storePassword System.getenv('ANDROID_PREVIEW_PASSWORD')
                 keyAlias 'xscc-preview'
-                keyPassword System.getenv('XSCC_ANDROID_PREVIEW_PASSWORD')
+                keyPassword System.getenv('ANDROID_PREVIEW_PASSWORD')
             }
         }
     }
     buildTypes {
         release {
             signingConfig(
-                System.getenv('XSCC_ANDROID_PREVIEW_KEYSTORE')
+                System.getenv('ANDROID_PREVIEW_KEYSTORE')
                     ? signingConfigs.previewRelease : signingConfigs.debug
             )
             minifyEnabled true
@@ -88,7 +88,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = false
-            keepDebugSymbols += ['**/libxscc_gpui_android_management.so']
+            keepDebugSymbols += ['**/libandroid_client.so']
         }
     }
 }

@@ -3,7 +3,7 @@ pub mod audio;
 
 use hbb_common::{bail, config, ResultType};
 use std::{path::Path, sync::Arc};
-use xscc_native_management::manager::NativeManager;
+use native_management::manager::NativeManager;
 
 pub fn initialize(directory: &Path, manager: Arc<NativeManager>) -> ResultType<()> {
     if !directory.is_absolute() || !directory.is_dir() {

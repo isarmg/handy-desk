@@ -932,7 +932,7 @@ mod tests {
             .unwrap()
             .to_str()
             .unwrap();
-        assert!(cookie.starts_with("admin-example-product-session="));
+        assert!(cookie.starts_with("example-product-admin-session="));
         assert!(cookie.ends_with("; Path=/; HttpOnly; SameSite=Strict"));
         let body = to_bytes(response.into_body(), 8 * 1024).await.unwrap();
         let session: crate::contracts::AdministratorSession =

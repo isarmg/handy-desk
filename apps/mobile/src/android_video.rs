@@ -169,7 +169,7 @@ impl Layer {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_org_xscc_gpui_RemoteVideoLayer_nativeSurfaceChanged(
+extern "system" fn Java_org_sarmg_nativeclient_RemoteVideoLayer_nativeSurfaceChanged(
     env: *mut sys::JNIEnv,
     _: sys::jclass,
     owner: sys::jlong,
@@ -214,7 +214,7 @@ extern "system" fn Java_org_xscc_gpui_RemoteVideoLayer_nativeSurfaceChanged(
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_org_xscc_gpui_RemoteVideoLayer_nativeSurfaceFrameRateChanged(
+extern "system" fn Java_org_sarmg_nativeclient_RemoteVideoLayer_nativeSurfaceFrameRateChanged(
     _: *mut sys::JNIEnv,
     _: sys::jclass,
     owner: sys::jlong,

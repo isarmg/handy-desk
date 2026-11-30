@@ -1,4 +1,4 @@
-//! Browser authorization and lifecycle adapters for the shared XSCC KVM owner.
+//! Browser authorization and lifecycle adapters for the shared Handy Desk KVM owner.
 use axum::{
     body::Body,
     extract::{Request, State},
@@ -106,13 +106,13 @@ pub async fn middleware(
     let Some(cookie) = cookies.get(SESSION_COOKIE) else {
         return failure(
             StatusCode::UNAUTHORIZED,
-            "XSCS controller authorization required",
+            "Handy Desk Server controller authorization required",
         );
     };
     let Ok(grant) = state.managed.authorize(cookie.value()) else {
         return failure(
             StatusCode::UNAUTHORIZED,
-            "XSCS authorization expired or revoked",
+            "Handy Desk Server authorization expired or revoked",
         );
     };
     if changes_state
@@ -130,7 +130,7 @@ pub async fn middleware(
     } else {
         tokio::select! {
             biased;
-            _ = grant.cancelled() => return failure(StatusCode::UNAUTHORIZED, "XSCS authorization expired or revoked"),
+            _ = grant.cancelled() => return failure(StatusCode::UNAUTHORIZED, "Handy Desk Server authorization expired or revoked"),
             response = next.run(request) => response,
         }
     };
@@ -213,11 +213,11 @@ pub async fn login(
                 ),
                 Error::Denied => (
                     StatusCode::FORBIDDEN,
-                    "Controller authorization rejected; verify its XSCS binding and access rules",
+                    "Controller authorization rejected; verify its Handy Desk Server binding and access rules",
                 ),
                 Error::Unavailable => (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "XSCS authorization is unavailable",
+                    "Handy Desk Server authorization is unavailable",
                 ),
                 Error::Storage(_)
                 | Error::Task(_)
@@ -228,9 +228,9 @@ pub async fn login(
                 ),
             };
             if status.is_server_error() {
-                tracing::warn!(%error, "XSCS controller binding failed");
+                tracing::warn!(%error, "Handy Desk Server controller binding failed");
             } else {
-                tracing::trace!(%error, "XSCS controller login rejected");
+                tracing::trace!(%error, "Handy Desk Server controller login rejected");
             }
             return failure(status, message);
         }
@@ -265,7 +265,7 @@ pub async fn check(State(state): State<Arc<AppState>>, cookies: CookieJar) -> Re
         Ok(status) => ([(header::CACHE_CONTROL, "no-store")], Json(status)).into_response(),
         Err(_) => failure(
             StatusCode::UNAUTHORIZED,
-            "XSCS authorization expired or revoked",
+            "Handy Desk Server authorization expired or revoked",
         ),
     }
 }
@@ -340,7 +340,7 @@ pub(crate) fn start_session_reaper(state: &Arc<AppState>) -> tokio::task::JoinHa
 pub async fn unsupported_update() -> Response {
     failure(
         StatusCode::CONFLICT,
-        "Use a verified XSCC KVM product package for offline updates",
+        "Use a verified Handy Desk KVM product package for offline updates",
     )
 }
 

@@ -1,5 +1,5 @@
 #[cfg(not(target_arch = "x86_64"))]
-compile_error!("XSCC supports only x86_64 Windows builds.");
+compile_error!("Handy Desk supports only x86_64 Windows builds.");
 
 use super::{validate_install_app_name, CursorData, ResultType};
 use crate::{
@@ -607,7 +607,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
             let current_active_session = get_current_session_id(is_share_rdp());
             if session_id != current_active_session {
                 if let Err(error) = stop_owned_server(&mut server_process).await {
-                    log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                    log::error!("Could not release the Handy Desk host for a desktop change: {error:#}");
                     break;
                 }
                 session_id = current_active_session;
@@ -648,7 +648,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                                         if let Err(error) =
                                             stop_owned_server(&mut server_process).await
                                         {
-                                            log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                                            log::error!("Could not release the Handy Desk host for a desktop change: {error:#}");
                                             break;
                                         }
                                         session_id = usid;
@@ -672,7 +672,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                 if changed_session {
                     log::info!("session changed from {} to {}", session_id, active_session);
                     if let Err(error) = stop_owned_server(&mut server_process).await {
-                        log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                        log::error!("Could not release the Handy Desk host for a desktop change: {error:#}");
                         break;
                     }
                     session_id = active_session;
@@ -733,7 +733,7 @@ async fn stop_owned_server(server_process: &mut Option<OwnedHandle>) -> ResultTy
     };
     let wait_handle = process.try_clone()?;
     if let Err(error) = send_close_async("").await {
-        log::warn!("Could not send the XSCC host shutdown request: {error:#}");
+        log::warn!("Could not send the Handy Desk host shutdown request: {error:#}");
     }
     tokio::task::spawn_blocking(move || sessions::finish_host_process(wait_handle)).await??;
     server_process.take();

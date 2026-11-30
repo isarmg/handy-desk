@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare pinned Sunshine build dependencies for an XSCC desktop host."""
+"""Prepare pinned Sunshine build dependencies for an Handy Desk desktop host."""
 
 import argparse
 from dataclasses import dataclass

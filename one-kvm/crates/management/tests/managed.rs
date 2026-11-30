@@ -323,7 +323,7 @@ async fn bilateral_browser_authorization_revocation_logout_and_restart_recovery(
         Err(one_kvm_management::Error::Denied)
     ));
     assert_eq!(
-        std::fs::read_dir(temp.path().join("xscs-managed/controllers"))
+        std::fs::read_dir(temp.path().join("device-management/controllers"))
             .unwrap()
             .count(),
         0
@@ -439,7 +439,7 @@ async fn failed_logout_stays_local_revoked_and_finishes_after_restart() {
     assert!(manager.authorize(&login.cookie_token).is_err());
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let pending = std::fs::read_dir(temp.path().join("xscs-managed/controllers"))
+            let pending = std::fs::read_dir(temp.path().join("device-management/controllers"))
                 .unwrap()
                 .any(|entry| entry.unwrap().path().join("logout.pending").exists());
             if state.rows.lock().unwrap()[&state.controller]

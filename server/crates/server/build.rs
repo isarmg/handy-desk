@@ -18,7 +18,7 @@ fn local_foundation_revision(lockfile: &str, source_revision: &str) -> String {
         .filter(|package| {
             package
                 .lines()
-                .any(|line| line.trim() == r#"name = "xscs-foundation""#)
+                .any(|line| line.trim() == r#"name = "server-foundation""#)
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -58,20 +58,21 @@ fn main() {
         .unwrap_or_else(|| product_root.join("web/dist"));
     xcss::web_assets::build::generate(&web_root).expect("generate embedded Web assets");
     println!("cargo:rerun-if-env-changed=XCSS_WEB_DIST");
-    let source_revision = env::var("XSCS_SOURCE_REVISION").unwrap_or_else(|_| "unbound".to_owned());
+    let source_revision =
+        env::var("HANDY_DESK_SERVER_SOURCE_REVISION").unwrap_or_else(|_| "unbound".to_owned());
     assert!(
         source_revision == "unbound"
             || (source_revision.len() == 40
                 && source_revision
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))),
-        "XSCS_SOURCE_REVISION must be a full lowercase 40-hex Git commit"
+        "HANDY_DESK_SERVER_SOURCE_REVISION must be a full lowercase 40-hex Git commit"
     );
-    println!("cargo:rustc-env=XSCS_SOURCE_REVISION={source_revision}");
+    println!("cargo:rustc-env=HANDY_DESK_SERVER_SOURCE_REVISION={source_revision}");
     let lockfile = fs::read_to_string(product_root.join("Cargo.lock")).expect("read Cargo.lock");
     let xcss_revision = local_foundation_revision(&lockfile, &source_revision);
     println!("cargo:rustc-env=XCSS_REVISION={xcss_revision}");
-    println!("cargo:rerun-if-env-changed=XSCS_SOURCE_REVISION");
+    println!("cargo:rerun-if-env-changed=HANDY_DESK_SERVER_SOURCE_REVISION");
     println!(
         "cargo:rerun-if-changed={}",
         product_root.join("Cargo.lock").display()
@@ -94,7 +95,7 @@ fn emit_installation_metadata() {
         destination.is_absolute() && destination.is_dir(),
         "explicit metadata destination must exist and be absolute"
     );
-    let revision = std::env::var("XSCS_SOURCE_REVISION")
+    let revision = std::env::var("HANDY_DESK_SERVER_SOURCE_REVISION")
         .expect("release metadata requires a source-bound build");
     let hash = database_definition::SCHEMA_SHA256;
     let schema = xcss::contracts::SchemaIdentity::new(
@@ -146,20 +147,27 @@ fn emit_installation_metadata() {
     };
     identity.validate().expect("release identity");
     std::fs::write(
-        destination.join("xscs-identity.json"),
+        destination.join("handy-desk-server-identity.json"),
         serde_json::to_vec(&identity).unwrap(),
     )
     .unwrap();
     std::fs::write(
-        destination.join("xscs-schema.json"),
+        destination.join("handy-desk-server-schema.json"),
         serde_json::to_vec(&schema).unwrap(),
     )
     .unwrap();
-    std::fs::write(destination.join("xscs-state-contract.json"), bytes).unwrap();
+    std::fs::write(
+        destination.join("handy-desk-server-state-contract.json"),
+        bytes,
+    )
+    .unwrap();
     let generated = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
         .join("xcss-web-assets.rs.manifest.json");
-    std::fs::copy(generated, destination.join("xscs-web-assets.json"))
-        .expect("copy exact embedded Web manifest");
+    std::fs::copy(
+        generated,
+        destination.join("handy-desk-server-web-assets.json"),
+    )
+    .expect("copy exact embedded Web manifest");
     installation_definition::emit(
         &destination,
         &identity,

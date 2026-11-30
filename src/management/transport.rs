@@ -24,7 +24,7 @@ use sunshine_host::{
     identity::Identity,
     stream_control::{PreparedStream, StreamControl, VideoMode},
 };
-use xscc_native_management::{
+use native_management::{
     manager::Target,
     session::{nonce, SessionBackend, Transcript, WireMessage},
 };
@@ -75,7 +75,7 @@ async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
 pub(crate) async fn accept(stream: &mut Stream, host_key: &[u8]) -> ResultType<SessionPermit> {
     let manager = owner()?;
     if !manager.configured() {
-        bail!("Bind XSCC Host before accepting connections");
+        bail!("Bind Handy Desk Host before accepting connections");
     }
     let WireMessage::Hello {
         permit,
@@ -138,7 +138,7 @@ pub(crate) async fn connect(
         backend,
     } = try_target_addresses(id, direct_address, |target| async { Ok(target) }).await?;
     if backend != SessionBackend::OneKvm {
-        bail!("This XSCC device requires the Moonlight session backend");
+        bail!("This Handy Desk device requires the Moonlight session backend");
     }
     interface.update_direct(Some(true));
     Ok((stream, key, "TCP", Some(permit)))
@@ -581,7 +581,7 @@ mod tests {
         let permit = SessionPermit {
             controller: binding(),
             controlled: binding(),
-            epoch: xscc_native_management::session::epoch(&key),
+            epoch: native_management::session::epoch(&key),
         };
         let client_nonce = nonce().unwrap();
         send(

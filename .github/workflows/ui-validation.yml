@@ -37,7 +37,7 @@ jobs:
       - name: Compile and lint actual prototype
         run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --no-default-features --all-targets -- -D warnings
       - name: Shared native UI tests
-        run: cargo test --locked -p xscc-native-ui
+        run: cargo test --locked -p native-ui
       - name: Wayland frame lifecycle unit regressions
         if: runner.os == 'Linux'
         shell: bash
@@ -53,17 +53,17 @@ jobs:
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/setup-pinned-vcpkg.py --root "$RUNNER_TEMP/xscc-vcpkg"
+        run: python3 .github/scripts/setup-pinned-vcpkg.py --root "$RUNNER_TEMP/native-vcpkg"
       - name: Linux software codec build
         if: runner.os == 'Linux'
         shell: bash
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-no-default-features --x-install-root="$VCPKG_ROOT/installed"
-          cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features --features xscc-codec
+          cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features --features codec-diagnostics
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.framework }}-${{ matrix.os }}
           path: |
-            target/ui-validation/debug/xscc-desktop
-            target/ui-validation/debug/xscc-desktop.exe
+            target/ui-validation/debug/handy-desk
+            target/ui-validation/debug/handy-desk.exe
           if-no-files-found: error

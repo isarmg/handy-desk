@@ -93,7 +93,7 @@ public:
   ComPtr<ID3D11DeviceContext> retirement_extra_capture_context_;
   unsigned int pending_frames_ = 0;
   std::chrono::steady_clock::time_point amf_progress_at_{};
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
   std::chrono::steady_clock::time_point amf_next_slow_log_{};
   int64_t amf_logged_slow_ms_ = 0;
   std::mutex amf_slow_log_lock_;
@@ -515,7 +515,7 @@ private:
     return error;
   }
 
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
   void log_slow_amf(
       const char *phase, std::chrono::steady_clock::time_point started,
       std::initializer_list<std::pair<const char *, std::chrono::steady_clock::duration>> stages = {}) {
@@ -603,7 +603,7 @@ private:
   }
 
   int write_amf_capture(CaptureSlot &slot, ID3D11Texture2D *input, D3D11_TEXTURE2D_DESC desc) {
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto started = util::now();
 #endif
     if (!slot.capture) {
@@ -632,12 +632,12 @@ private:
     // ReleaseSync submits the writes to the keyed surface. A separate full
     // context flush here stalled the capture thread under AMD driver load.
     if (framerate_ <= 60) native_->context_->Flush();
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto releasing = util::now();
 #endif
     if (slot.capture_mutex->ReleaseSync(1) != S_OK) return AVERROR_EXTERNAL;
     slot.submitted = util::now();
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     log_slow_amf("keyed_release", releasing);
     log_slow_amf("capture_copy", started);
 #endif
@@ -645,7 +645,7 @@ private:
   }
 
   int prepare_amf_input(std::size_t index, UINT64 key) {
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto started = util::now();
 #endif
     auto &slot = amf_inputs_[index];
@@ -653,7 +653,7 @@ private:
     if (locked == static_cast<HRESULT>(WAIT_TIMEOUT))
       return util::elapsed_ms(slot.submitted) >= ENCODE_TIMEOUT_MS ? AVERROR(ETIMEDOUT) : 0;
     if (locked != S_OK) return AVERROR_EXTERNAL;
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto acquired = util::now();
 #endif
     int ret = 0;
@@ -670,7 +670,7 @@ private:
       ret = av_hwframe_get_buffer(c_->hw_frames_ctx, frame_, 0);
       if (ret >= 0) encode_texture_ = reinterpret_cast<ID3D11Texture2D *>(frame_->data[0]);
     }
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto converting = util::now();
 #endif
     if (ret >= 0) {
@@ -684,7 +684,7 @@ private:
                                   high_refresh ? &slot.conversion_views : nullptr))
         ret = AVERROR_EXTERNAL;
     }
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     const auto flushing = util::now();
 #endif
     // The keyed release synchronizes the shared BGRA read. The NV12 output
@@ -694,7 +694,7 @@ private:
     slot.submitted = util::now();
     const HRESULT released = slot.encoder_mutex->ReleaseSync(0);
     if (released != S_OK) return AVERROR_EXTERNAL;
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
     log_slow_amf("convert", started,
                  {{"acquire_ms", acquired - started},
                   {"buffer_ms", converting - acquired},
@@ -730,13 +730,13 @@ private:
       }
       frame_->pts = amf_prepared_.pts;
       frame_->pict_type = keyframe_request_.pending() ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
       const auto started = util::now();
 #endif
       ret = avcodec_send_frame(c_, frame_);
       frame_->pict_type = AV_PICTURE_TYPE_NONE;
       keyframe_request_.submitted(ret);
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
       log_slow_amf("send_frame", started);
 #endif
       if (ret == AVERROR(EAGAIN))
@@ -807,11 +807,11 @@ private:
   int receive_pending(EncodeCallback callback, const void *obj) {
     while (pending_frames_ > 0) {
       if (amf_worker_ && !amf_worker_->packet_space()) return 0;
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
       const auto started = util::now();
 #endif
       const int ret = avcodec_receive_packet(c_, pkt_);
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
       log_slow_amf("receive_packet", started);
 #endif
       if (ret == AVERROR(EAGAIN))
@@ -972,7 +972,7 @@ FFmpegVRamEncoder *ffmpeg_vram_new_encoder(void *handle, int64_t luid,
                                     height, kbs, framerate, gop);
     if (encoder) {
       if (encoder->init()) {
-#ifdef XSCC_STREAM_DEBUG
+#ifdef STREAM_DEBUG
         if (encoder->amf_pipeline_) {
           const char *transfer = encoder->amf_worker_ ? "host_amf_transfer=keyed threaded=true"
                                                        : "host_amf_transfer=keyed threaded=false";

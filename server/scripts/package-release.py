@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import tomllib
 
-PRODUCT = "xscs"
+PRODUCT = "handy-desk-server"
 TARGET = "x86_64-unknown-linux-gnu"
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -135,7 +135,7 @@ def main()->None:
         target=Path(os.environ.get("CARGO_TARGET_DIR",SOURCE/"target"))
         if not target.is_absolute():raise ValueError("CARGO_TARGET_DIR must be absolute")
         env=build_environment()
-        env.update({"CARGO_TARGET_DIR":str(target),"XSSI_BUILD_METADATA_DIR":str(metadata),f"{PRODUCT.upper()}_SOURCE_REVISION":revision,"XCSS_WEB_DIST":str(web),"XSSI_BUILD_TOOLS_DIR":str(installer),"XSSI_FRONTEND_METADATA_FILE":str(metadata/"frontend.json")})
+        env.update({"CARGO_TARGET_DIR":str(target),"XSSI_BUILD_METADATA_DIR":str(metadata),"HANDY_DESK_SERVER_SOURCE_REVISION":revision,"XCSS_WEB_DIST":str(web),"XSSI_BUILD_TOOLS_DIR":str(installer),"XSSI_FRONTEND_METADATA_FILE":str(metadata/"frontend.json")})
         builder=["cargo","+1.99.0","run","--quiet","--locked","--manifest-path",str(source/"tools/web-build/Cargo.toml"),"--","server","--product-root",str(source)]
         args=[*builder,"--config","xcss-web-build.json","--mode","release","--dist",str(web)]
         run([*args,"--web-only"],cwd=source,env=env)

@@ -136,20 +136,20 @@ int main(int argc, char *argv[]) {
     std::cout << PROJECT_NAME << " version: " << PROJECT_VERSION << " commit: " << PROJECT_VERSION_COMMIT << '\n';
     return 0;
   }
-  if (argc != 2 || argv[1] != "--xscc-managed"sv) {
-    std::cerr << "Start the streaming host from XSCC.\n";
+  if (argc != 2 || argv[1] != "--managed-host"sv) {
+    std::cerr << "Start the streaming host from Handy Desk.\n";
     return 2;
   }
 #ifdef _WIN32
-  const auto *profile_path = _wgetenv(L"XSCC_SUNSHINE_PROFILE");
+  const auto *profile_path = _wgetenv(L"SUNSHINE_PROFILE");
   const bool owner_pipe = GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE;
 #else
-  const auto *profile_path = std::getenv("XSCC_SUNSHINE_PROFILE");
+  const auto *profile_path = std::getenv("SUNSHINE_PROFILE");
   struct stat input_status {};
   const bool owner_pipe = fstat(STDIN_FILENO, &input_status) == 0 && S_ISFIFO(input_status.st_mode);
 #endif
   if (!profile_path || !*profile_path || !owner_pipe) {
-    std::cerr << "Missing the XSCC streaming profile or owner pipe.\n";
+    std::cerr << "Missing the Handy Desk streaming profile or owner pipe.\n";
     return 2;
   }
   const std::filesystem::path profile {profile_path};
@@ -218,7 +218,7 @@ int main(int argc, char *argv[]) {
 #pragma GCC diagnostic pop
 
   if (!config::initialize_managed(profile)) {
-    std::cerr << "Invalid XSCC streaming profile.\n";
+    std::cerr << "Invalid Handy Desk streaming profile.\n";
     return 2;
   }
 
@@ -238,7 +238,7 @@ int main(int argc, char *argv[]) {
   log_publisher_data();
 
   if (http::init()) {
-    BOOST_LOG(fatal) << "XSCC streaming credentials could not be loaded"sv;
+    BOOST_LOG(fatal) << "Handy Desk streaming credentials could not be loaded"sv;
     return 1;
   }
 
@@ -418,7 +418,7 @@ int main(int argc, char *argv[]) {
 
 #ifdef _WIN32
   if (is_gamestream_enabled()) {
-    BOOST_LOG(warning) << "NVIDIA GameStream is enabled and can conflict with XSCC streaming ports."sv;
+    BOOST_LOG(warning) << "NVIDIA GameStream is enabled and can conflict with Handy Desk streaming ports."sv;
   }
 #endif
 

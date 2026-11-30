@@ -6,7 +6,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "current-request",
@@ -19,7 +19,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff01",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "different-operation",
@@ -32,7 +32,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "different-action",
@@ -45,7 +45,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeefe"
     },
     "name": "different-target",
@@ -58,7 +58,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.write",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.write",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "different-namespace",
@@ -71,7 +71,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\"}",
       "request_fingerprint_hex": "0000000000000000000000000000000000000000000000000000000000000000",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "different-fingerprint",
@@ -84,7 +84,7 @@
       "operation_id": "11223344-5566-4788-99aa-bbccddeeff00",
       "payload_json": "{\"actor\":\"fixture-admin\",\"request_ciphertext\":\"xscs:sgev1:primary:U0dFVgABPqo0dimIejoo6NxKpCU9kWwT0FBtebC2qxMh+Ez2QSmG4Wq357cS5ctbFtJMGa1h5Q5MO/NGFQcl1ZoHbE0dRzZlwJZb8Y9Az4/QteRCPtF0avVa+++BeowGo/H8jPOB4SsXRDXzit5MAW/BXa+Qx1TULmSlpMFoU6Y5FC67nr+KMrpnL8LPEe1zVhsWBt+WJ4zV5w9yiDIfJIiyflk+LztDZj/H1kJ/3+Q1gi8eFyIVx1xk+IlH53Pe3+fXXXWVNhJ5MbcCNdvQ4yQoGhE3F7R5Kt8UCHqzV7HvWoNSfFEv6YodfAtnRRRR+rmsoxw=\",\"unexpected\":true}",
       "request_fingerprint_hex": "4bf9ae011b89cd678c7f74d712b9cfbbccd9916a92a533be4304493bbb6ca482",
-      "resource_namespace": "xscc.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
+      "resource_namespace": "device.client.v2.00112233-4455-4677-8899-aabbccddeeff.22334455-6677-4899-aabb-ccddeeff0011.read",
       "target_key": "00112233-4455-4677-8899-aabbccddeeff"
     },
     "name": "unknown-payload-field",

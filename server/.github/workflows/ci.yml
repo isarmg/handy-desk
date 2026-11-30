@@ -80,7 +80,7 @@ jobs:
           bash -n scripts/package-installed-candidate.sh
           python3 -I -B scripts/test-package-boundary.py
           python3 -I -B -m unittest discover -s tools/installer/tests -p test_product_sources.py -v
-          cargo test --locked --manifest-path tools/installer/Cargo.toml --target x86_64-unknown-linux-gnu -p xscs-install-support --lib -- --test-threads=2
+          cargo test --locked --manifest-path tools/installer/Cargo.toml --target x86_64-unknown-linux-gnu -p server-install-support --lib -- --test-threads=2
           python3 -I -B scripts/test-installed-lifecycle-adapter.py
           python3 -I -B scripts/test-installed-candidate-workflow.py
       - name: Install exact Rust toolchain
@@ -107,25 +107,25 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             target
-          key: xscs-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: handy-desk-server-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Recompile first-party checks from the current checkout
         run: |
-          cargo clean --package xscs --package xscs-protocol
-          cargo clean --package xscs --package xscs-protocol --target x86_64-unknown-linux-gnu
+          cargo clean --package handy-desk-server --package device-management-protocol
+          cargo clean --package handy-desk-server --package device-management-protocol --target x86_64-unknown-linux-gnu
       - name: Enforce the Linux AMD64 Server target boundary
         shell: bash
         run: |
           set -euo pipefail
           rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
-          gate_binary="${RUNNER_TEMP}/xscs-build-gate"
-          gate_stderr="${RUNNER_TEMP}/xscs-build-gate.stderr"
+          gate_binary="${RUNNER_TEMP}/handy-desk-server-build-gate"
+          gate_stderr="${RUNNER_TEMP}/handy-desk-server-build-gate.stderr"
           rustc scripts/server-target-gate.rs -o "$gate_binary"
           if TARGET=aarch64-unknown-linux-gnu "$gate_binary" 2>"$gate_stderr"; then
             echo 'Server build gate accepted an unsupported target.' >&2
             exit 1
           fi
           grep -F \
-            'xscs server supports only x86_64-unknown-linux-gnu' \
+            'Handy Desk Server supports only x86_64-unknown-linux-gnu' \
             "$gate_stderr"
       - name: Install Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -149,8 +149,8 @@ jobs:
         run: cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2
       - name: Test and lint the product protocol
         run: |
-          cargo test --locked -p xscs-protocol
-          cargo clippy --locked -p xscs-protocol --all-targets -- -D warnings
+          cargo test --locked -p device-management-protocol
+          cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings
       - name: Validate the embedded Web receipt builder
         run: |
           cargo +1.99.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
@@ -229,17 +229,17 @@ jobs:
             ~/.cargo/git/db
             target
           # No fallback keys. Only a successful main push saves this cache.
-          key: xscs-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: handy-desk-server-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Discard cached first-party candidate products
         run: |
-          cargo clean --package xscs --release --target "$SERVER_TARGET"
-          cargo clean --package xscs-protocol --release --target "$SERVER_TARGET"
+          cargo clean --package handy-desk-server --release --target "$SERVER_TARGET"
+          cargo clean --package device-management-protocol --release --target "$SERVER_TARGET"
       - name: Restore exact source-built inventory tools
         id: inventory_cache
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ runner.temp }}/install-inventory-tools
-          key: xscs-inventory-tools-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-audit-0.22.2-cyclonedx-0.5.9-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          key: handy-desk-server-inventory-tools-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-audit-0.22.2-cyclonedx-0.5.9-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Prepare product-local installer and pinned inventory tools
         id: install_tools
         shell: bash
@@ -276,10 +276,10 @@ jobs:
           XSSI_BUILD_TOOLS_DIR: ${{ github.workspace }}/tools/installer
           XSSI_BUILD_METADATA_DIR: ${{ runner.temp }}/install-metadata
           XSSI_FRONTEND_METADATA_FILE: ${{ runner.temp }}/install-metadata/frontend.json
-          XSCS_SOURCE_REVISION: ${{ github.sha }}
+          HANDY_DESK_SERVER_SOURCE_REVISION: ${{ github.sha }}
         run: |
           cargo +1.99.0 run --quiet --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --config xcss-web-build.json --mode release --source-revision "$GITHUB_SHA"
-          "$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs" --version | grep -F 'xscs '
+          "$CARGO_TARGET_DIR/$SERVER_TARGET/release/handy-desk-server" --version | grep -F 'handy-desk-server '
       - name: Save successfully compiled release dependencies
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release_cache.outputs.cache-hit != 'true' && steps.release_binary.outcome == 'success' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -296,14 +296,14 @@ jobs:
         id: package_candidate
         run: |
           bash scripts/package-installed-candidate.sh \
-            "$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs" \
+            "$CARGO_TARGET_DIR/$SERVER_TARGET/release/handy-desk-server" \
             "$RUNNER_TEMP/install-metadata" "$GITHUB_WORKSPACE/tools/installer" "$RUNNER_TEMP/install-candidate"
       - name: Exercise production TLS authentication and installed systemd lifecycle
         shell: bash
         run: |
           set -euo pipefail
           installer="$GITHUB_WORKSPACE/tools/installer"
-          candidates=("$RUNNER_TEMP/install-candidate"/xscs-*-linux-x86_64.tar.gz)
+          candidates=("$RUNNER_TEMP/install-candidate"/handy-desk-server-*-linux-x86_64.tar.gz)
           [[ ${#candidates[@]} == 1 && -f "${candidates[0]}" ]]
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             LIFECYCLE_DIAGNOSTICS="$RUNNER_TEMP/install-diagnostics" \

@@ -1,6 +1,6 @@
 # 避免过度防御性编程
 
-本规范参考用户提供的 Rust 开发规范及 ZXS 审查报告，按 XSCC 的原生应用、内嵌管理与会话证明边界取舍。ZXS 报告中的文件位置、性能结论和重构方案不能直接当作 XSCC 的问题清单。
+本规范参考用户提供的 Rust 开发规范及 ZXS 审查报告，按 Handy Desk 的原生应用、内嵌管理与会话证明边界取舍。ZXS 报告中的文件位置、性能结论和重构方案不能直接当作 Handy Desk 的问题清单。
 
 ## 开发规则
 
@@ -43,9 +43,9 @@
 在仓库根目录运行：
 
 ```sh
-cargo fmt -p device-management -p xscc-native-management -- --check
-cargo test --locked -p device-management -p xscc-native-management
-cargo clippy --locked -p device-management -p xscc-native-management --all-targets -- -D warnings
+cargo fmt -p device-management -p native-management -- --check
+cargo test --locked -p device-management -p native-management
+cargo clippy --locked -p device-management -p native-management --all-targets -- -D warnings
 git diff --check
 ```
 

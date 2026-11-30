@@ -3,10 +3,10 @@
     {
       "manifest_version": 1,
       "tool_version": "0.3.0",
-      "product": "xscs",
+      "product": "handy-desk-server",
       "application_version": "0.3.0",
       "schema_identity": {
-        "application": "xscs",
+        "application": "handy-desk-server",
         "application_version": "0.3.0",
         "schema_revision": 4,
         "schema_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

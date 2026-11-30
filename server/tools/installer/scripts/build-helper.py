@@ -18,7 +18,7 @@ import sqlite_receipt
 
 ROOT=Path(__file__).resolve().parents[1]
 TARGET='x86_64-unknown-linux-gnu'
-PRODUCTS={'xcos','xczs','xocs','xscs','xsos','xszs'}
+PRODUCTS={'xcos','xczs','xocs','handy-desk-server','xsos','xszs'}
 
 def git(root,*args):
     return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
@@ -197,7 +197,7 @@ def build(args):
         for name in ('Cargo.toml','Cargo.lock','rust-toolchain.toml'):shutil.copyfile(ROOT/name,helper/name)
         shutil.copytree(ROOT/'src',helper/'src')
         shutil.copytree(ROOT/'support',helper/'support')
-        product_path=snapshot/('crates/server' if args.product in ('xscs','xsos','xszs') else '')
+        product_path=snapshot/('crates/server' if args.product in ('handy-desk-server','xsos','xszs') else '')
         (helper/'scripts').mkdir()
         shutil.copyfile(ROOT/'scripts/install-contract.schema.json',helper/'scripts/install-contract.schema.json')
         environment=build_environment()

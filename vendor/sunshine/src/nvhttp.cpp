@@ -1,6 +1,6 @@
 /**
  * @file src/nvhttp.cpp
- * @brief Definitions for the XSCC stream launch server.
+ * @brief Definitions for the Handy Desk stream launch server.
  */
 // macros
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
@@ -204,7 +204,7 @@ namespace nvhttp {
     std::vector<named_cert_t> named_devices;  ///< Persisted Moonlight clients allowed to pair or reconnect.
   };
 
-  client_t client_root;  ///< In-memory representation of XSCC-provisioned client certificates.
+  client_t client_root;  ///< In-memory representation of Handy Desk-provisioned client certificates.
   bool client_registry_valid = true;
   std::atomic<uint32_t> session_id_counter;  ///< Monotonic counter used to allocate GameStream session IDs.
 
@@ -728,7 +728,7 @@ namespace nvhttp {
     using SimpleWeb::StatusCode;
     auto client = verified_stream_client(request);
     if (!client || !client->authorized()) {
-      send_error(response, StatusCode::client_error_unauthorized, "An active XSCC stream lease is required");
+      send_error(response, StatusCode::client_error_unauthorized, "An active Handy Desk stream lease is required");
       return;
     }
     const auto stream_request = parse_stream_request(request);
@@ -762,7 +762,7 @@ namespace nvhttp {
     );
     if (!rtsp_stream::launch_session_raise(launch)) {
       if (!launch->authorized()) {
-        send_error(response, StatusCode::client_error_unauthorized, "The XSCC stream lease expired");
+        send_error(response, StatusCode::client_error_unauthorized, "The Handy Desk stream lease expired");
       } else {
         send_error(response, StatusCode::server_error_service_unavailable, "Unable to queue the stream");
       }
@@ -794,7 +794,7 @@ namespace nvhttp {
         send_error(response, SimpleWeb::StatusCode::client_error_not_found, "Unknown stream endpoint");
       };
     }
-    server.resource["^/xscc/stream$"]["POST"] = launch_stream;
+    server.resource["^/managed/stream$"]["POST"] = launch_stream;
     server.config.max_request_streambuf_size = 4096;
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(net::af_from_enum_string(config::sunshine.address_family));
@@ -802,11 +802,11 @@ namespace nvhttp {
 
     std::jthread https {[&]() {
       try {
-        platf::set_thread_name("xscc-stream");
+        platf::set_thread_name("managed-stream");
         server.start();
       } catch (const boost::system::system_error &error) {
         if (!shutdown_event->peek()) {
-          BOOST_LOG(fatal) << "Couldn't start the XSCC stream listener on port "sv << port << ": "sv << error.what();
+          BOOST_LOG(fatal) << "Couldn't start the Handy Desk stream listener on port "sv << port << ": "sv << error.what();
           shutdown_event->raise(true);
         }
       }
@@ -862,7 +862,7 @@ namespace nvhttp {
   }
 
   bool set_stream_lease(const std::string_view uuid, std::chrono::milliseconds lifetime) {
-    if (lifetime < 0ms || lifetime > MAX_XSCC_LEASE) {
+    if (lifetime < 0ms || lifetime > MAX_STREAM_LEASE) {
       return false;
     }
 

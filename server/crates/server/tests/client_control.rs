@@ -1,12 +1,12 @@
 #[path = "support/database.rs"]
 mod fixture_database;
-use uuid::Uuid;
-use xscs::{
+use device_management_protocol::*;
+use management_server::{
     crypto::SecretBox,
     db,
     operations::{OperationManager, OperationState},
 };
-use xscs_protocol::*;
+use uuid::Uuid;
 async fn fixture() -> (tempfile::TempDir, OperationManager, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let pool = fixture_database::open_or_initialize(&format!(
@@ -36,7 +36,7 @@ async fn fixture() -> (tempfile::TempDir, OperationManager, String, String) {
     .await
     .unwrap();
     let caps = Capabilities {
-        role: xscs_protocol::InstanceRole::Controlled,
+        role: device_management_protocol::InstanceRole::Controlled,
         protocol: PROTOCOL.into(),
         client_version: "2.0.0-dev".into(),
         os: ClientOs::LinuxX86_64,

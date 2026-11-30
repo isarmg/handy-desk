@@ -26,13 +26,13 @@ use librustdesk::gpui_session::{
     self, BitrateMode, InputCommand, Monitor, ResolutionMode, SessionEvent, SessionHandle,
     SessionQuality, TargetFps, VirtualDisplayRequest,
 };
+use native_management::manager::{NativeManager, TargetAvailability};
 use std::{
     cell::Cell,
     rc::Rc,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
-use xscc_native_management::manager::{NativeManager, TargetAvailability};
 
 pub enum SessionUiEvent {
     BackToDevices,
@@ -888,7 +888,7 @@ impl SessionView {
                     if let Some(target) = controls.current_resolution.and_then(|mode| {
                         let refresh_rate = mode.refresh_rate;
                         #[cfg(target_os = "ios")]
-                        let refresh_rate = xscc_native_ui::presentation::stream_fps(
+                        let refresh_rate = native_ui::presentation::stream_fps(
                             refresh_rate,
                             window.refresh_interval(cx),
                         );

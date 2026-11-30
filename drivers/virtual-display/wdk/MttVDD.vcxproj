@@ -12,13 +12,13 @@
     <TargetName>MttVDD</TargetName>
     <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     <Platform Condition="'$(Platform)' == ''">x64</Platform>
-    <XsccPackagesRoot Condition="'$(XsccPackagesRoot)' == ''">$(MSBuildThisFileDirectory)packages\</XsccPackagesRoot>
-    <XsccBuildRoot Condition="'$(XsccBuildRoot)' == ''">$(MSBuildThisFileDirectory)build\</XsccBuildRoot>
+    <DriverPackagesRoot Condition="'$(DriverPackagesRoot)' == ''">$(MSBuildThisFileDirectory)packages\</DriverPackagesRoot>
+    <DriverBuildRoot Condition="'$(DriverBuildRoot)' == ''">$(MSBuildThisFileDirectory)build\</DriverBuildRoot>
     <SignMode>Off</SignMode>
   </PropertyGroup>
-  <Import Project="$(XsccPackagesRoot)Microsoft.Windows.WDK.x64.10.0.26100.6584\build\native\Microsoft.Windows.WDK.x64.props" />
-  <Import Project="$(XsccPackagesRoot)Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.x64.props" />
-  <Import Project="$(XsccPackagesRoot)Microsoft.Windows.SDK.CPP.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.props" />
+  <Import Project="$(DriverPackagesRoot)Microsoft.Windows.WDK.x64.10.0.26100.6584\build\native\Microsoft.Windows.WDK.x64.props" />
+  <Import Project="$(DriverPackagesRoot)Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.x64.props" />
+  <Import Project="$(DriverPackagesRoot)Microsoft.Windows.SDK.CPP.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.props" />
   <PropertyGroup Label="PropertySheets">
     <PlatformToolset>WindowsUserModeDriver10.0</PlatformToolset>
     <ConfigurationType>DynamicLibrary</ConfigurationType>
@@ -43,8 +43,8 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <OutDir>$(XsccBuildRoot)bin\</OutDir>
-    <IntDir>$(XsccBuildRoot)obj\</IntDir>
+    <OutDir>$(DriverBuildRoot)bin\</OutDir>
+    <IntDir>$(DriverBuildRoot)obj\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -55,13 +55,13 @@
       <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
       <TreatWarningAsError>false</TreatWarningAsError>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalOptions>/external:I"$(XsccPackagesRoot)Microsoft.Windows.WDK.x64.10.0.26100.6584\c\Include" /external:I"$(XsccPackagesRoot)Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include" /external:templates- %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/external:I"$(DriverPackagesRoot)Microsoft.Windows.WDK.x64.10.0.26100.6584\c\Include" /external:I"$(DriverPackagesRoot)Microsoft.Windows.SDK.CPP.10.0.26100.6584\c\Include" /external:templates- %(AdditionalOptions)</AdditionalOptions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <WppEnabled>false</WppEnabled>
       <PreprocessorDefinitions>_WIN64;_AMD64_;AMD64;UMDF_DRIVER;UMDF_MINIMUM_VERSION_REQUIRED=25;IDDCX_VERSION_MAJOR=1;IDDCX_VERSION_MINOR=10;IDDCX_MINIMUM_VERSION_REQUIRED=3;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>$(XsccRustLibrary);$(XsccRustNativeLibraries);OneCoreUAP.lib;avrt.lib;d3d11.lib;dxgi.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(DriverRustLibrary);$(DriverRustNativeLibraries);OneCoreUAP.lib;avrt.lib;d3d11.lib;dxgi.lib;dxguid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ProgramDatabaseFile>$(OutDir)MttVDD.pdb</ProgramDatabaseFile>
     </Link>
@@ -77,7 +77,7 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="XsccRequireUnsignedBuild" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(XsccRustLibrary)') or '$(XsccRustNativeLibraries)' == ''" Text="Build the Rust static library using the driver build script before linking the WDK project." />
+    <Error Condition="!Exists('$(DriverRustLibrary)') or '$(DriverRustNativeLibraries)' == ''" Text="Build the Rust static library using the driver build script before linking the WDK project." />
     <Error Condition="'$(SignMode)' != 'Off'" Text="MttVDD is build-only; SignMode must be Off. No certificate may be created or used." />
     <Error Condition="'$(Configuration)|$(Platform)' != 'Release|x64'" Text="This initial MttVDD build supports only Release|x64." />
     <Error Condition="'$(ApiValidator_Enable)' != 'true' or '$(SkipPackageVerification)' != 'false'" Text="MttVDD requires API and INF package validation." />

@@ -4,7 +4,7 @@ set -euo pipefail
 product="$1"
 source_root="$(cd -- "$2" && pwd -P)"
 stage="$3"
-case "$product" in xcos|xczs|xocs|xscs|xsos|xszs) ;; *) exit 2 ;; esac
+case "$product" in xcos|xczs|xocs|handy-desk-server|xsos|xszs) ;; *) exit 2 ;; esac
 [[ "$stage" = /* && -d "$stage" ]] || { echo 'Stage must be an existing absolute directory.' >&2; exit 1; }
 : "${XSSI_IDENTITY_FILE:?Pass exact identity JSON from this product build}"
 : "${XSSI_SCHEMA_FILE:?Pass exact schema JSON from this product build}"

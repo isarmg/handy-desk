@@ -20,7 +20,7 @@ use tokio::{
     sync::mpsc::{error::TryRecvError, UnboundedReceiver},
     task::JoinHandle,
 };
-use xscc_moonlight_client::{
+use moonlight_client::{
     AudioPacket, Connection, StartError, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
 };
 

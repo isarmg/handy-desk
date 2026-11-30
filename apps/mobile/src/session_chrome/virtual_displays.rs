@@ -1,4 +1,4 @@
-pub(crate) use xscc_native_ui::virtual_display_controls as form;
+pub(crate) use native_ui::virtual_display_controls as form;
 
 use super::{ChromeAction, SessionChrome};
 use gpui::Context;

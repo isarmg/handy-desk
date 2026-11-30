@@ -1,7 +1,7 @@
 //! Typed local owner operations. Hardware commands never enter the manager client.
 use base::session_protocol::virtual_display::VirtualDisplayConfiguration;
 use serde::{Deserialize, Serialize};
-use xscc_native_management::manager::Request;
+use native_management::manager::Request;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(

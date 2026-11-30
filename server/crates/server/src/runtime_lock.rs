@@ -23,8 +23,11 @@ mod platform {
         pub fn acquire(database_url: &str) -> anyhow::Result<Self> {
             let location = DatabaseLocation::resolve(database_url)?;
             let instance = location
-                .acquire(".xscs.instance.lock", LockKind::Exclusive)
-                .context("another xscs process already owns this SQLite database")?;
+                .acquire(
+                    crate::database_definition::DATABASE_LOCK_SUFFIX,
+                    LockKind::Exclusive,
+                )
+                .context("another handy-desk-server process already owns this SQLite database")?;
             Ok(Self {
                 location,
                 _instance: instance,
@@ -106,12 +109,12 @@ mod platform {
                 Mode::from_raw_mode(0o600),
                 resolve,
             )
-            .context("open xscs database lock without following symbolic links")?;
+            .context("open handy-desk-server database lock without following symbolic links")?;
             let metadata = fstat(&fd)?;
             ensure!(
                 FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile
                     && metadata.st_nlink == 1,
-                "xscs database lock must be one regular file"
+                "handy-desk-server database lock must be one regular file"
             );
             let operation = match kind {
                 LockKind::Exclusive => FlockOperation::NonBlockingLockExclusive,
@@ -119,9 +122,8 @@ mod platform {
             match flock(&fd, operation) {
                 Ok(()) => Ok(File::from(fd)),
                 Err(Errno::WOULDBLOCK) => anyhow::bail!("database lock is already held"),
-                Err(error) => {
-                    Err(std::io::Error::from(error)).context("acquire xscs database lock")
-                }
+                Err(error) => Err(std::io::Error::from(error))
+                    .context("acquire handy-desk-server database lock"),
             }
         }
 
@@ -248,9 +250,7 @@ mod platform {
             let symbolic_url = database_url(directory.path(), "symbolic.sqlite3");
             symlink(
                 directory.path().join("outside"),
-                directory
-                    .path()
-                    .join(".symbolic.sqlite3.xscs.instance.lock"),
+                directory.path().join(".symbolic.sqlite3.instance.lock"),
             )
             .unwrap();
             assert!(ApplicationLock::acquire(&symbolic_url).is_err());
@@ -259,7 +259,7 @@ mod platform {
             File::create(&lock_target).unwrap();
             std::fs::hard_link(
                 &lock_target,
-                directory.path().join(".hard.sqlite3.xscs.instance.lock"),
+                directory.path().join(".hard.sqlite3.instance.lock"),
             )
             .unwrap();
             assert!(
@@ -343,7 +343,7 @@ mod platform {
 
     impl ApplicationLock {
         pub fn acquire(_: &str) -> anyhow::Result<Self> {
-            anyhow::bail!("secure xscs database locks require Linux openat2")
+            anyhow::bail!("secure handy-desk-server database locks require Linux openat2")
         }
 
         pub fn database_url(&self) -> String {

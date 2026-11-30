@@ -1,10 +1,10 @@
-# XSCC
+# Handy Desk
 
 本仓库包含远控服务端、React 管理网页和 GPUI 原生应用。Windows、Linux 和 macOS 在同一个桌面应用里提供控制和被控功能。Android、iOS 和 iPadOS 提供控制功能。
 
 ## One-KVM Web 被控服务
 
-[one-kvm/](one-kvm/README.md) 是同仓库维护的独立裸机 Web KVM 宿主，支持 Linux 和 Windows。一个宿主可绑定多个 XSCS 被控实例，分别设置视频、键鼠及音频等设备。它保留独立 Cargo 锁文件和构建入口；浏览器界面不替代以下 GPUI 原生应用。部署与实例绑定见 [操作说明](one-kvm/docs/managed-kvm-operations.md)。
+[one-kvm/](one-kvm/README.md) 是同仓库维护的独立裸机 Web KVM 宿主，支持 Linux 和 Windows。一个宿主可绑定多个 Handy Desk Server 被控实例，分别设置视频、键鼠及音频等设备。它保留独立 Cargo 锁文件和构建入口；浏览器界面不替代以下 GPUI 原生应用。部署与实例绑定见 [操作说明](one-kvm/docs/managed-kvm-operations.md)。
 
 ## 产品入口
 
@@ -12,16 +12,20 @@
 | --- | --- | --- |
 | Windows / Linux / macOS 桌面应用 | `apps/desktop` | 默认启用 `native-host`，包含控制和被控功能 |
 | Android / iOS / iPadOS 控制端 | `apps/mobile` | `mobile-management,mobile-session` |
-| Linux x86_64 服务端 | `server/crates/server` | `xscs --root ROOT` |
+| Linux x86_64 服务端 | `server/crates/server` | `handy-desk-server --root ROOT` |
 | 管理网页 | `server/web` | `npm ci` 和 `npm run build` |
 
 准备各平台原生依赖后，从仓库根目录运行桌面应用：
 
 ```sh
-cargo run --locked -p xscc-desktop
+cargo run --locked -p desktop-app
 ```
 
 从桌面应用首页打开「被控设置」，也可使用同一可执行文件加 `--host` 直接打开。平台依赖与安装方式见 [Windows](docs/platforms/windows.md)、[Linux Wayland](docs/platforms/linux.md)、[macOS](docs/platforms/macos.md) 和 [移动端](docs/platforms/mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
+
+## 从旧安装切换
+
+Handy Desk 使用新的应用标识和安装位置，不覆盖旧安装。先保存旧配置、停止旧服务，再安装配套的 Handy Desk Server 和客户端，并重新登录及绑定设备。新安装不会删除或迁移旧应用的数据；Windows 上不要让新旧被控服务同时占用相同端口。
 
 ## 账号与连接
 

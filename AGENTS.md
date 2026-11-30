@@ -1,4 +1,4 @@
-# RustDesk Guide
+# Handy Desk development guide
 
 ## Git workflow
 

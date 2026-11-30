@@ -259,14 +259,14 @@ pub use platform::verify_process_owner;
 
 pub fn default_directory() -> io::Result<PrivateDirectory> {
     let home = home_directory()?;
-    PrivateDirectory::create(&home, "xscc-managed")
+    PrivateDirectory::create(&home, "handy-desk-management")
 }
 
 pub fn desktop_directory(host: bool) -> io::Result<PrivateDirectory> {
     let name = if host {
-        "xscc-managed-host"
+        "handy-desk-host"
     } else {
-        "xscc-managed-controller"
+        "handy-desk-controller"
     };
     PrivateDirectory::create(&home_directory()?, name)
 }

@@ -203,7 +203,7 @@ def main():
         library_flags = ['-L' + flag[9:] if flag.lower().startswith(('-libpath:', '/libpath:'))
                          else flag for flag in library_flags]
     temporary_root = Path(tempfile.gettempdir()).resolve()
-    with tempfile.TemporaryDirectory(prefix='xscc-amf-owner-', dir=temporary_root) as directory:
+    with tempfile.TemporaryDirectory(prefix='amf-owner-', dir=temporary_root) as directory:
         work = Path(directory).resolve()
         if work.parent != temporary_root:
             raise ValueError('Ownership test directory escaped the intended temporary directory')

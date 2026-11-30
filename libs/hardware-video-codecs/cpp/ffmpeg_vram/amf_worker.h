@@ -1,5 +1,5 @@
-#ifndef XSCC_AMF_WORKER_H
-#define XSCC_AMF_WORKER_H
+#ifndef AMF_WORKER_H
+#define AMF_WORKER_H
 
 #include <array>
 #include <atomic>

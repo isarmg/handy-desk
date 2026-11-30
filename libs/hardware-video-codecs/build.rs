@@ -173,7 +173,7 @@ mod ffmpeg {
         );
         bindgen::builder()
             .header_contents(
-                "xscc_ffmpeg.h",
+                "ffmpeg_wrapper.h",
                 "#include <errno.h>\n#include <libavcodec/avcodec.h>\n#include <libavformat/avformat.h>\n#include <libavutil/hwcontext.h>\n#include <libavutil/opt.h>",
             )
             .clang_arg(format!("-I{}", include.display()))
@@ -193,7 +193,7 @@ mod ffmpeg {
     #[cfg(feature = "vram")]
     fn build_ffmpeg_vram(builder: &mut Build) {
         if env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
-            builder.define("XSCC_STREAM_DEBUG", None);
+            builder.define("STREAM_DEBUG", None);
         }
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let ffmpeg_ram_dir = manifest_dir.join("cpp").join("ffmpeg_vram");

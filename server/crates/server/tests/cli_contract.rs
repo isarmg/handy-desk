@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-const BINARY: &str = env!("CARGO_BIN_EXE_xscs");
+const BINARY: &str = env!("CARGO_BIN_EXE_handy-desk-server");
 fn private(path: &Path) {
     fs::create_dir(path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
@@ -82,9 +82,16 @@ fn runtime_rejects_removed_administrative_and_release_commands() {
             "removed command {command} was accepted"
         );
     }
-    for option in ["--help", "--version"] {
-        assert!(Command::new(BINARY).arg(option).status().unwrap().success());
-    }
+    assert!(
+        Command::new(BINARY)
+            .arg("--help")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let version = Command::new(BINARY).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    assert!(version.stdout.starts_with(b"handy-desk-server "));
 }
 #[test]
 fn runtime_rejects_uninitialized_state_without_creating_installation_state() {
@@ -107,7 +114,9 @@ async fn runtime_rejects_invalid_installed_administrator_without_repair() {
     use sqlx::Connection as _;
     let (_temp, root, _config) = fixture();
     fixture_database::initialize_root(&root).await.unwrap();
-    let path = root.join("state").join(concat!("xscs", ".sqlite3"));
+    let path = root
+        .join("state")
+        .join(management_server::database_schema::DATABASE_FILE);
     let mut connection = sqlx::SqliteConnection::connect(&format!("sqlite://{}", path.display()))
         .await
         .unwrap();

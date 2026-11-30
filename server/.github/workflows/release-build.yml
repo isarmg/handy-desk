@@ -75,4 +75,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release-output/* \
             --verify-tag \
             --notes-file "$notes" \
-            --title "xscs $GITHUB_REF_NAME"
+            --title "Handy Desk Server $GITHUB_REF_NAME"

@@ -3,7 +3,7 @@ use base::{
     session_protocol::input::*,
 };
 use std::num::NonZeroU8;
-use xscc_moonlight_client::{
+use moonlight_client::{
     Connection, InputError, InputEvent, KeyModifiers, PointerButton, ScrollAxis,
 };
 

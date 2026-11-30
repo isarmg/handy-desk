@@ -137,6 +137,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
+name = "android-smoke"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "gpui_platform",
+ "log",
+ "native-ui",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "android_log-sys"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2671,6 +2682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-ui"
+version = "4.0.0"
+dependencies = [
+ "gpui_platform",
+ "session-model",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4079,6 +4099,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "session-model"
+version = "4.0.0"
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5406,30 +5430,6 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
-
-[[package]]
-name = "xscc-gpui-android-smoke"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "gpui_platform",
- "log",
- "unicode-segmentation",
- "xscc-native-ui",
-]
-
-[[package]]
-name = "xscc-native-ui"
-version = "4.0.0"
-dependencies = [
- "gpui_platform",
- "unicode-segmentation",
- "xscc-session-model",
-]
-
-[[package]]
-name = "xscc-session-model"
-version = "4.0.0"
 
 [[package]]
 name = "y4m"

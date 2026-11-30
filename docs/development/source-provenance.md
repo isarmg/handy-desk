@@ -25,7 +25,7 @@ xscc/
 
 ## 验证与构建
 
-在 xscc 根目录运行管理库检查，使用包选择避免不必要地构建全部原生依赖：
+在 Handy Desk 根目录运行管理库检查，使用包选择避免不必要地构建全部原生依赖：
 
 ```sh
 cargo fmt -p device-management -- --check

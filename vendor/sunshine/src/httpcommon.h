@@ -1,6 +1,6 @@
 /**
  * @file src/httpcommon.h
- * @brief Load the streaming credentials provisioned by XSCC.
+ * @brief Load the streaming credentials provisioned by Handy Desk.
  */
 #pragma once
 

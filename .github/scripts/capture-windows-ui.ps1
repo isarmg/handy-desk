@@ -39,11 +39,11 @@ try {
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($hwnd -eq [IntPtr]::Zero -or -not [ScreenshotWindow]::IsWindowVisible($hwnd)) {
-        throw 'No actual XSCC window is visible; refusing a wallpaper screenshot.'
+        throw 'No actual Handy Desk window is visible; refusing a wallpaper screenshot.'
     }
     [uint32]$owner = 0
     [ScreenshotWindow]::GetWindowThreadProcessId($hwnd, [ref]$owner) | Out-Null
-    if ($owner -ne $process.Id -or $process.MainWindowTitle -notlike '*XSCC*') { throw 'Window does not belong to the expected controller.' }
+    if ($owner -ne $process.Id -or $process.MainWindowTitle -notlike '*Handy Desk*') { throw 'Window does not belong to the expected controller.' }
     [ScreenshotWindow]::ShowWindow($hwnd, 9) | Out-Null
     [ScreenshotWindow]::SetForegroundWindow($hwnd) | Out-Null
     Start-Sleep -Seconds 4

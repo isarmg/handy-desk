@@ -1,4 +1,4 @@
-use xscs_protocol::*;
+use device_management_protocol::*;
 #[test]
 fn mobile_platforms_are_controllers_and_desktop_platforms_support_both_roles() {
     for (os, mobile) in [
@@ -24,9 +24,9 @@ fn accepts_only_embedded_rustdesk_and_current_contract() {
     for (field, value) in [
         ("backend", serde_json::json!("sunshine")),
         ("execution_mode", serde_json::json!("standalone")),
-        ("protocol", serde_json::json!("xscs-management/1")),
-        ("protocol", serde_json::json!("xscs-management/2")),
-        ("protocol", serde_json::json!("xscs-management/3")),
+        ("protocol", serde_json::json!("device-management/1")),
+        ("protocol", serde_json::json!("device-management/2")),
+        ("protocol", serde_json::json!("device-management/3")),
     ] {
         let mut invalid = valid.clone();
         invalid[field] = value;
@@ -63,7 +63,7 @@ fn readiness_requires_observed_native_version() {
 fn one_kvm_reports_its_own_version_and_preserves_rustdesk_wire_shape() {
     for os in [ClientOs::LinuxAarch64, ClientOs::LinuxArmv7] {
         let mut capabilities = Capabilities {
-            role: xscs_protocol::InstanceRole::Controlled,
+            role: device_management_protocol::InstanceRole::Controlled,
             protocol: PROTOCOL.into(),
             client_version: "0.2.8-custom".into(),
             os,

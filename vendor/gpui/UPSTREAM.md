@@ -109,7 +109,7 @@ or changing text-input configuration. Exit, Activity stop/destroy and window
 drop restore the original request and bars.
 
 The application JNI entry is
-`org.xscc.gpui.smoke.SmokeActivity.setRemoteSessionPresentation(boolean)`;
+`org.sarmg.nativeclient.smoke.SmokeActivity.setRemoteSessionPresentation(boolean)`;
 `packaging/gpui-android/app/privacy-rules.pro` keeps that exact member name.
 The companion Java helper lives beside the existing application bridge, while
 `AndroidImeBridge`'s text-input implementation is unchanged.

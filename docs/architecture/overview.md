@@ -11,24 +11,24 @@ repository. Management and native session messages use protocol revision 4.
 | Authority and persistent state | `server/crates/server` | Accounts, per-device grants, credentials, leases and durable receipts |
 | Device HTTP / WebSocket boundary | `server/crates/server/src/http/` | Account login, input parsing and management connection lifetime |
 | Device executor | `crates/management` | Management stream, task execution and acknowledged journal |
-| Native identity | XSCC `crates/native-management` | Protected binding files, enrollment, live permits and channel-bound proofs |
-| XSCC desktop media | `vendor/sunshine` and `crates/moonlight-client` | Desktop capture, encrypted GameStream, audio and input |
+| Native identity | Handy Desk `crates/native-management` | Protected binding files, enrollment, live permits and channel-bound proofs |
+| Handy Desk desktop media | `vendor/sunshine` and `crates/moonlight-client` | Desktop capture, encrypted GameStream, audio and input |
 | One-KVM native media | `crates/session-transport` | Encrypted TCP control and authenticated bounded UDP video/audio |
 | Native frame decoding | `libs/scrap` | Decoder selection and platform pixel buffers |
-| Local platform operations | XSCC `src/management/owner.rs` | Typed host display requests outside identity management |
-| Frame lifetime contract | XSCC `crates/session-model` | Borrowed pixels, extent/stride and submission receipt |
-| Shared presentation and input fields | XSCC `crates/native-ui` | GPUI resources, Maple fonts and controls; no capture/codec dependency |
-| Desktop / mobile applications | XSCC `apps/desktop`, `apps/mobile` | Native application lifecycle and platform interaction |
-| Bare-metal KVM | XSCC `one-kvm` | Existing capture/HID/WebRTC/ATX/virtual media with the same native identity and session transport |
+| Local platform operations | Handy Desk `src/management/owner.rs` | Typed host display requests outside identity management |
+| Frame lifetime contract | Handy Desk `crates/session-model` | Borrowed pixels, extent/stride and submission receipt |
+| Shared presentation and input fields | Handy Desk `crates/native-ui` | GPUI resources, Maple fonts and controls; no capture/codec dependency |
+| Desktop / mobile applications | Handy Desk `apps/desktop`, `apps/mobile` | Native application lifecycle and platform interaction |
+| Bare-metal KVM | Handy Desk `one-kvm` | Existing capture/HID/WebRTC/ATX/virtual media with the same native identity and session transport |
 
 The root core package keeps its existing library and service output names.
 Native applications use the root Cargo lock. The server has its own lock file.
 One-KVM builds from its own manifest and shares management and transport sources.
 
-## XSCC desktop-host sessions
+## Handy Desk desktop-host sessions
 
-XSCC desktop and mobile controllers use Sunshine/Moonlight for XSCC desktop
-hosts. XSCS remains responsible for identity and sharing, and GPUI owns the
+Handy Desk desktop and mobile controllers use Sunshine/Moonlight for Handy Desk desktop
+hosts. Handy Desk Server remains responsible for identity and sharing, and GPUI owns the
 native interface. See [native streaming](streaming.md) for this path and its
 validation limits.
 
@@ -76,11 +76,11 @@ storage, enrollment, policy expiry, execution receipts and KVM recovery.
 The required runtime changes are enrollment and capability validation, the
 native session revision check, explicit listener ownership, unified media
 producer queues, typed local display IPC and shared UI resource paths.
-XSCS device HTTP/WebSocket routing and the explicit offline observation upgrade
+Handy Desk Server device HTTP/WebSocket routing and the explicit offline observation upgrade
 change with the shared protocol. Administrative authentication, CSRF/origin
 checks, durable task semantics, GPU retirement guards and hardware fallbacks
 remain owned by their existing components.
 
 Build and unit-test results do not establish physical-device frame rates or
 virtual-display stability. This refactor task does not install applications,
-run a production database migration, deploy XSCS or create a virtual screen.
+run a production database migration, deploy Handy Desk Server or create a virtual screen.

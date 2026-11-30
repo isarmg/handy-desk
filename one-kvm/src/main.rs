@@ -29,9 +29,9 @@ enum LogLevel {
 
 #[derive(Parser, Debug)]
 #[command(name = "one-kvm")]
-#[command(version, about = "XSCS-authorized hardware KVM controlled host for XSCC", long_about = None)]
+#[command(version, about = "Handy Desk Server-authorized hardware KVM controlled host for Handy Desk", long_about = None)]
 struct CliArgs {
-    /// Local XSCS instance management commands
+    /// Local Handy Desk Server instance management commands
     #[command(subcommand)]
     command: Option<CliCommand>,
 
@@ -79,7 +79,7 @@ struct CliArgs {
 
 #[derive(Subcommand, Debug)]
 enum CliCommand {
-    /// Bind or maintain this XSCC KVM controlled instance locally.
+    /// Bind or maintain this Handy Desk KVM controlled instance locally.
     Management(ManagementCommand),
 }
 
@@ -103,13 +103,13 @@ enum ManagementAction {
     },
     /// List all locally configured instances and their Web/native endpoints.
     List,
-    /// Bind the controlled instance using an XSCS authorization code file.
+    /// Bind the controlled instance using an Handy Desk Server authorization code file.
     Bind {
         #[arg(long)]
         server: String,
         #[arg(long)]
         code_file: PathBuf,
-        /// Reachable native XSCC endpoint, for example kvm.example:21118.
+        /// Reachable native Handy Desk endpoint, for example kvm.example:21118.
         #[arg(long = "address", required = true)]
         addresses: Vec<String>,
     },
@@ -452,7 +452,7 @@ fn native_address(value: &str) -> anyhow::Result<one_kvm_management::HostAddress
     let address = one_kvm_management::HostAddress { host, port };
     address
         .validate()
-        .map_err(|_| anyhow::anyhow!("Invalid native XSCC address"))?;
+        .map_err(|_| anyhow::anyhow!("Invalid native Handy Desk address"))?;
     Ok(address)
 }
 

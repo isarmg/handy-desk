@@ -1,7 +1,7 @@
 use crate::ProbeWindow;
+use native_management::manager::{NativeManager, Request};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::sync::Arc;
-use xscc_native_management::manager::{NativeManager, Request};
 #[path = "../../shared/management.rs"]
 mod shared;
 pub use shared::open;

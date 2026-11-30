@@ -1,11 +1,11 @@
-#ifndef XSCC_MFX_BITRATE_LIMIT_H
-#define XSCC_MFX_BITRATE_LIMIT_H
+#ifndef MFX_BITRATE_LIMIT_H
+#define MFX_BITRATE_LIMIT_H
 
 #include <cstdint>
 #include <limits>
 #include <mfxstructures.h>
 
-namespace xscc_bitrate {
+namespace limit_bitrate {
 
 constexpr uint32_t multiplier_for(uint32_t kbps) {
   return uint32_t((uint64_t(kbps) + 65534) / 65535);
@@ -64,6 +64,6 @@ inline bool set_limit(mfxInfoMFX &info, uint32_t kbps) {
   return true;
 }
 
-} // namespace xscc_bitrate
+} // namespace limit_bitrate
 
 #endif

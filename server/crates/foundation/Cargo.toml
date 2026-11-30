@@ -4,8 +4,8 @@
 "rust-version" = "1.99"
 "authors" = ["sarmg <isarmg@163.com>"]
 "license" = "Apache-2.0"
-"repository" = "https://github.com/isarmg/xscs"
-"name" = "xscs-foundation"
+"repository" = "https://github.com/isarmg/handy-desk-server"
+"name" = "server-foundation"
 publish = false
 "description" = "Linux AMD64 server support monolith"
 

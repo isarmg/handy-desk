@@ -16,9 +16,9 @@ fn select_role(host: bool) -> Result<(), String> {
         return Err("The desktop process already owns a different role".into());
     }
     *config::APP_NAME.write().unwrap() = if is_host() {
-        "XSCC Host"
+        "Handy Desk Host"
     } else {
-        "XSCC Controller"
+        "Handy Desk Controller"
     }
     .into();
     Ok(())
@@ -66,16 +66,16 @@ pub fn initialize(host: bool) -> Result<(), String> {
     if host {
         windows_host::installed_executable().map_err(|e| e.to_string())?;
         if !crate::platform::windows::is_elevated(None).map_err(|e| e.to_string())? {
-            return Err("Open XSCC Host as administrator to configure its system service".into());
+            return Err("Open Handy Desk Host as administrator to configure its system service".into());
         }
-        if !crate::platform::windows::is_service_running("XSCC Host") {
-            return Err("XSCC Host service is not running. Start it in Windows Services or reinstall XSCC Host".into());
+        if !crate::platform::windows::is_service_running("Handy Desk Host") {
+            return Err("Handy Desk Host service is not running. Start it in Windows Services or reinstall Handy Desk Host".into());
         }
         // Never create a second, user-owned host manager when the system owner is absent.
         return Ok(());
     }
     std::thread::Builder::new()
-        .name("xscc-native-owner".into())
+        .name("native-owner".into())
         .spawn(|| crate::start_server(false, false))
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -89,7 +89,7 @@ pub fn open_host_settings() -> hbb_common::ResultType<()> {
         // Resolve the protected installed binary before prompting to elevate it.
         windows_host::installed_executable()?;
         let executable = executable.to_str().ok_or_else(|| {
-            std::io::Error::other("The XSCC installation path contains invalid text")
+            std::io::Error::other("The Handy Desk installation path contains invalid text")
         })?;
         if !crate::platform::windows::run_uac(executable, "--host")? {
             hbb_common::bail!("Could not open host settings with administrator approval");
@@ -98,7 +98,7 @@ pub fn open_host_settings() -> hbb_common::ResultType<()> {
     #[cfg(not(windows))]
     {
         let mut child = std::process::Command::new(executable).arg("--host").spawn()?;
-        std::thread::Builder::new().name("xscc-host-settings".into()).spawn(move || {
+        std::thread::Builder::new().name("host-settings".into()).spawn(move || {
             if let Err(error) = child.wait() {
                 hbb_common::log::warn!("Could not wait for host settings: {error}");
             }
@@ -211,7 +211,7 @@ pub(crate) mod windows_host {
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
 
-    const NAME: &str = "XSCC Host";
+    const NAME: &str = "Handy Desk Host";
 
     pub(crate) fn installed_executable() -> ResultType<PathBuf> {
         let folder =
@@ -219,8 +219,8 @@ pub(crate) mod windows_host {
         let converted = unsafe { folder.to_string() };
         unsafe { CoTaskMemFree(Some(folder.0.cast())) };
         let expected = PathBuf::from(converted?)
-            .join("XSCC")
-            .join("xscc-desktop.exe");
+            .join("Handy Desk")
+            .join("handy-desk.exe");
         let current = std::fs::canonicalize(std::env::current_exe()?)?;
         let expected = std::fs::canonicalize(expected)?;
         if !current
@@ -228,7 +228,7 @@ pub(crate) mod windows_host {
             .to_string_lossy()
             .eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy())
         {
-            bail!("XSCC Host must run from its protected Program Files installation");
+            bail!("Handy Desk Host must run from its protected Program Files installation");
         }
         Ok(current)
     }
@@ -236,7 +236,7 @@ pub(crate) mod windows_host {
     pub(crate) fn verify_owner(pid: u32) -> ResultType<()> {
         installed_executable()?;
         if !crate::platform::windows::is_process_running_as_system(pid)? {
-            bail!("XSCC Host management owner is not SYSTEM");
+            bail!("Handy Desk Host management owner is not SYSTEM");
         }
         Ok(())
     }
@@ -246,7 +246,7 @@ pub(crate) mod windows_host {
         if !crate::platform::windows::is_root()
             || !crate::platform::windows::is_elevated(Some(pid))?
         {
-            bail!("XSCC Host configuration requires an elevated administrator");
+            bail!("Handy Desk Host configuration requires an elevated administrator");
         }
         Ok(())
     }
@@ -254,7 +254,7 @@ pub(crate) mod windows_host {
     pub fn run(argument: &str) -> ResultType<()> {
         installed_executable()?;
         if !crate::platform::windows::is_root() {
-            bail!("XSCC Host background processes must be started by the SYSTEM service");
+            bail!("Handy Desk Host background processes must be started by the SYSTEM service");
         }
         if argument == "--service" {
             crate::start_os_service();
@@ -288,7 +288,7 @@ pub(crate) mod windows_host {
         if !actual.eq_ignore_ascii_case(&command)
             && !actual.eq_ignore_ascii_case(&command_without_prefix)
         {
-            bail!("An XSCC Host service with a different executable already exists; refusing to modify it");
+            bail!("A Handy Desk Host service with a different executable already exists; refusing to modify it");
         }
         Ok(())
     }
@@ -358,7 +358,7 @@ pub(crate) mod windows_host {
             wait_state(&service, ServiceState::Stopped)?;
             let exit_code = service.query_status()?.exit_code;
             if exit_code != ServiceExitCode::NO_ERROR {
-                bail!("XSCC Host stopped with a shutdown error: {exit_code:?}");
+                bail!("Handy Desk Host stopped with a shutdown error: {exit_code:?}");
             }
         }
         service.delete()?;
@@ -369,7 +369,7 @@ pub(crate) mod windows_host {
         let deadline = Instant::now() + Duration::from_secs(30);
         while service.query_status()?.current_state != desired {
             if Instant::now() >= deadline {
-                bail!("Timed out waiting for XSCC Host service");
+                bail!("Timed out waiting for Handy Desk Host service");
             }
             std::thread::sleep(Duration::from_millis(250));
         }

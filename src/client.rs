@@ -3443,7 +3443,7 @@ mod fps_tests {
     #[cfg(feature = "gpui-session")]
     #[test]
     fn gpui_display_mode_save_preserves_the_session_frame_rate() {
-        let id = format!("xscc-display-fps-test-{}", uuid::Uuid::new_v4());
+        let id = format!("display-fps-test-{}", uuid::Uuid::new_v4());
         let mut handler = LoginConfigHandler {
             id: id.clone(),
             conn_type: ConnType::DEFAULT_CONN,

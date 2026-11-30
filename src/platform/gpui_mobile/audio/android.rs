@@ -79,7 +79,7 @@ fn create_helper(
             &[],
         )?
         .l()?;
-    let name = env.new_string("org.xscc.gpui.AndroidPlaybackAudio")?;
+    let name = env.new_string("org.sarmg.nativeclient.AndroidPlaybackAudio")?;
     // Native worker threads cannot find app classes through FindClass.
     let class = JClass::from(
         env.call_method(

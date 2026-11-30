@@ -27,7 +27,7 @@
 }
 
 # Rust resolves these methods and inset fields by their Java names.
--keep,allowoptimization class org.xscc.gpui.AndroidImeBridge** { *; }
+-keep,allowoptimization class org.sarmg.nativeclient.AndroidImeBridge** { *; }
 -keep class androidx.core.view.WindowInsetsCompat$Type {
     public static int systemBars();
     public static int displayCutout();
@@ -41,7 +41,7 @@
 }
 
 # Playback uses JNI lookup and RegisterNatives rather than named ELF exports.
--keep,allowoptimization class org.xscc.gpui.AndroidPlaybackAudio {
+-keep,allowoptimization class org.sarmg.nativeclient.AndroidPlaybackAudio {
     public <init>(android.content.Context, long);
     public boolean activate();
     public void close();
@@ -49,12 +49,12 @@
 }
 
 # The opt-in session presentation request is looked up through JNI.
--keepclassmembers class org.xscc.gpui.smoke.SmokeActivity {
+-keepclassmembers class org.sarmg.nativeclient.smoke.SmokeActivity {
     public void setRemoteSessionPresentation(boolean);
     public void rotateRemoteSession();
     public void placeRemoteVideoSurface(long, int, int, int, int, int);
 }
--keep,allowoptimization class org.xscc.gpui.RemoteVideoLayer {
+-keep,allowoptimization class org.sarmg.nativeclient.RemoteVideoLayer {
     private static native void nativeSurfaceChanged(long, android.view.Surface, int, int);
     private static native void nativeSurfaceFrameRateChanged(long, int);
 }

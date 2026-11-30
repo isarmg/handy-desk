@@ -228,7 +228,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     temporary_root = Path(tempfile.gettempdir()).resolve()
-    with tempfile.TemporaryDirectory(prefix='xscc-gpu-retirement-', dir=temporary_root) as directory:
+    with tempfile.TemporaryDirectory(prefix='gpu-retirement-', dir=temporary_root) as directory:
         work = Path(directory).resolve()
         if work.parent != temporary_root:
             raise ValueError('Retirement mock directory escaped the temporary root')

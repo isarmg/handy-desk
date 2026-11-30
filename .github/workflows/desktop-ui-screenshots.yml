@@ -52,7 +52,7 @@ jobs:
               }
               const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, params);
               for (const [key, platform] of Object.entries(platforms)) {
-                const name = `xscc-desktop-${version}-${platform}-managed-unsigned`;
+                const name = `handy-desk-${version}-${platform}-managed-unsigned`;
                 const matches = artifacts.filter(artifact => artifact.name === name && !artifact.expired);
                 if (matches.length !== 1) throw new Error(`Missing unique desktop candidate ${name}`);
                 const {data: artifact} = await github.rest.actions.getArtifact({...context.repo, artifact_id: matches[0].id});
@@ -89,13 +89,13 @@ jobs:
             $file = Join-Path $checksums[0].DirectoryName $name
             if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "Checksum mismatch: $name" }
           }
-          $package = @($files | Where-Object Name -eq "xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned-files.zip")
+          $package = @($files | Where-Object Name -eq "handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned-files.zip")
           if ($package.Count -ne 1) { throw 'Missing unique desktop candidate archive' }
           Expand-Archive $package[0].FullName "$env:RUNNER_TEMP/desktop" -Force
           $metadata = @(Get-ChildItem "$env:RUNNER_TEMP/desktop" -Filter build-info.json -Recurse)
           if ($metadata.Count -ne 1) { throw 'Missing application metadata' }
           if ((Get-Content $metadata[0].FullName -Raw | ConvertFrom-Json).source_sha -ne $env:SOURCE_SHA) { throw 'Package source SHA mismatch' }
-          $exe = @(Get-ChildItem "$env:RUNNER_TEMP/desktop" -Filter xscc-desktop.exe -Recurse)
+          $exe = @(Get-ChildItem "$env:RUNNER_TEMP/desktop" -Filter handy-desk.exe -Recurse)
           if ($exe.Count -ne 1) { throw 'Missing unique desktop executable' }
           ./.github/scripts/capture-windows-ui.ps1 -Executable $exe[0].FullName -OutputDirectory screenshots/windows
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -134,8 +134,8 @@ jobs:
           package_dir=$(dirname "$manifest")
           (cd "$package_dir" && sha256sum -c ./*.sha256)
           mkdir -p /tmp/desktop "$GITHUB_WORKSPACE/screenshots/linux"
-          tar -xzf "$package_dir/xscc-desktop-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C /tmp/desktop
-          exe="/tmp/desktop/xscc-desktop-$PACKAGE_VERSION-linux-x86_64/xscc-desktop"
+          tar -xzf "$package_dir/handy-desk-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C /tmp/desktop
+          exe="/tmp/desktop/handy-desk-$PACKAGE_VERSION-linux-x86_64/handy-desk"
           ldd "$exe" | tee screenshots/linux/dependencies.txt
           ! grep -q 'not found' screenshots/linux/dependencies.txt
           useradd --create-home --shell /bin/bash screenshot
@@ -171,8 +171,8 @@ jobs:
           package_dir=$(dirname "$manifest")
           (cd "$package_dir" && shasum -a 256 -c SHA256SUMS)
           mkdir -p "$RUNNER_TEMP/macos-app"
-          ditto -x -k "$package_dir/xscc-desktop-$PACKAGE_VERSION-macos26-arm64-unsigned.zip" "$RUNNER_TEMP/macos-app"
-          APP_SOURCE_SHA="$SOURCE_SHA" python3 .github/scripts/capture-macos-ui.py "$RUNNER_TEMP/macos-app/XSCC.app" screenshots/macos
+          ditto -x -k "$package_dir/handy-desk-$PACKAGE_VERSION-macos26-arm64-unsigned.zip" "$RUNNER_TEMP/macos-app"
+          APP_SOURCE_SHA="$SOURCE_SHA" python3 .github/scripts/capture-macos-ui.py "$RUNNER_TEMP/macos-app/HandyDesk.app" screenshots/macos
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

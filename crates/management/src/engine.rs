@@ -1,12 +1,14 @@
 //! Execution facts use the embedding host's protected, durable storage.
 use crate::host::RustDeskHost;
 use async_trait::async_trait;
+use device_management_protocol::{
+    Binding, Capabilities, DeliveryMode, Rejection, Report, Task, Uncertainty,
+};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 use tokio::{sync::Semaphore, time::Instant};
-use xscs_protocol::{Binding, Capabilities, DeliveryMode, Rejection, Report, Task, Uncertainty};
 
-pub const MAX_RECORD_BYTES: usize = xscs_protocol::MAX_MESSAGE_BYTES + 4096;
+pub const MAX_RECORD_BYTES: usize = device_management_protocol::MAX_MESSAGE_BYTES + 4096;
 pub const MAX_PENDING_RESULTS: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +60,7 @@ impl ExecutionDeadline {
                 .unwrap_or(SystemTime::UNIX_EPOCH),
             received_until: Instant::now()
                 + Duration::from_millis(
-                    remaining_ms.min(xscs_protocol::MAX_EXECUTION_SECONDS * 1000),
+                    remaining_ms.min(device_management_protocol::MAX_EXECUTION_SECONDS * 1000),
                 ),
         }
     }
@@ -103,13 +105,18 @@ impl<H: RustDeskHost, J: Journal> Executor<H, J> {
             .collect())
     }
     fn validate_record(&self, record: &ExecutionRecord) -> Result<(), JournalError> {
-        xscs_protocol::validate_revision(&record.fingerprint).map_err(|_| JournalError::Storage)?;
+        device_management_protocol::validate_revision(&record.fingerprint)
+            .map_err(|_| JournalError::Storage)?;
         if let Some(digest) = &record.accepted_digest {
-            xscs_protocol::validate_revision(digest).map_err(|_| JournalError::Storage)?;
+            device_management_protocol::validate_revision(digest)
+                .map_err(|_| JournalError::Storage)?;
         }
         if let Some(report) = &record.report {
-            xscs_protocol::validate_report(&xscs_protocol::Command::ReadDiagnostics {}, report)
-                .map_err(|_| JournalError::Storage)?;
+            device_management_protocol::validate_report(
+                &device_management_protocol::Command::ReadDiagnostics {},
+                report,
+            )
+            .map_err(|_| JournalError::Storage)?;
         }
         if record.binding != self.binding
             || (record.acknowledged
@@ -148,7 +155,9 @@ impl<H: RustDeskHost, J: Journal> Executor<H, J> {
             };
         }
         let report = record.report.as_ref().ok_or(JournalError::Storage)?;
-        if xscs_protocol::report_digest(report).map_err(|_| JournalError::Storage)? != digest {
+        if device_management_protocol::report_digest(report).map_err(|_| JournalError::Storage)?
+            != digest
+        {
             return Err(JournalError::Storage);
         }
         if !finalized {
@@ -230,7 +239,7 @@ impl<H: RustDeskHost, J: Journal> Executor<H, J> {
             rejected(Rejection::ExecutionExpired)
         } else {
             match tokio::time::timeout(
-                Duration::from_secs(xscs_protocol::MAX_EXECUTION_SECONDS),
+                Duration::from_secs(device_management_protocol::MAX_EXECUTION_SECONDS),
                 self.host.diagnostics(),
             )
             .await

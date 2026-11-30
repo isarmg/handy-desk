@@ -557,7 +557,7 @@ unsafe extern "C" fn assign_swapchain(
             return SUCCESS;
         }
     }
-    abi::XSCC_ABANDON_SWAPCHAIN
+    abi::ABANDON_SWAPCHAIN
 }
 
 unsafe extern "C" fn unassign_swapchain(monitor: abi::IDDCX_MONITOR) -> Status {

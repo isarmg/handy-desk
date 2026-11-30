@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$profile = if ($env:XSCC_RUST_PROFILE) { $env:XSCC_RUST_PROFILE } else { 'release' }
-$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
+$profile = if ($env:NATIVE_BUILD_PROFILE) { $env:NATIVE_BUILD_PROFILE } else { 'release' }
+$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/handy-desk.exe"
 
 function Invoke-NativeProbe([string[]] $ProbeArguments, [int] $TimeoutMilliseconds) {
     $info = [Diagnostics.ProcessStartInfo]::new()

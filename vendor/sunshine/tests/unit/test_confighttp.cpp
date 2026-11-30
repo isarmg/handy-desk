@@ -1,6 +1,6 @@
 /**
  * @file tests/unit/test_confighttp.cpp
- * @brief Exercise the private XSCC administration API over HTTPS.
+ * @brief Exercise the private Handy Desk administration API over HTTPS.
  */
 #include "../tests_common.h"
 
@@ -122,7 +122,7 @@ protected:
     std::ofstream(key_file) << TEST_PRIVATE_KEY;
 
     server = std::make_unique<confighttp::https_server_t>(cert_file.string(), key_file.string());
-    confighttp::configure_xscc_admin(*server);
+    confighttp::configure_managed_admin(*server);
     server->config.port = 0;
 
     std::promise<unsigned short> bound_port;
@@ -174,7 +174,7 @@ protected:
   }
 };
 
-TEST_F(ConfigHttpTest, XsccAdminRoutesRequireBasicAuthentication) {
+TEST_F(ConfigHttpTest, ManagedAdminRoutesRequireBasicAuthentication) {
   EXPECT_EQ(server->config.address, "127.0.0.1");
 
   for (const auto path : {"/api/config", "/api/csrf-token", "/api/clients/list"}) {
@@ -185,13 +185,13 @@ TEST_F(ConfigHttpTest, XsccAdminRoutesRequireBasicAuthentication) {
   }
 
   const SimpleWeb::CaseInsensitiveMultimap headers {{"Content-Type", "application/json"}};
-  for (const auto path : {"/api/xscc/clients", "/api/clients/update", "/api/xscc/lease"}) {
+  for (const auto path : {"/api/managed/clients", "/api/clients/update", "/api/managed/lease"}) {
     SCOPED_TRACE(path);
     EXPECT_EQ(client->request("POST", path, "{}", headers)->status_code, "401 Unauthorized");
   }
 }
 
-TEST_F(ConfigHttpTest, XsccAdminReportsOnlyEffectivePrerequisites) {
+TEST_F(ConfigHttpTest, ManagedAdminReportsOnlyEffectivePrerequisites) {
   const SimpleWeb::CaseInsensitiveMultimap headers {{"Authorization", create_auth_header("testuser", "testpass")}};
   const auto response = client->request("GET", "/api/config", "", headers);
   ASSERT_EQ(response->status_code, "200 OK");
@@ -206,14 +206,14 @@ TEST_F(ConfigHttpTest, XsccAdminReportsOnlyEffectivePrerequisites) {
   EXPECT_EQ(nlohmann::json::parse(response->content.string()), expected);
 }
 
-TEST_F(ConfigHttpTest, XsccAdminRejectsMissingCredentialsWithoutRedirecting) {
+TEST_F(ConfigHttpTest, ManagedAdminRejectsMissingCredentialsWithoutRedirecting) {
   config::sunshine.username.clear();
   const auto response = client->request("GET", "/api/config");
   EXPECT_EQ(response->status_code, "401 Unauthorized");
   EXPECT_EQ(response->header.find("Location"), response->header.end());
 }
 
-TEST_F(ConfigHttpTest, XsccAdminReturnsNotFoundForRemovedRoutes) {
+TEST_F(ConfigHttpTest, ManagedAdminReturnsNotFoundForRemovedRoutes) {
   const SimpleWeb::CaseInsensitiveMultimap headers {
     {"Authorization", create_auth_header("testuser", "testpass")},
     {"Content-Type", "application/json"}
@@ -230,7 +230,7 @@ TEST_F(ConfigHttpTest, XsccAdminReturnsNotFoundForRemovedRoutes) {
   EXPECT_EQ(client->request("DELETE", "/api/apps/0", "{}", headers)->status_code, "404 Not Found");
 }
 
-TEST_F(ConfigHttpTest, XsccAdminClientUpdateOnlyAllowsDisable) {
+TEST_F(ConfigHttpTest, ManagedAdminClientUpdateOnlyAllowsDisable) {
   const SimpleWeb::CaseInsensitiveMultimap headers {
     {"Authorization", create_auth_header("testuser", "testpass")},
     {"Content-Type", "application/json"}
@@ -245,8 +245,8 @@ TEST_F(ConfigHttpTest, XsccAdminClientUpdateOnlyAllowsDisable) {
   EXPECT_FALSE(nlohmann::json::parse(response->content.string()).at("status").get<bool>());
 }
 
-TEST_F(ConfigHttpTest, XsccLeaseRequiresAuthenticatedRequestsAndBoundedIntegerLifetime) {
-  const auto path = "/api/xscc/lease";
+TEST_F(ConfigHttpTest, StreamLeaseRequiresAuthenticatedRequestsAndBoundedIntegerLifetime) {
+  const auto path = "/api/managed/lease";
   const auto valid = R"({"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":5000})";
   SimpleWeb::CaseInsensitiveMultimap headers;
   headers.emplace("Content-Type", "application/json");
@@ -269,7 +269,7 @@ TEST_F(ConfigHttpTest, XsccLeaseRequiresAuthenticatedRequestsAndBoundedIntegerLi
 TEST_F(ConfigHttpTest, ClientRegistrationRequiresCrossOriginCsrfToken) {
   auto headers = authorized_json();
   headers.emplace("Origin", "https://example.invalid");
-  const auto rejected = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  const auto rejected = client->request("POST", "/api/managed/clients", registration().dump(), headers);
   EXPECT_EQ(rejected->status_code, "400 Bad Request");
   EXPECT_TRUE(rejected->content.string().contains("Missing CSRF token"));
   EXPECT_TRUE(nvhttp::get_all_clients().empty());
@@ -277,14 +277,14 @@ TEST_F(ConfigHttpTest, ClientRegistrationRequiresCrossOriginCsrfToken) {
   const auto csrf = client->request("GET", "/api/csrf-token", "", headers);
   ASSERT_EQ(csrf->status_code, "200 OK");
   headers.emplace("X-CSRF-Token", nlohmann::json::parse(csrf->content.string()).at("csrf_token").get<std::string>());
-  const auto accepted = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  const auto accepted = client->request("POST", "/api/managed/clients", registration().dump(), headers);
   ASSERT_EQ(accepted->status_code, "200 OK");
   EXPECT_TRUE(nlohmann::json::parse(accepted->content.string()).at("status").get<bool>());
 }
 
 TEST_F(ConfigHttpTest, ClientRegistrationPinsTheExactCertificateAndRetriesIdempotently) {
   const auto headers = authorized_json();
-  const auto accepted = client->request("POST", "/api/xscc/clients", registration().dump(), headers);
+  const auto accepted = client->request("POST", "/api/managed/clients", registration().dump(), headers);
   ASSERT_EQ(accepted->status_code, "200 OK");
   const auto first = nlohmann::json::parse(accepted->content.string());
   ASSERT_TRUE(first.at("status").get<bool>());
@@ -306,7 +306,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationPinsTheExactCertificateAndRetriesIdempo
     crlf += ch;
   }
   second_request["certificate_pem"] = crlf;
-  const auto retry = client->request("POST", "/api/xscc/clients", second_request.dump(), headers);
+  const auto retry = client->request("POST", "/api/managed/clients", second_request.dump(), headers);
   ASSERT_EQ(retry->status_code, "200 OK");
   EXPECT_EQ(nlohmann::json::parse(retry->content.string()), first);
   EXPECT_EQ(nvhttp::test_support::stream_authorization(TEST_PUBLIC_CERT), original_authorization);
@@ -336,7 +336,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationRejectsMalformedOrMismatchedIdentity) {
     SCOPED_TRACE(field);
     auto body = registration();
     body[field] = invalid;
-    EXPECT_EQ(client->request("POST", "/api/xscc/clients", body.dump(), headers)->status_code, "400 Bad Request");
+    EXPECT_EQ(client->request("POST", "/api/managed/clients", body.dump(), headers)->status_code, "400 Bad Request");
     EXPECT_TRUE(nvhttp::get_all_clients().empty());
   }
 }
@@ -344,7 +344,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationRejectsMalformedOrMismatchedIdentity) {
 TEST_F(ConfigHttpTest, ClientRegistrationDoesNotRestoreDisabledCertificateAfterReload) {
   const auto headers = authorized_json();
   const auto request = registration().dump();
-  const auto accepted = client->request("POST", "/api/xscc/clients", request, headers);
+  const auto accepted = client->request("POST", "/api/managed/clients", request, headers);
   ASSERT_EQ(accepted->status_code, "200 OK");
   const auto identity = nlohmann::json::parse(accepted->content.string());
   ASSERT_TRUE(identity.at("status").get<bool>());
@@ -356,7 +356,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationDoesNotRestoreDisabledCertificateAfterR
   nvhttp::test_support::reload_client_state();
   ASSERT_EQ(nvhttp::get_all_clients().size(), 1);
   EXPECT_FALSE(nvhttp::get_all_clients()[0].at("enabled").get<bool>());
-  const auto retry = client->request("POST", "/api/xscc/clients", request, headers);
+  const auto retry = client->request("POST", "/api/managed/clients", request, headers);
   ASSERT_EQ(retry->status_code, "200 OK");
   const nlohmann::json rejected {{"status", false}};
   EXPECT_EQ(nlohmann::json::parse(retry->content.string()), rejected);
@@ -368,7 +368,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationFailsClosedForDuplicateStoredCertificat
   ASSERT_FALSE(nvhttp::test_support::add_client("Duplicate", TEST_PUBLIC_CERT, true).empty());
 
   nvhttp::test_support::reload_client_state();
-  const auto retry = client->request("POST", "/api/xscc/clients", registration().dump(), authorized_json());
+  const auto retry = client->request("POST", "/api/managed/clients", registration().dump(), authorized_json());
   ASSERT_EQ(retry->status_code, "200 OK");
   EXPECT_FALSE(nlohmann::json::parse(retry->content.string()).at("status").get<bool>());
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(TEST_PUBLIC_CERT));
@@ -376,7 +376,7 @@ TEST_F(ConfigHttpTest, ClientRegistrationFailsClosedForDuplicateStoredCertificat
 
 TEST_F(ConfigHttpTest, ClientRegistrationRollsBackWhenPersistenceFails) {
   config::nvhttp.file_state = (certificates_dir / "missing" / "state.json").string();
-  const auto response = client->request("POST", "/api/xscc/clients", registration().dump(), authorized_json());
+  const auto response = client->request("POST", "/api/managed/clients", registration().dump(), authorized_json());
   ASSERT_EQ(response->status_code, "200 OK");
   EXPECT_FALSE(nlohmann::json::parse(response->content.string()).at("status").get<bool>());
   EXPECT_TRUE(nvhttp::get_all_clients().empty());
@@ -401,8 +401,8 @@ TEST_F(ConfigHttpTest, AuthenticateCaseInsensitiveUsername) {
   ASSERT_EQ(response->status_code, "200 OK");
 }
 
-TEST_F(ConfigHttpTest, XsccAdminMutationChecksContentType) {
-  const auto path = "/api/xscc/lease";
+TEST_F(ConfigHttpTest, ManagedAdminMutationChecksContentType) {
+  const auto path = "/api/managed/lease";
   const auto body = R"({"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":0})";
   SimpleWeb::CaseInsensitiveMultimap headers {{"Authorization", create_auth_header("testuser", "testpass")}};
 
@@ -420,7 +420,7 @@ TEST_F(ConfigHttpTest, XsccAdminMutationChecksContentType) {
   EXPECT_EQ(client->request("POST", path, body, headers)->status_code, "200 OK");
 }
 
-TEST_F(ConfigHttpTest, XsccAdminMutationUsesCsrfTokenForCrossOrigin) {
+TEST_F(ConfigHttpTest, ManagedAdminMutationUsesCsrfTokenForCrossOrigin) {
   auto headers = authorized_json();
   const auto response = client->request("GET", "/api/csrf-token", "", headers);
   ASSERT_EQ(response->status_code, "200 OK");
@@ -428,7 +428,7 @@ TEST_F(ConfigHttpTest, XsccAdminMutationUsesCsrfTokenForCrossOrigin) {
   const auto token = nlohmann::json::parse(response->content.string()).at("csrf_token").get<std::string>();
   ASSERT_EQ(token.size(), 32);
 
-  const auto path = "/api/xscc/lease";
+  const auto path = "/api/managed/lease";
   const auto body = R"({"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":0})";
   headers.emplace("Origin", "https://example.invalid");
   headers.emplace("X-CSRF-Token", "invalid");
@@ -441,8 +441,8 @@ TEST_F(ConfigHttpTest, XsccAdminMutationUsesCsrfTokenForCrossOrigin) {
   EXPECT_EQ(client->request("POST", path, body, headers)->status_code, "200 OK");
 }
 
-TEST_F(ConfigHttpTest, XsccAdminMutationAcceptsSameOrigin) {
-  const auto path = "/api/xscc/lease";
+TEST_F(ConfigHttpTest, ManagedAdminMutationAcceptsSameOrigin) {
+  const auto path = "/api/managed/lease";
   const auto body = R"({"uuid":"00000000-0000-0000-0000-000000000001","lease_ms":0})";
   auto headers = authorized_json();
 

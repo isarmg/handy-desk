@@ -121,7 +121,7 @@ keyframe recovery and bandwidth feedback remain. Terminal callbacks release
 only keyframes that were not already released at dequeue.
 
 The Xiaomi 13 simultaneously reported a system-wide
-`PRIORITY_MIUI_REFRESH_RATE` maximum of 60 Hz, while XSCC's window requested mode
+`PRIORITY_MIUI_REFRESH_RATE` maximum of 60 Hz, while Handy Desk's window requested mode
 2 and 120 Hz. During the virtual-screen session received/decoded rates were
 approximately 65–76 FPS and submitted rates 51–58 FPS. The phone refresh policy
 must be checked independently of the host regression; no renderer change is

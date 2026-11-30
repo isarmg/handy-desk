@@ -1,6 +1,6 @@
 [Unit]
 Description=XSCC One-KVM Web host
-Documentation=https://github.com/isarmg/xscc/tree/main/one-kvm
+Documentation=https://github.com/isarmg/handy-desk/tree/main/one-kvm
 After=network-online.target bluetooth.service
 Wants=network-online.target
 

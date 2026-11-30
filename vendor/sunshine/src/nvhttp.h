@@ -1,6 +1,6 @@
 /**
  * @file src/nvhttp.h
- * @brief Declarations for the XSCC stream launch server.
+ * @brief Declarations for the Handy Desk stream launch server.
  */
 // macros
 #pragma once
@@ -23,7 +23,7 @@ namespace rtsp_stream {
 }
 
 /**
- * @brief Contains all the functions and variables related to the XSCC stream launch server.
+ * @brief Contains all the functions and variables related to the Handy Desk stream launch server.
  */
 namespace nvhttp {
 
@@ -35,7 +35,7 @@ namespace nvhttp {
   constexpr std::size_t MAX_CLIENT_NAME_SIZE = 128;
   constexpr std::size_t MAX_CLIENT_CERTIFICATE_PEM_SIZE = 16 * 1024;
 
-  constexpr auto MAX_XSCC_LEASE = std::chrono::milliseconds {5000};
+  constexpr auto MAX_STREAM_LEASE = std::chrono::milliseconds {5000};
 
   /**
    * @brief Start the nvhttp server.
@@ -59,7 +59,7 @@ namespace nvhttp {
     std::string uuid;
   };
 
-  /// Provision the exact X.509 identity verified by XSCC.
+  /// Provision the exact X.509 identity verified by Handy Desk.
   client_registration_t register_client_certificate(std::string_view name, std::string_view certificate_pem, std::string_view expected_sha256);
 
   /// Validate a canonical lower-case SHA-256 certificate fingerprint.
@@ -73,7 +73,7 @@ namespace nvhttp {
    */
   bool set_client_enabled(std::string_view uuid, bool enabled);
 
-  /// Update a paired client's in-memory XSCC stream lease. Zero revokes it.
+  /// Update a paired client's in-memory Handy Desk stream lease. Zero revokes it.
   bool set_stream_lease(std::string_view uuid, std::chrono::milliseconds lifetime);
   /**
    * @brief Get cert by UUID.

@@ -414,7 +414,7 @@ mod host {
     }
 
     async fn index(State(instances): State<Arc<Vec<InstanceSummary>>>) -> impl IntoResponse {
-        let mut html = String::from("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>One-KVM 实例</title><style>body{font:16px system-ui;max-width:680px;margin:4rem auto;padding:0 1.5rem;color:#20262b;background:#f4f5f5}ul{padding:0;list-style:none}li{margin:1rem 0}a{display:block;background:white;border:1px solid #d4dcdf;border-radius:10px;padding:1.2rem;color:#165361;text-decoration:none}p{line-height:1.7}</style><h1>One-KVM 实例</h1><p>选择实例，在其页面使用 XSCS 控制端授权码登录。每个实例分别保存绑定、设备配置和会话。</p><ul>");
+        let mut html = String::from("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>One-KVM 实例</title><style>body{font:16px system-ui;max-width:680px;margin:4rem auto;padding:0 1.5rem;color:#20262b;background:#f4f5f5}ul{padding:0;list-style:none}li{margin:1rem 0}a{display:block;background:white;border:1px solid #d4dcdf;border-radius:10px;padding:1.2rem;color:#165361;text-decoration:none}p{line-height:1.7}</style><h1>One-KVM 实例</h1><p>选择实例，在其页面使用 Handy Desk Server 控制端授权码登录。每个实例分别保存绑定、设备配置和会话。</p><ul>");
         for instance in instances.iter() {
             html.push_str(&format!(
                 "<li><a href=\"{}\">{}</a></li>",

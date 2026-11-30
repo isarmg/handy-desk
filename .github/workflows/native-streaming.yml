@@ -40,9 +40,9 @@ jobs:
           components: rustfmt,clippy
       - name: Test the pinned Moonlight engine
         run: |
-          cargo fmt -p xscc-moonlight-client -- --check
-          cargo clippy --config .cargo/native-offline.toml -p xscc-moonlight-client --locked --offline --all-targets -- -D warnings
-          cargo test --config .cargo/native-offline.toml -p xscc-moonlight-client --locked --offline
+          cargo fmt -p moonlight-client -- --check
+          cargo clippy --config .cargo/native-offline.toml -p moonlight-client --locked --offline --all-targets -- -D warnings
+          cargo test --config .cargo/native-offline.toml -p moonlight-client --locked --offline
       - name: Test Sunshine administration with pinned TLS
         run: |
           cargo fmt -p sunshine-host -- --check
@@ -87,11 +87,11 @@ jobs:
           status=0
           "$sunshine" </dev/null >"$RUNNER_TEMP/sunshine-startup.txt" 2>&1 || status=$?
           test "$status" -eq 2
-          grep -F 'Start the streaming host from XSCC.' "$RUNNER_TEMP/sunshine-startup.txt"
+          grep -F 'Start the streaming host from Handy Desk.' "$RUNNER_TEMP/sunshine-startup.txt"
           status=0
-          XSCC_SUNSHINE_PROFILE="$RUNNER_TEMP/sunshine-profile" "$sunshine" --xscc-managed </dev/null \
+          SUNSHINE_PROFILE="$RUNNER_TEMP/sunshine-profile" "$sunshine" --managed-host </dev/null \
             >"$RUNNER_TEMP/sunshine-startup.txt" 2>&1 || status=$?
           test "$status" -eq 2
-          grep -F 'Missing the XSCC streaming profile or owner pipe.' "$RUNNER_TEMP/sunshine-startup.txt"
+          grep -F 'Missing the Handy Desk streaming profile or owner pipe.' "$RUNNER_TEMP/sunshine-startup.txt"
           "$RUNNER_TEMP/sunshine-build/tests/test_sunshine" \
             --gtest_filter='ConfigHttpTest.*:ClientAuthorizationTest.*'

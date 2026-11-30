@@ -6,7 +6,7 @@
         android:allowBackup="false"
         android:extractNativeLibs="false">
         <activity
-            android:name="org.xscc.gpui.smoke.SmokeActivity"
+            android:name="org.sarmg.nativeclient.smoke.SmokeActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density">
             <meta-data android:name="android.app.lib_name" android:value="${nativeLibrary}" />

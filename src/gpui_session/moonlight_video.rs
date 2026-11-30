@@ -135,7 +135,7 @@ cfg_if::cfg_if! {
             use super::*;
             use crate::gpui_session::SessionHandle;
             use base::message_proto::DisplayInfo;
-            use xscc_session_model::FrameBuffer;
+            use session_model::FrameBuffer;
 
             const FIXTURE: &[u8] = include_bytes!("../../libs/hardware-video-codecs/src/res/720p.h264");
 

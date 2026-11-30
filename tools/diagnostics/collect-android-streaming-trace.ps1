@@ -23,9 +23,9 @@ function Invoke-TraceAdb {
     }
     $result
 }
-$taskPackage = 'org.sarmg.xscc.gpui.preview'
+$taskPackage = 'org.sarmg.handydesk.preview'
 $taskPidText = (Invoke-TraceAdb -Arguments @('shell', 'pidof', $taskPackage) | Out-String).Trim()
-if (-not $taskPidText) { throw 'Start the XSCC streaming client before recording.' }
+if (-not $taskPidText) { throw 'Start the Handy Desk streaming client before recording.' }
 $taskAppPid = ($taskPidText -split '\s+')[0]
 $taskStamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
 if (-not $OutputDirectory) {

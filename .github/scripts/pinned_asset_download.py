@@ -89,7 +89,7 @@ class _SafeRedirect(request.HTTPRedirectHandler):
 
 def _request(url, accept):
     parts = _https_url(url)
-    headers = {'User-Agent': 'xscc-pinned-asset-downloader', 'Accept': accept}
+    headers = {'User-Agent': 'pinned-asset-downloader', 'Accept': accept}
     if parts.hostname.lower() == 'api.github.com' and parts.port in (None, 443):
         headers['X-GitHub-Api-Version'] = '2022-11-28'
         token = os.environ.get('GH_TOKEN', '').strip()

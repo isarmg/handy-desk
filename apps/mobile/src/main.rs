@@ -36,7 +36,7 @@ mod pointer_input;
     any(target_os = "ios", target_os = "android"),
     feature = "mobile-session"
 ))]
-use xscc_native_ui::presentation;
+use native_ui::presentation;
 #[cfg(any(
     test,
     all(
@@ -90,8 +90,8 @@ mod session_layout;
     feature = "mobile-session"
 ))]
 mod session_view;
-use xscc_native_ui::text_field;
-use xscc_native_ui::theme;
+use native_ui::text_field;
+use native_ui::theme;
 #[cfg(any(
     test,
     all(
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = management::application_directory();
     let handle = runtime.handle().clone();
     gpui::application().run(move |cx: &mut App| {
-        eprintln!("XSCC_GPUI_LAUNCH_CALLBACK_REACHED");
+        eprintln!("NATIVE_APP_LAUNCH_CALLBACK_REACHED");
         #[cfg(not(target_os = "android"))]
         if let Err(error) = cx.text_system().add_fonts(theme::embedded_fonts()) {
             eprintln!("Could not load Maple client fonts: {error}");
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Could not open the management preview: {error}");
             cx.quit();
         } else {
-            eprintln!("XSCC_GPUI_WINDOW_CREATED");
+            eprintln!("NATIVE_APP_WINDOW_CREATED");
         }
     });
     runtime.shutdown_timeout(std::time::Duration::from_secs(3));

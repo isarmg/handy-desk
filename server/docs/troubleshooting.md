@@ -1,6 +1,6 @@
 # 排查运行故障
 
-先核对 `systemctl status xscs.service`、`journalctl --utc -u xscs.service` 和 ROOT/logs 的同次启动记录，保存错误码及 request ID。端口可连、进程存在和 `/readyz` 就绪分别判断。
+先核对 `systemctl status handy-desk-server.service`、`journalctl --utc -u handy-desk-server.service` 和 ROOT/logs 的同次启动记录，保存错误码及 request ID。端口可连、进程存在和 `/readyz` 就绪分别判断。
 
 配置读取拒绝时，核对实际 ROOT、root 所有的配置目录与文件、服务组读权限以及最终 systemd 访问范围；配置由服务账号所有或含链接、额外 ACL 时均不满足安装契约。不要把整个 ROOT 改为服务账号可写。
 

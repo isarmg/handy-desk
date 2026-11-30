@@ -746,16 +746,16 @@ int mfx_set_bitrate_control(void *encoder, int32_t kbs, bool limited,
         p->automatic_initial_delay_ = params.mfx.InitialDelayInKB;
         p->explicit_bitrate_ = true;
       }
-      if (!xscc_bitrate::set_limit(params.mfx, uint32_t(kbs)))
+      if (!limit_bitrate::set_limit(params.mfx, uint32_t(kbs)))
         return MFX_ERR_INVALID_VIDEO_PARAM;
       mfxVideoParam checked = params;
       sts = p->mfxENC_->Query(&params, &checked);
       if (sts < MFX_ERR_NONE)
         return sts;
-      if (!xscc_bitrate::same_format(checked.mfx, params.mfx) ||
-          !xscc_bitrate::target_kbps(checked.mfx) ||
-          xscc_bitrate::target_kbps(checked.mfx) > uint32_t(kbs) ||
-          xscc_bitrate::maximum_kbps(checked.mfx) > uint32_t(kbs))
+      if (!limit_bitrate::same_format(checked.mfx, params.mfx) ||
+          !limit_bitrate::target_kbps(checked.mfx) ||
+          limit_bitrate::target_kbps(checked.mfx) > uint32_t(kbs) ||
+          limit_bitrate::maximum_kbps(checked.mfx) > uint32_t(kbs))
         return MFX_ERR_UNSUPPORTED;
       params = checked;
     } else {
@@ -775,11 +775,11 @@ int mfx_set_bitrate_control(void *encoder, int32_t kbs, bool limited,
     sts = p->mfxENC_->GetVideoParam(&params);
     if (sts != MFX_ERR_NONE)
       return sts;
-    const uint64_t applied = xscc_bitrate::target_kbps(params.mfx);
+    const uint64_t applied = limit_bitrate::target_kbps(params.mfx);
     if (!applied || applied > uint32_t(std::numeric_limits<int32_t>::max() / 1000) ||
-        (limited && (!xscc_bitrate::same_format(params.mfx, expected_format) ||
+        (limited && (!limit_bitrate::same_format(params.mfx, expected_format) ||
                      applied > uint32_t(kbs) ||
-                     xscc_bitrate::maximum_kbps(params.mfx) > uint32_t(kbs))))
+                     limit_bitrate::maximum_kbps(params.mfx) > uint32_t(kbs))))
       return MFX_ERR_UNSUPPORTED;
     p->mfxEncParams_ = params;
     p->kbs_ = int32_t(applied);

@@ -16,7 +16,7 @@
 namespace rtsp_stream {
   constexpr auto RTSP_SETUP_PORT = 21;  ///< GameStream base-port offset used for the RTSP setup listener.
 
-  /// One XSCC lease generation shared by the launch and its owner.
+  /// One Handy Desk lease generation shared by the launch and its owner.
   class client_authorization_t {
     using clock = std::chrono::steady_clock;
     using ticks = clock::duration::rep;

@@ -1,7 +1,12 @@
-//! XSCS owns instance identities and ACLs; browser credentials stay in this process.
+//! Handy Desk Server owns instance identities and ACLs; browser credentials stay in this process.
 use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{Backend, DiagnosticSnapshot, ExecutionMode, IntegrationState},
+};
+use native_management::{
+    enrollment::{EnrollmentClient, EnrollmentError},
+    manager::{Error as NativeError, NativeHost, NativeManager},
+    private_fs::PrivateDirectory,
 };
 use rand::{TryRng, rngs::SysRng};
 use serde::Serialize;
@@ -20,18 +25,13 @@ use tokio::{
     sync::{Mutex, watch},
     task::JoinHandle,
 };
-use xscc_native_management::{
-    enrollment::{EnrollmentClient, EnrollmentError},
-    manager::{Error as NativeError, NativeHost, NativeManager},
-    private_fs::PrivateDirectory,
-};
 use zeroize::Zeroizing;
 
 pub use device_management::protocol;
 pub use device_management::protocol::{Binding, HostAddress, InstanceRole, SessionKey};
-pub use xscc_native_management::enrollment::ServerOrigin;
-pub use xscc_native_management::manager::{PeerView, Status as DeviceStatus};
-pub use xscc_native_management::session::{
+pub use native_management::enrollment::ServerOrigin;
+pub use native_management::manager::{PeerView, Status as DeviceStatus};
+pub use native_management::session::{
     SessionBackend, SessionPermit, Transcript, WireMessage, nonce,
 };
 
@@ -48,18 +48,18 @@ pub enum Error {
     Storage(#[from] std::io::Error),
     #[error("invalid management input")]
     Invalid,
-    #[error("KVM is not bound to XSCS; use the local management CLI")]
+    #[error("KVM is not bound to Handy Desk Server; use the local management CLI")]
     Unconfigured,
-    #[error("XSCS authorization is unavailable or expired")]
+    #[error("Handy Desk Server authorization is unavailable or expired")]
     Unavailable,
-    #[error("XSCS does not authorize this controller for this KVM")]
+    #[error("Handy Desk Server does not authorize this controller for this KVM")]
     Denied,
     #[error("browser controller capacity exhausted; log out unused controllers")]
     Capacity,
     #[error(transparent)]
     Enrollment(#[from] EnrollmentError),
     #[error(transparent)]
-    Management(#[from] xscc_native_management::manager::Error),
+    Management(#[from] native_management::manager::Error),
     #[error("management task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
 }
@@ -128,8 +128,8 @@ impl RustDeskHost for KvmHost {
 }
 #[async_trait::async_trait]
 impl NativeHost for KvmHost {
-    fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
-        xscc_native_management::identity::ApplicationIdentity {
+    fn identity(&self) -> native_management::identity::ApplicationIdentity {
+        native_management::identity::ApplicationIdentity {
             backend: Backend::OneKvm,
             role: self.role,
         }
@@ -233,7 +233,7 @@ impl BrowserControllerPool {
         let path = data_dir.to_owned();
         let (profiles, pending) = tokio::task::spawn_blocking(move || -> Result<_> {
             let path = path.canonicalize()?;
-            let root = PrivateDirectory::create(&path, "xscs-managed")?;
+            let root = PrivateDirectory::create(&path, "device-management")?;
             let profiles = root.child("controllers")?;
             let mut pending = BTreeMap::new();
             let entries = std::fs::read_dir(profiles.path())?
@@ -338,7 +338,7 @@ impl ManagedKvm {
         let path = data_dir.to_owned();
         let device = tokio::task::spawn_blocking(move || -> Result<_> {
             let path = path.canonicalize()?;
-            let root = PrivateDirectory::create(&path, "xscs-managed")?;
+            let root = PrivateDirectory::create(&path, "device-management")?;
             Ok(NativeManager::open(
                 root.child("device")?,
                 Arc::new(KvmHost {
@@ -465,7 +465,7 @@ impl ManagedKvm {
                 if !exists {
                     EnrollmentClient::new(
                         ServerOrigin::parse(&server)?,
-                        xscc_native_management::identity::ApplicationIdentity {
+                        native_management::identity::ApplicationIdentity {
                             backend: Backend::OneKvm,
                             role: InstanceRole::Controller,
                         },

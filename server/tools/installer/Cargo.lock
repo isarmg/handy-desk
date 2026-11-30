@@ -1415,6 +1415,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "server-install-support"
+version = "1.0.0"
+dependencies = [
+ "aes-gcm",
+ "futures-executor",
+ "getrandom 0.4.3",
+ "hkdf",
+ "libc",
+ "libsqlite3-sys",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1929,27 +1950,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
-name = "xscs-install-support"
-version = "1.0.0"
-dependencies = [
- "aes-gcm",
- "futures-executor",
- "getrandom 0.4.3",
- "hkdf",
- "libc",
- "libsqlite3-sys",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "tempfile",
- "thiserror",
- "tokio",
- "zeroize",
-]
-
-[[package]]
 name = "xssi"
 version = "1.0.2"
 dependencies = [
@@ -1967,13 +1967,13 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "server-install-support",
  "sha2",
  "sqlx",
  "tempfile",
  "tokio",
  "url",
  "uuid",
- "xscs-install-support",
 ]
 
 [[package]]

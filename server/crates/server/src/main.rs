@@ -1,13 +1,17 @@
 use clap::Parser;
-use std::path::PathBuf;
-use xscs::{
+use management_server::{
     ServeConfig, db,
     http::{WorkerState, router},
     runtime_lock::ApplicationLock,
 };
+use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "xscs", version, about = "RustDesk management service")]
+#[command(
+    name = "handy-desk-server",
+    version,
+    about = "Handy Desk device management service"
+)]
 struct Cli {
     #[arg(long)]
     root: PathBuf,
@@ -24,7 +28,7 @@ async fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("xscs could not start: {error}");
+            eprintln!("handy-desk-server could not start: {error}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -37,15 +41,17 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
     let transport = xcss::server_runtime::HttpServer::new(listeners, signals);
     // Hold instance ownership and the verified database location throughout
     // runtime. Administrative tools control their own operation lifecycle.
-    xscs::runtime_validation::validate_runtime_inputs(&config)?;
+    management_server::runtime_validation::validate_runtime_inputs(&config)?;
     let directory = xcss::state_file::PrivateStateDirectory::open(&config.data_dir)?;
     let _common_lock = directory.try_instance_lock()?;
     let application_lock = ApplicationLock::acquire(&config.database_url)?;
-    let secrets = xscs::runtime_validation::validate_state(&config).await?;
+    let secrets = management_server::runtime_validation::validate_state(&config).await?;
     enable_runtime_logging(&config.root)?;
     tracing::info!(event = "common.config.loaded");
-    let pool =
-        xscs::database_schema::open_validated_location(&application_lock.database_url()).await?;
+    let pool = management_server::database_schema::open_validated_location(
+        &application_lock.database_url(),
+    )
+    .await?;
     let state = WorkerState::new(pool, secrets, config.production, config.static_dir)?;
     let state = if config.compact_policy {
         state.with_compact_policy()
@@ -62,7 +68,7 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
     let operations_pool = state.pool.clone();
     let runtime =
         xcss::server_runtime::ServerRuntime::builder(xcss::server_runtime::ProductDescriptor {
-            id: "xscs".to_owned(),
+            id: "handy-desk-server".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             common_revision: env!("XCSS_REVISION").to_owned(),
             profile: "server-control-plane".to_owned(),
@@ -75,7 +81,7 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
                 "secret-envelope".to_owned(),
             ],
         })
-        .with_schema_identity(xscs::database_schema::current_schema_identity())
+        .with_schema_identity(management_server::database_schema::current_schema_identity())
         .register_metric(
             xcss::server_runtime::DiagnosticMetric::AuditBacklog,
             move || {
@@ -121,13 +127,13 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
         bind = %config.bind,
         schema = db::SCHEMA,
         recovered_running_operations = recovered,
-        "xscs ready"
+        "handy-desk-server ready"
     );
     runtime
         .serve(
             transport,
             router(state, runtime_handle)?.layer(axum::middleware::from_fn_with_state(
-                "xscs".to_owned(),
+                "handy-desk-server".to_owned(),
                 xcss::server_cli::service_identity_middleware,
             )),
         )
@@ -138,7 +144,7 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
 
 fn initialize_logging(log_level: &str) -> anyhow::Result<()> {
     use tracing_subscriber::{layer::SubscriberExt as _, util::SubscriberInitExt as _};
-    let layer = xcss::log::XcssStructuredLayer::new("xscs")?;
+    let layer = xcss::log::XcssStructuredLayer::new("handy-desk-server")?;
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::try_new(log_level)?)
         .with(layer)
@@ -149,7 +155,7 @@ fn enable_runtime_logging(root: &std::path::Path) -> anyhow::Result<()> {
     xcss::state_file::PrivateStateDirectory::open(root.join("logs"))?;
     let file = xcss::log::RotatingLogFile::open(
         root.join("logs"),
-        "xscs",
+        "handy-desk-server",
         xcss::log::LogRetention::default(),
     )?;
     xcss::log::install_rotating_file(file)?;

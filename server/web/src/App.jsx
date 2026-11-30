@@ -13,7 +13,7 @@ function Dashboard({ session, onLogout, onExpired }) {
   return <>
     <header className="topbar">
       <div className="topbar-content">
-        <div className="brand"><span className="brand-mark" aria-hidden="true"><span /></span><span>远程设备管理</span></div>
+        <div className="brand"><span className="brand-mark" aria-hidden="true"><span /></span><span>Handy Desk Server</span></div>
         <div className="actions"><span className="username">{session.username}</span>
           <button type="button" disabled={busy} onClick={() => void run(async () => {
             await request(`${admin ? ADMIN_AUTH : ACCOUNT}/logout`, { session, method: 'POST' });

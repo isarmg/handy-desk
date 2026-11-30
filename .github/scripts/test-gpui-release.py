@@ -20,7 +20,7 @@ class ReleaseTests(unittest.TestCase):
         names = [name for group in groups.values() for name in group]
         self.assertEqual(len(names), 5)
         for platform in ('windows11-x86_64', 'linux-x86_64', 'macos-arm64'):
-            self.assertIn(f'xscc-desktop-0.1.0-beta.2-{platform}-managed-unsigned', names)
+            self.assertIn(f'handy-desk-0.1.0-beta.2-{platform}-managed-unsigned', names)
         self.assertFalse(any('test-lan-direct' in name for name in names))
 
     @staticmethod
@@ -56,15 +56,15 @@ class ReleaseTests(unittest.TestCase):
                     if endpoint.endswith('/runs/17/jobs'):
                         self.assertEqual(parameters, {'filter': 'latest', 'per_page': 100})
                         return self.native_jobs(workflow, sha)
-                    self.assertEqual(endpoint, 'repos/isarmg/xscc/actions/runs/17/artifacts')
+                    self.assertEqual(endpoint, 'repos/isarmg/handy-desk/actions/runs/17/artifacts')
                     return {'artifacts': []}
                 with mock.patch.object(release, 'expected_artifacts', return_value={workflow: {}}), mock.patch.object(release, 'api', side_effect=api):
                     if accepted:
-                        release.collect('isarmg/xscc', sha, '0.1.0-beta.4', output)
+                        release.collect('isarmg/handy-desk', sha, '0.1.0-beta.4', output)
                         self.assertEqual(json.loads((output / 'release-provenance.json').read_text())['source_sha'], sha)
                     else:
                         with self.assertRaises(ValueError):
-                            release.collect('isarmg/xscc', sha, '0.1.0-beta.4', output)
+                            release.collect('isarmg/handy-desk', sha, '0.1.0-beta.4', output)
 
     def test_collect_rejects_build_only_partial_or_foreign_native_validation(self):
         sha = 'a' * 40
@@ -103,21 +103,23 @@ class ReleaseTests(unittest.TestCase):
                     return records
                 with mock.patch.object(release, 'expected_artifacts', return_value={workflow: {}}), mock.patch.object(release, 'api', side_effect=api):
                     with self.assertRaises(ValueError):
-                        release.collect('isarmg/xscc', sha, '0.1.0-beta.4', Path(temporary) / 'release')
+                        release.collect('isarmg/handy-desk', sha, '0.1.0-beta.4', Path(temporary) / 'release')
 
-    def test_android_native_jobs_match_recorded_exact_api_labels(self):
+    def test_android_native_jobs_match_explicit_workflow_labels(self):
         workflow = 'gpui-android-smoke.yml'
         sha = 'a' * 40
         records = self.native_jobs(workflow, sha)
         smoke, management = records['jobs']
-        # Recorded independently from the successful Actions jobs on a0bc769.
-        smoke['name'] = 'android (smoke, Smoke, experiments/gpui-android-smoke, xscc_gpui_android_smoke, org.xscc.gpui.smo...'
-        management['name'] = 'android (management, Management, apps/mobile, xscc_gpui_android_management, org.sarmg.xscc.gpui.p...'
+        # The explicit producer name avoids truncated, auto-generated matrix labels.
+        definitions = Path(__file__).resolve().parents[1] / 'workflows' / workflow
+        self.assertIn('    name: Android (${{ matrix.flavor }})', definitions.read_text())
+        smoke['name'] = 'Android (smoke)'
+        management['name'] = 'Android (management)'
         run = {'id': 17}
         with mock.patch.object(release, 'api', return_value=records) as api:
-            self.assertEqual(release.verify_native_jobs('isarmg/xscc', workflow, run, sha),
+            self.assertEqual(release.verify_native_jobs('isarmg/handy-desk', workflow, run, sha),
                              [smoke['id'], management['id']])
-        api.assert_called_once_with('repos/isarmg/xscc/actions/runs/17/jobs',
+        api.assert_called_once_with('repos/isarmg/handy-desk/actions/runs/17/jobs',
                                     filter='latest', per_page=100)
 
         for condition in ('shorter-label', 'foreign-source', 'skipped-signature', 'missing-platform-job'):
@@ -125,7 +127,7 @@ class ReleaseTests(unittest.TestCase):
                 invalid = copy.deepcopy(records)
                 job = invalid['jobs'][1]
                 if condition == 'shorter-label':
-                    job['name'] = 'android (management, Management, apps/mobile, xscc_gpui_android_management...'
+                    job['name'] = 'android (management, Management, apps/mobile, android_client...'
                 elif condition == 'foreign-source':
                     job['head_sha'] = 'b' * 40
                 elif condition == 'skipped-signature':
@@ -136,7 +138,7 @@ class ReleaseTests(unittest.TestCase):
                     invalid['jobs'].pop()
                     invalid['total_count'] -= 1
                 with mock.patch.object(release, 'api', return_value=invalid), self.assertRaises(ValueError):
-                    release.verify_native_jobs('isarmg/xscc', workflow, run, sha)
+                    release.verify_native_jobs('isarmg/handy-desk', workflow, run, sha)
 
     def test_required_validation_names_match_current_native_producers(self):
         workflows = Path(__file__).resolve().parents[1] / 'workflows'
@@ -149,7 +151,7 @@ class ReleaseTests(unittest.TestCase):
     def test_metadata_rejects_wrong_revision_and_test_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            file = directory / 'xscc-host-build-info.json'
+            file = directory / 'host-build-info.json'
             info = {'source_sha': 'a' * 40, 'package_version': '0.1.0-beta.2',
                     'package_mode': 'managed', 'streaming_backend': 'sunshine'}
             file.write_text(json.dumps(info))
@@ -180,7 +182,7 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     (directory / 'BUILD-INFO.txt').write_text(f'commit={sha}\ntest_lan_direct=false\n')
                     (directory / 'manifest-badging.txt').write_text(
-                        "package: name='org.sarmg.xscc.gpui.preview' versionCode='10000' versionName='1.0.0'\n")
+                        "package: name='org.sarmg.handydesk.preview' versionCode='10000' versionName='1.0.0'\n")
                 release.verify_metadata(directory, kind, sha, '1.0.0')
                 with self.assertRaises(ValueError):
                     release.verify_metadata(directory, kind, sha, '0.1.0-beta.22')

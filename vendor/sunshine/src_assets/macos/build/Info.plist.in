@@ -29,6 +29,6 @@
   <key>NSScreenCaptureUsageDescription</key>
   <string>@CMAKE_PROJECT_NAME@ requires access to screen recording to capture and stream your screen content.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>@CMAKE_PROJECT_NAME@ uses the local network to stream to authorized XSCC clients.</string>
+  <string>@CMAKE_PROJECT_NAME@ uses the local network to stream to authorized Handy Desk clients.</string>
 </dict>
 </plist>

@@ -1,4 +1,4 @@
-use xscc_native_ui::bitrate_controls as bitrate;
+use native_ui::bitrate_controls as bitrate;
 
 use super::ManagementPanel;
 use crate::{

@@ -278,7 +278,7 @@ def load_adapter(path, revision):
     spec = importlib.util.spec_from_file_location('product_adapter', path)
     adapter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
-    require(re.fullmatch(r'[a-z][a-z0-9]+', adapter.PRODUCT) is not None,
+    require(re.fullmatch(r'[a-z][a-z0-9]+(?:-[a-z0-9]+)*', adapter.PRODUCT) is not None,
             'Invalid adapter product')
     require(adapter.ACCOUNT == 'isarmg-' + adapter.PRODUCT, 'Invalid adapter account')
     require(isinstance(adapter.SERVICES, tuple) and adapter.SERVICES

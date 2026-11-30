@@ -2,7 +2,7 @@
 
 ## 构建边界
 
-本模块位于 XSCC 仓库的 `one-kvm/`。以下源码命令均从该目录执行，使用自身 `Cargo.lock`、`rust-toolchain.toml` 和 `[patch.crates-io]`，不加入 GPUI 工作区。只部署原生二进制；`build/cross/` 中的容器仅用于编译 Linux 裸机产物。
+本模块位于 Handy Desk 仓库的 `one-kvm/`。以下源码命令均从该目录执行，使用自身 `Cargo.lock`、`rust-toolchain.toml` 和 `[patch.crates-io]`，不加入 GPUI 工作区。只部署原生二进制；`build/cross/` 中的容器仅用于编译 Linux 裸机产物。
 
 采用固定 Rust 1.99.0，先生成真实 Rust/WASM 前端，再编译宿主；前端资源会嵌入可执行文件：
 
@@ -42,17 +42,17 @@ sudo dpkg -i one-kvm_<版本>_amd64.deb
 .\Start-OneKvm.ps1
 ```
 
-新安装默认数据根为 `%LOCALAPPDATA%\XSCC\One-KVM`；若安装目录旁已有旧版 `one-kvm/one-kvm.db`，启动脚本继续使用该目录，默认监听 `127.0.0.1:8080`；在本机浏览器打开该地址。需要局域网监听时可显式传 `-Address 0.0.0.0`，再按下文配置 HTTPS/网络可达性。
+新安装默认数据根为 `%LOCALAPPDATA%\Handy Desk\One-KVM`；若安装目录旁已有旧版 `one-kvm/one-kvm.db`，启动脚本继续使用该目录，默认监听 `127.0.0.1:8080`；在本机浏览器打开该地址。需要局域网监听时可显式传 `-Address 0.0.0.0`，再按下文配置 HTTPS/网络可达性。
 
-可选 `Register-OneKvmTask.ps1` 注册仅当前用户交互登录时运行的计划任务。它不自动启动、不安装 SCM 系统服务、不扩大权限或修改防火墙；完成绑定后显式 `Start-ScheduledTask -TaskName 'XSCC One-KVM Web Host'`。`Unregister-OneKvmTask.ps1` 只移除指向当前安装目录的任务，保留数据。
+可选 `Register-OneKvmTask.ps1` 注册仅当前用户交互登录时运行的计划任务。它不自动启动、不安装 SCM 系统服务、不扩大权限或修改防火墙；完成绑定后显式 `Start-ScheduledTask -TaskName 'Handy Desk One-KVM Web Host'`。`Unregister-OneKvmTask.ps1` 只移除指向当前安装目录的任务，保留数据。
 
 桌面显示器采集和 Windows 系统输入要求用户已登录并保持交互桌面。Session 0、登录屏幕、UAC 安全桌面和多个独立用户座席不在该运行方式的支持范围。系统键鼠作用于同一个桌面；真实外接 KVM 的 CH9329 等输入后端仍按可用设备配置。
 
-## XSCS 与多实例准备
+## Handy Desk Server 与多实例准备
 
-XSCS 需要支持 `backend=one_kvm` 的配套版本。每组设备分别创建一个 `controlled / one_kvm` 实例并保存各自授权码。浏览器控制端创建 `controller / one_kvm`，原生 XSCC 控制端继续使用 `controller / rustdesk`，分别授予它们到目标实例的访问关系。
+Handy Desk Server 需要支持 `backend=one_kvm` 的配套版本。每组设备分别创建一个 `controlled / one_kvm` 实例并保存各自授权码。浏览器控制端创建 `controller / one_kvm`，原生 Handy Desk 控制端继续使用 `controller / rustdesk`，分别授予它们到目标实例的访问关系。
 
-旧版 XSCS v3 数据需停服后使用 XSCS 仓库的精确离线迁移工具；本模块不自动改写中央数据库。完整迁移与备份步骤见 XSCS `docs/one-kvm.md`。
+旧版 Handy Desk Server v3 数据需停服后使用 Handy Desk Server 仓库的精确离线迁移工具；本模块不自动改写中央数据库。完整迁移与备份步骤见 Handy Desk Server `docs/one-kvm.md`。
 
 一个服务最多承载 64 个本地实例（含默认实例），共用 HTTP/HTTPS 入口，各实例独占数据目录、配置、被控身份及凭据、采集/HID/音频状态及原生监听端口。实例名仅使用 CLI 允许的安全标识；不把路径或授权码当实例名。
 
@@ -75,9 +75,9 @@ one-kvm --data-dir /etc/one-kvm management list
 one-kvm --data-dir /etc/one-kvm --instance room-b management status
 ```
 
-调整已有实例端口可执行 `one-kvm --data-dir ROOT --instance room-b management set-port --native-port 21120`，再同步修改向 XSCS 报告的可达地址。
+调整已有实例端口可执行 `one-kvm --data-dir ROOT --instance room-b management set-port --native-port 21120`，再同步修改向 Handy Desk Server 报告的可达地址。
 
-默认实例名为 `default`，继续读取原数据根中的数据库与 `xscs-managed`，不复制或轮换旧身份。新增实例位于 `ROOT/instances/<实例名>/`。每个实例向 XSCS 报告最多四个控制端实际可达的原生地址，NAT 外部端口可与本机监听端口不同。原生 TCP 入口与浏览器 HTTP/HTTPS 入口不同。
+默认实例名为 `default`，继续读取原数据根中的数据库与 `device-management`，不复制或轮换旧身份。新增实例位于 `ROOT/instances/<实例名>/`。每个实例向 Handy Desk Server 报告最多四个控制端实际可达的原生地址，NAT 外部端口可与本机监听端口不同。原生 TCP 入口与浏览器 HTTP/HTTPS 入口不同。
 
 Windows 授权码文件也须仅当前用户可读；不能直接把授权码写进命令行。绑定完成后删除临时授权码文件。`management unbind` 仅解除选中实例的绑定，不是停止服务命令。创建或绑定本机实例后重启宿主，使 Web 路由与运行实例同步。
 
@@ -85,9 +85,9 @@ Windows 授权码文件也须仅当前用户可读；不能直接把授权码写
 
 启动宿主并打开 `/`，选择实例进入 `/instances/<实例名>/`，用已获授权的浏览器控制端码登录。在该实例页面选择显示器/视频源、键盘与鼠标后端、音频输入输出和平台提供的 ATX/USB/虚拟媒体等资源。配置保存在该实例的数据目录；切换实例后独立登录和操作，不沿用另一实例的 cookie、媒体或硬件配置。
 
-宿主在 `ROOT/xscs-managed/controllers` 统一保护和复用浏览器控制端身份，沿用旧控制端资料。同一控制端授权码可以分别登录多个获授权的被控实例；实例会话、Cookie 与受控设备授权仍分别检查。退出一个实例不会影响同一控制端在另一个实例的有效会话，最后一个有效浏览器会话退出时才注销对应中央控制端凭据。
+宿主在 `ROOT/device-management/controllers` 统一保护和复用浏览器控制端身份，沿用旧控制端资料。同一控制端授权码可以分别登录多个获授权的被控实例；实例会话、Cookie 与受控设备授权仍分别检查。退出一个实例不会影响同一控制端在另一个实例的有效会话，最后一个有效浏览器会话退出时才注销对应中央控制端凭据。
 
-网页不能替未绑定设备完成本机 XSCS 绑定。授权只允许当前实例的配置与控制；设备能力必须以页面枚举和实际运行结果为准。共享同一操作系统桌面的输入、独占硬件和未接入设备不能因为创建了多个实例就获得物理隔离能力。
+网页不能替未绑定设备完成本机 Handy Desk Server 绑定。授权只允许当前实例的配置与控制；设备能力必须以页面枚举和实际运行结果为准。共享同一操作系统桌面的输入、独占硬件和未接入设备不能因为创建了多个实例就获得物理隔离能力。
 
 ## HTTPS 与反向代理
 

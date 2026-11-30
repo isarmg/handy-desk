@@ -22,7 +22,7 @@ impl Server {
             .append(true)
             .open(root.join("logs/smoke.log"))
             .unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_xscs"))
+        let child = Command::new(env!("CARGO_BIN_EXE_handy-desk-server"))
             .arg("--root")
             .arg(root)
             .stdout(Stdio::from(log.try_clone().unwrap()))

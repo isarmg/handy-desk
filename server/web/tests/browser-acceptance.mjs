@@ -5,7 +5,7 @@ import { preview } from 'vite';
 const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin@example.test', role: 'admin', csrf_token: 'C'.repeat(43) };
 const account = { username: 'alice@example.test', token: 'a'.repeat(64) };
 const diagnostics = { backend: 'rustdesk', execution_mode: 'embedded', integration_state: 'ready', rustdesk_version: '1.5.1' };
-const capabilities = { protocol: 'xscs-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true };
+const capabilities = { protocol: 'device-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true };
 const host = { id: 'host', name: '办公室电脑', role: 'controlled', backend: 'rustdesk', account_managed: false, addresses: [{ host: '192.168.1.10', port: 21118 }, { host: 'office.example', port: 21118 }], addresses_at_micros: 1750000000000000, registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics, capabilities, last_seen_at_micros: 1750000000000000 };
 const controller = { ...host, id: 'controller', name: '我的手机', role: 'controller', addresses: [], diagnostics: null, capabilities: { ...capabilities, role: 'controller' } };
 const secondHost = { ...host, id: 'other-host', name: '备用电脑' };
@@ -77,6 +77,7 @@ async function accountScenario(page, url) {
   });
 
   await page.goto(url);
+  await expect(page).toHaveTitle('Handy Desk Server');
   await page.getByRole('button', { name: '注册账号', exact: true }).click();
   const form = page.locator('form');
   const email = form.getByLabel('账号邮箱');
@@ -296,7 +297,7 @@ async function adminScenario(page, url) {
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
 try {
   const url = server.resolvedUrls.local[0];
-  const externalBrowser = process.env.XSCS_TEST_CHROMIUM;
+  const externalBrowser = process.env.HANDY_DESK_SERVER_TEST_CHROMIUM;
   for (const engine of externalBrowser ? [chromium] : [chromium, firefox]) {
     const browser = await engine.launch(externalBrowser ? { executablePath: externalBrowser } : {});
     try {

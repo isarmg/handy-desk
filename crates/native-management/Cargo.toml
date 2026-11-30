@@ -1,5 +1,5 @@
 [package]
-name = "xscc-native-management"
+name = "native-management"
 version = "4.0.0"
 edition = "2024"
 rust-version = "1.99"

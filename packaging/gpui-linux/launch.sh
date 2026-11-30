@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-    echo 'XSCC requires native Linux x86_64.' >&2
+    echo 'Handy Desk requires native Linux x86_64.' >&2
     exit 1
 fi
 if [[ ${XDG_SESSION_TYPE:-} != wayland && -z ${WAYLAND_DISPLAY:-} ]]; then
-    echo 'Start XSCC from your logged-in Wayland desktop session.' >&2
+    echo 'Start Handy Desk from your logged-in Wayland desktop session.' >&2
     exit 1
 fi
 if (( EUID == 0 )); then
@@ -19,4 +19,4 @@ case "${1:-}" in
         ;;
 esac
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-exec "$here/xscc-desktop" "$@"
+exec "$here/handy-desk" "$@"

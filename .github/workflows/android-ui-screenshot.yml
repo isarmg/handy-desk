@@ -41,7 +41,7 @@ jobs:
           artifacts_file = Path(os.environ['RUNNER_TEMP']) / 'android-artifacts.json'
           artifacts = json.loads(artifacts_file.read_text())['artifacts']
           matching = [artifact for artifact in artifacts if not artifact['expired']
-                      and artifact['name'] == f'xscc-gpui-android-management-{sha}']
+                      and artifact['name'] == f'handy-desk-android-management-{sha}']
           assert len(matching) == 1, 'Successful Android run lacks the managed release APK'
           artifact = matching[0]
           assert artifact['workflow_run']['id'] == run['id']
@@ -92,7 +92,7 @@ jobs:
       - name: Run the unchanged ARM64 APK and capture the actual Android screen
         run: |
           bash .github/scripts/capture-android-ui.sh \
-            "source-apk/xscc-gpui-android-arm64-management-${SOURCE_SHA:0:12}.apk" \
+            "source-apk/handy-desk-android-arm64-management-${SOURCE_SHA:0:12}.apk" \
             evidence/android-ui
       - name: Upload actual screenshots and diagnostic evidence
         if: always()

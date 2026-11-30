@@ -25,7 +25,7 @@ impl Options {
         if let Some(command) = crate::virtual_display_cli::Command::parse(&arguments)? {
             if !crate::virtual_display_cli::SUPPORTED_BUILD {
                 return Err(
-                    "Virtual display management requires a supported XSCC Host build".into(),
+                    "Virtual display management requires a supported Handy Desk Host build".into(),
                 );
             }
             result.virtual_display = Some(command);
@@ -102,20 +102,20 @@ impl Default for Options {
 fn help_text() -> String {
     let (name, normal) = if cfg!(feature = "native-host") {
         let normal = if cfg!(windows) {
-            "xscc-desktop.exe opens the controller. Open host settings from its home screen or use --host with administrator approval.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)\nHost settings use the installed SYSTEM service."
+            "handy-desk.exe opens the controller. Open host settings from its home screen or use --host with administrator approval.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)\nHost settings use the installed SYSTEM service."
         } else if crate::virtual_display_cli::SUPPORTED_BUILD {
-            "xscc-desktop opens the controller. Open host settings from its home screen or use --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
+            "handy-desk opens the controller. Open host settings from its home screen or use --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
         } else {
-            "xscc-desktop opens the controller. Open host settings from its home screen or use --host."
+            "handy-desk opens the controller. Open host settings from its home screen or use --host."
         };
-        ("XSCC Desktop", normal)
+        ("Handy Desk Desktop", normal)
     } else if cfg!(feature = "live-session") {
         (
-            "XSCC Controller Beta",
-            "xscc-controller.exe\nBind a controller instance, then connect only to hosts on its server-authorized list.",
+            "Handy Desk Controller Beta",
+            "handy-desk-controller.exe\nBind a controller instance, then connect only to hosts on its server-authorized list.",
         )
     } else {
-        ("XSCC GPUI diagnostics", "xscc-desktop --diagnostic")
+        ("Handy Desk GPUI diagnostics", "handy-desk --diagnostic")
     };
     format!(
         "{name}\n\nNormal use:\n  {normal}\n\nDiagnostics (local test frames, not a remote session):\n  --diagnostic [--width N] [--height N] [--fps 1..120] [--seconds 1..600]\n  [--ivf VP9.ivf] [--state-dir /absolute/private/path] [--report new.json]\nDebug and diagnostic-only builds retain console output; release application output can be redirected to a pipe.\n  --help  Show this help"
@@ -141,10 +141,10 @@ mod tests {
             crate::virtual_display_cli::SUPPORTED_BUILD
         );
         if cfg!(feature = "native-host") {
-            assert!(help.contains("XSCC Desktop"));
+            assert!(help.contains("Handy Desk Desktop"));
             assert!(help.contains("--host"));
         } else if cfg!(feature = "live-session") {
-            assert!(help.contains("XSCC Controller Beta"));
+            assert!(help.contains("Handy Desk Controller Beta"));
         }
     }
 
@@ -177,12 +177,12 @@ mod tests {
     fn host_settings_share_the_desktop_executable() {
         assert!(parse(&["--host"]).unwrap().host);
         assert!(parse(&["--host", "--diagnostic"]).is_err());
-        assert!(parse(&["--host", "--state-dir", "/tmp/xscc-isolated"]).is_err());
+        assert!(parse(&["--host", "--state-dir", "/tmp/handy-desk-isolated"]).is_err());
     }
 
     #[test]
     fn isolated_state_directory_selects_bounded_diagnostics() {
-        let path = "/tmp/xscc-isolated";
+        let path = "/tmp/handy-desk-isolated";
         let options = parse(&["--state-dir", path]).unwrap();
         assert!(options.diagnostic);
         assert_eq!(options.state_dir, Some(path.into()));

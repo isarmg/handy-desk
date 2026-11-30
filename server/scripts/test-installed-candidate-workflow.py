@@ -22,8 +22,8 @@ class CandidateWorkflow(unittest.TestCase):
                         'cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets',
                         'cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings',
                         'cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2',
-                        'cargo test --locked -p xscs-protocol',
-                        'cargo clippy --locked -p xscs-protocol --all-targets -- -D warnings',
+                        'cargo test --locked -p device-management-protocol',
+                        'cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings',
                         'npx playwright install --with-deps chromium firefox', 'npm run test:browser',
                         'python3 -I -B scripts/test-package-boundary.py',
                         'python3 -I -B scripts/test-installed-lifecycle-adapter.py'):
@@ -36,7 +36,7 @@ class CandidateWorkflow(unittest.TestCase):
         self.assertIn('XSSI_BUILD_METADATA_DIR: ${{ runner.temp }}/install-metadata', INSTALLED)
         self.assertIn('XSSI_FRONTEND_METADATA_FILE: ${{ runner.temp }}/install-metadata/frontend.json', INSTALLED)
         self.assertIn('scripts/package-installed-candidate.sh', INSTALLED)
-        self.assertIn('"$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs"', INSTALLED)
+        self.assertIn('"$CARGO_TARGET_DIR/$SERVER_TARGET/release/handy-desk-server"', INSTALLED)
         self.assertIn('installer="$GITHUB_WORKSPACE/tools/installer"', INSTALLED)
         self.assertNotIn('git -C "$installer" fetch', INSTALLED)
         self.assertIn('python3 -I -B "$installer/tests/installed_lifecycle.py"', INSTALLED)
@@ -53,7 +53,7 @@ class CandidateWorkflow(unittest.TestCase):
             self.assertIn("'web/vite.config.js'", lane)
             self.assertIn("'tools/installer/**'", lane)
             self.assertIn('fingerprint', lane)
-            self.assertIn('cargo clean --package xscs', lane)
+            self.assertIn('cargo clean --package handy-desk-server', lane)
             self.assertNotIn('restore-keys:', lane)
             self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", lane)
             self.assertIn('steps.' + cache + '.outputs.cache-primary-key', lane)

@@ -131,7 +131,7 @@ struct Ivf {
     file: File,
     width: u32,
     height: u32,
-    #[cfg(all(feature = "xscc-codec", target_os = "linux"))]
+    #[cfg(all(feature = "codec-diagnostics", target_os = "linux"))]
     decoder: scrap::codec::Decoder,
 }
 
@@ -148,16 +148,16 @@ impl Ivf {
         if width == 0 || height == 0 || width > 3840 || height > 2160 {
             return Err(io::Error::other("IVF dimensions must be within 3840x2160"));
         }
-        #[cfg(all(feature = "xscc-codec", target_os = "linux"))]
+        #[cfg(all(feature = "codec-diagnostics", target_os = "linux"))]
         return Ok(Self {
             file,
             width,
             height,
             decoder: scrap::codec::Decoder::new(scrap::CodecFormat::VP9, None),
         });
-        #[cfg(not(all(feature = "xscc-codec", target_os = "linux")))]
+        #[cfg(not(all(feature = "codec-diagnostics", target_os = "linux")))]
         Err(io::Error::other(
-            "VP9 replay requires --features xscc-codec on Linux",
+            "VP9 replay requires --features codec-diagnostics on Linux",
         ))
     }
 
@@ -165,7 +165,7 @@ impl Ivf {
         let mut header = [0; 12];
         if self.file.read(&mut header[..1])? == 0 {
             self.file.seek(SeekFrom::Start(32))?;
-            #[cfg(all(feature = "xscc-codec", target_os = "linux"))]
+            #[cfg(all(feature = "codec-diagnostics", target_os = "linux"))]
             {
                 self.decoder = scrap::codec::Decoder::new(scrap::CodecFormat::VP9, None);
             }
@@ -183,7 +183,7 @@ impl Ivf {
 
     fn next(&mut self) -> io::Result<Frame> {
         let packet = self.packet()?;
-        #[cfg(all(feature = "xscc-codec", target_os = "linux"))]
+        #[cfg(all(feature = "codec-diagnostics", target_os = "linux"))]
         {
             use base::message_proto::{EncodedVideoFrame, EncodedVideoFrames, video_frame};
             let encoded = video_frame::Union::Vp9s(EncodedVideoFrames {
@@ -215,10 +215,10 @@ impl Ivf {
                 ready: Instant::now(),
             })
         }
-        #[cfg(not(all(feature = "xscc-codec", target_os = "linux")))]
+        #[cfg(not(all(feature = "codec-diagnostics", target_os = "linux")))]
         {
             let _ = (packet, self.width, self.height);
-            Err(io::Error::other("xscc-codec is disabled"))
+            Err(io::Error::other("codec-diagnostics is disabled"))
         }
     }
 }

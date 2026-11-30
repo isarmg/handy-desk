@@ -13,11 +13,11 @@ use axum::{
     routing::{get, post},
 };
 use chrono::Utc;
+use device_management_protocol::Command;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::timeout;
 use xcss::server_cli::{ContractJson, ContractPath};
-use xscs_protocol::Command;
 
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()

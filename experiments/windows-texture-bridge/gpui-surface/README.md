@@ -1,7 +1,7 @@
 # GPUI Windows shared-surface integration proof
 
 Status: an **experimental surface implementation maintained in `vendor/gpui`**.
-XSCC builds that local source directly; the production decoder/frame path remains
+Handy Desk builds that local source directly; the production decoder/frame path remains
 CPU-backed and does not publish these experimental surfaces. The isolated CI
 builds the example and runs one private WARP pixel test. No successful runtime
 execution of that test has yet been established. The source originated at Zed
@@ -81,7 +81,7 @@ boundary, not transmute wrappers or rely on matching interface names.
 ## Reproduce on Windows 11 x64
 
 Rust 1.99.0 and MSVC Windows build tools must already be available.
-Run directly from XSCC's repository root; no separate checkout or patch is needed:
+Run directly from Handy Desk's repository root; no separate checkout or patch is needed:
 
 ```powershell
 # Type-check the maintained example.

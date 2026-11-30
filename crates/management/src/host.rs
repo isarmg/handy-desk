@@ -1,6 +1,6 @@
 //! RustDesk implements this interface inside its own process.
 use async_trait::async_trait;
-use xscs_protocol::DiagnosticSnapshot;
+use device_management_protocol::DiagnosticSnapshot;
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("RustDesk host observation is unavailable")]

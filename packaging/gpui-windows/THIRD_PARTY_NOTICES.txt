@@ -1,4 +1,4 @@
-XSCC GPUI beta: third-party attribution
+Handy Desk GPUI beta: third-party attribution
 
 The application license is provided separately in LICENCE. Third-party
 components retain their own licenses; this notice does not relicense them.
@@ -11,16 +11,16 @@ GPUI-LICENSE-APACHE.txt.
 
 Upstream repository: https://github.com/zed-industries/zed
 Original upstream source revision: 28d0a3547f16b9609b301b48ab363bfca649c864
-Maintained source: vendor/gpui in this XSCC source revision.
-XSCC modifications include an experimental Windows immutable shared-surface
+Maintained source: vendor/gpui in this Handy Desk source revision.
+Handy Desk modifications include an experimental Windows immutable shared-surface
 renderer and WARP pixel test; the production decoder remains CPU-backed.
 License source:
 https://github.com/zed-industries/zed/blob/28d0a3547f16b9609b301b48ab363bfca649c864/crates/gpui/LICENSE-APACHE
 Example source:
 https://github.com/zed-industries/zed/blob/28d0a3547f16b9609b301b48ab363bfca649c864/crates/gpui/examples/input.rs
 
-The XSCC file apps/desktop/src/text_field.rs adapts this
-example. XSCC modifications include bounded single-line editing, protected
+The Handy Desk file apps/desktop/src/text_field.rs adapts this
+example. Handy Desk modifications include bounded single-line editing, protected
 secret fields, and caret scrolling. The original upstream authors do not
 endorse this application.
 

@@ -1,5 +1,5 @@
 [package]
-name = "xscc-slint-validation"
+name = "slint-validation"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -12,13 +12,13 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [features]
-xscc-codec = ["dep:scrap"]
+codec-diagnostics = ["dep:scrap"]
 
 [dependencies]
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-18", "renderer-femtovg-wgpu", "renderer-software", "unstable-wgpu-30"] }
 base = { path = "../../libs/base" }
 device-management = { path = "../../crates/management" }
-xscc-native-management = { path = "../../crates/native-management" }
+native-management = { path = "../../crates/native-management" }
 async-trait = "0.1"
 tokio = { version = "~1.53.2", features = ["rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }

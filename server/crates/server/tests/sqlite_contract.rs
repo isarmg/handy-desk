@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use management_server::{database_schema, db};
 use sha2::Digest;
-use xscs::{database_schema, db};
 
 async fn close_sqlite_workers(pool: &sqlx::SqlitePool) {
     let mut connections = Vec::new();
@@ -117,7 +117,7 @@ async fn mutate_while_holding_connection(path: &Path, sql: &str) -> sqlx::Sqlite
 #[tokio::test]
 async fn exact_current_schema_is_durable_and_self_identifying() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("xscs.sqlite3");
+    let path = directory.path().join("management.sqlite3");
     let url = database_url(&path);
 
     let pool = fixture_database::open_or_initialize(&url).await.unwrap();

@@ -160,7 +160,7 @@ def check_privacy(strings, methods):
 
 
 def check_jni(classes, definitions):
-    bridge = "Lorg/xscc/gpui/AndroidImeBridge;"
+    bridge = "Lorg/sarmg/nativeclient/AndroidImeBridge;"
     required_classes = {bridge, bridge[:-1] + "$ImeSurfaceView;",
                         bridge[:-1] + "$SessionConnection;"}
     required = {
@@ -180,7 +180,7 @@ def check_jni(classes, definitions):
 
 
 def check_playback_jni(classes, definitions):
-    bridge = "Lorg/xscc/gpui/AndroidPlaybackAudio;"
+    bridge = "Lorg/sarmg/nativeclient/AndroidPlaybackAudio;"
     required = {
         (bridge, "<init>", "(Landroid/content/Context;J)V"),
         (bridge, "activate", "()Z"),

@@ -258,7 +258,7 @@ fn send(event: Event) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_xscc_gpui_AndroidImeBridge_nativeTextChanged<'caller>(
+pub extern "system" fn Java_org_sarmg_nativeclient_AndroidImeBridge_nativeTextChanged<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     generation: jlong,
@@ -292,7 +292,7 @@ pub extern "system" fn Java_org_xscc_gpui_AndroidImeBridge_nativeTextChanged<'ca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_xscc_gpui_AndroidImeBridge_nativeAction<'caller>(
+pub extern "system" fn Java_org_sarmg_nativeclient_AndroidImeBridge_nativeAction<'caller>(
     mut env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     generation: jlong,

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use xscc_native_management::private_fs::{self, PrivateDirectory};
+use native_management::private_fs::{self, PrivateDirectory};
 use zeroize::Zeroizing;
 
 const BASE_PORT: u16 = 47989;
@@ -117,9 +117,9 @@ impl Running {
             .context("Sunshine has no binary directory")?;
         let mut command = tokio::process::Command::new(executable);
         command
-            .arg("--xscc-managed")
+            .arg("--managed-host")
             .current_dir(executable_dir)
-            .env("XSCC_SUNSHINE_PROFILE", profile.directory.path())
+            .env("SUNSHINE_PROFILE", profile.directory.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -269,17 +269,17 @@ impl Profile {
 
 fn sunshine_executable() -> ResultType<PathBuf> {
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("XSCC_SUNSHINE") {
+    if let Some(path) = std::env::var_os("HANDY_DESK_SUNSHINE") {
         return Ok(PathBuf::from(path)
             .canonicalize()
-            .context("Invalid XSCC_SUNSHINE executable")?);
+            .context("Invalid HANDY_DESK_SUNSHINE executable")?);
     }
-    let xscc = std::env::current_exe()?;
-    let bin = xscc.parent().context("XSCC has no application directory")?;
+    let executable = std::env::current_exe()?;
+    let bin = executable.parent().context("Handy Desk has no application directory")?;
     #[cfg(target_os = "macos")]
     let sunshine = bin
         .parent()
-        .context("XSCC has no application bundle")?
+        .context("Handy Desk has no application bundle")?
         .join("Helpers/Sunshine.app/Contents/MacOS/Sunshine");
     #[cfg(windows)]
     let sunshine = bin.join("sunshine/sunshine.exe");

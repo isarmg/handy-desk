@@ -130,13 +130,13 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
         run: |
-          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin xscc-mobile --no-default-features --features mobile-management panel::interaction_tests::unbind_confirms_once_and_busy_actions_keep_local_menu_responsive 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin handy-desk-mobile --no-default-features --features mobile-management panel::interaction_tests::unbind_confirms_once_and_busy_actions_keep_local_menu_responsive 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Native management header touch regression did not run' >&2; exit 1; }
-          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin xscc-mobile --no-default-features --features mobile-management session_chrome::virtual_displays:: 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin handy-desk-mobile --no-default-features --features mobile-management session_chrome::virtual_displays:: 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Mobile virtual display count interaction test did not run' >&2; exit 1; }
-          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin xscc-mobile --no-default-features --features mobile-management remote_keyboard::computer::tests::horizontal_swipes_change_keys_without_typing 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo test --locked --manifest-path apps/mobile/Cargo.toml --bin handy-desk-mobile --no-default-features --features mobile-management remote_keyboard::computer::tests::horizontal_swipes_change_keys_without_typing 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Computer keyboard swipe regression did not run' >&2; exit 1; }
       - name: Test mobile audio queue and mute lifecycle
@@ -146,7 +146,7 @@ jobs:
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing mobile audio lifecycle tests' >&2; exit 1; }
       - name: Test TCP control and UDP streaming integration
         run: |
-          cargo test --locked -p xscc-session-transport --target x86_64-unknown-linux-gnu
+          cargo test --locked -p session-transport --target x86_64-unknown-linux-gnu
           for filter in gpui_session::tests::connection_type_reports_the_actual_transport gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame; do
             output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
             printf '%s\n' "$output"
@@ -164,19 +164,19 @@ jobs:
           CXX: g++
         run: >-
           python3 .github/scripts/build-gpui-sunshine.py --platform linux-x86_64
-          --build "$RUNNER_TEMP/xscc-sunshine-build" --output "$RUNNER_TEMP/xscc-sunshine"
+          --build "$RUNNER_TEMP/sunshine-build" --output "$RUNNER_TEMP/sunshine-stage"
       - name: Package and smoke-test unpacked Linux executable
         env:
-          XSCC_SUNSHINE_STAGE: ${{ runner.temp }}/xscc-sunshine
+          SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: |
-          binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/xscc-desktop"
+          binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/handy-desk"
           ldd "$binary" | tee "$RUNNER_TEMP/dependencies.txt"
           if grep -q 'not found' "$RUNNER_TEMP/dependencies.txt"; then exit 1; fi
           bash packaging/gpui-linux/package.sh "$PACKAGE_VERSION" "$binary" dist
           mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf "dist/xscc-desktop-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/unpacked"
-          unpacked="$RUNNER_TEMP/unpacked/xscc-desktop-$PACKAGE_VERSION-linux-x86_64"
-          python3 .github/scripts/test-gpui-unix-cli.py "$unpacked/xscc-desktop"
+          tar -xzf "dist/handy-desk-$PACKAGE_VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          unpacked="$RUNNER_TEMP/unpacked/handy-desk-$PACKAGE_VERSION-linux-x86_64"
+          python3 .github/scripts/test-gpui-unix-cli.py "$unpacked/handy-desk"
           test -f "$unpacked/sunshine/assets/shaders/opengl/Scene.frag"
           (cd "$unpacked/sunshine" && ./sunshine --version)
           ldd "$unpacked/sunshine/sunshine" | tee "$RUNNER_TEMP/sunshine-dependencies.txt"
@@ -190,7 +190,7 @@ jobs:
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-linux-x86_64-managed-unsigned
+          name: handy-desk-${{ env.PACKAGE_VERSION }}-linux-x86_64-managed-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30
@@ -263,19 +263,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/build-gpui-sunshine.py --platform macos-arm64 \
-            --build "$RUNNER_TEMP/xscc-sunshine-build" --output "$RUNNER_TEMP/xscc-sunshine" \
+            --build "$RUNNER_TEMP/sunshine-build" --output "$RUNNER_TEMP/sunshine-stage" \
             --cmake-arg=-DCMAKE_OSX_ARCHITECTURES=arm64 \
             --cmake-arg="-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" \
             --cmake-arg="-DOpus_ROOT_DIR=$(brew --prefix opus)"
       - name: Package and smoke-test unpacked macOS application
         env:
-          XSCC_SUNSHINE_STAGE: ${{ runner.temp }}/xscc-sunshine
+          SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: |
-          app="XSCC.app"
-          python3 packaging/gpui-macos/package.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/xscc-desktop" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"
+          app="HandyDesk.app"
+          python3 packaging/gpui-macos/package.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/handy-desk" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"
           plutil -lint "$RUNNER_TEMP/$app/Contents/Info.plist"
           mkdir -p dist "$RUNNER_TEMP/unpacked"
-          archive="dist/xscc-desktop-$PACKAGE_VERSION-macos26-arm64-unsigned.zip"
+          archive="dist/handy-desk-$PACKAGE_VERSION-macos26-arm64-unsigned.zip"
           ditto -c -k --keepParent "$RUNNER_TEMP/$app" "$archive"
           ditto -x -k "$archive" "$RUNNER_TEMP/unpacked"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RUNNER_TEMP/unpacked/$app/Contents/Info.plist")
@@ -291,7 +291,7 @@ jobs:
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: xscc-desktop-${{ env.PACKAGE_VERSION }}-macos-arm64-managed-unsigned
+          name: handy-desk-${{ env.PACKAGE_VERSION }}-macos-arm64-managed-unsigned
           path: dist/*
           if-no-files-found: error
           retention-days: 30

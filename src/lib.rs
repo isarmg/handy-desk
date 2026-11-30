@@ -53,7 +53,7 @@ pub mod gpui_management;
 ))]
 pub mod gpui_session;
 mod client;
-pub(crate) use xscc_session_transport as session_transport;
+pub(crate) use session_transport as session_transport;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod direct_server;

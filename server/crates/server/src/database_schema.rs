@@ -17,7 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 
 use crate::database_definition::SCHEMA_APPLICATION_VERSION;
-pub use crate::database_definition::{APPLICATION, SCHEMA_REVISION, SCHEMA_SHA256};
+pub use crate::database_definition::{APPLICATION, DATABASE_FILE, SCHEMA_REVISION, SCHEMA_SHA256};
 pub const APPLICATION_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
@@ -30,7 +30,7 @@ pub fn current_schema_identity() -> SchemaIdentity {
         u64::try_from(SCHEMA_REVISION).expect("current schema revision is non-negative"),
         SCHEMA_SHA256,
     )
-    .expect("compiled xscs schema identity is valid")
+    .expect("compiled handy-desk-server schema identity is valid")
 }
 
 #[cfg(test)]
@@ -45,7 +45,7 @@ pub async fn open_or_initialize(database_url: &str) -> anyhow::Result<SqlitePool
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             open_existing_path(&path).await
         }
-        Err(error) => Err(error).context("create current xscs database"),
+        Err(error) => Err(error).context("create current handy-desk-server database"),
     }
 }
 
@@ -84,7 +84,7 @@ async fn open_existing_path(path: &Path) -> anyhow::Result<SqlitePool> {
 async fn initialize_created(path: &Path, file: File) -> anyhow::Result<SqlitePool> {
     if let Err(error) = file
         .sync_all()
-        .context("synchronize new xscs database file")
+        .context("synchronize new handy-desk-server database file")
     {
         drop(file);
         return fail_initialization(path, error);
@@ -116,14 +116,14 @@ fn fail_initialization<T>(path: &Path, error: anyhow::Error) -> anyhow::Result<T
             "current schema initialization failed and cleanup was incomplete; original error: {error:#}"
         )));
     }
-    Err(error.context("initialize current xscs schema"))
+    Err(error.context("initialize current handy-desk-server schema"))
 }
 
 #[cfg(test)]
 async fn checkpoint_and_sync(pool: &SqlitePool, path: &Path) -> anyhow::Result<()> {
     xcss::sqlite::checkpoint(pool)
         .await
-        .context("checkpoint initialized xscs schema")?;
+        .context("checkpoint initialized handy-desk-server schema")?;
     sync_file_and_parent(path)
 }
 
@@ -189,7 +189,7 @@ pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
 pub async fn validate_pool(pool: &SqlitePool) -> anyhow::Result<()> {
     xcss::sqlite::require_pool_current_schema(pool, &current_schema_identity())
         .await
-        .context("database is not the exact current xscs schema")?;
+        .context("database is not the exact current handy-desk-server schema")?;
     xcss::platform_db::require_current_platform_metadata(pool, "server-control-plane").await?;
     Ok(())
 }
@@ -199,7 +199,7 @@ pub async fn is_current(pool: &SqlitePool) -> bool {
         Ok(()) => true,
         Err(error) => {
             tracing::warn!(
-                event = "xscs.readiness.schema_check_failed",
+                event = "management.readiness.schema_check_failed",
                 error = ?error,
                 "database readiness check failed"
             );
@@ -257,7 +257,7 @@ fn validate_read_only(path: &Path) -> anyhow::Result<()> {
                 .busy_timeout(Duration::from_secs(2)),
         )
         .await
-        .context("open private xscs schema-validation snapshot")?;
+        .context("open private handy-desk-server schema-validation snapshot")?;
         let result = async {
             xcss::sqlite::apply_connection_limits(&mut connection, connection_limits()).await?;
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -270,14 +270,14 @@ fn validate_read_only(path: &Path) -> anyhow::Result<()> {
                 .await?;
             xcss::sqlite::require_current_schema(&mut connection, &current_schema_identity())
                 .await
-                .context("database is not the exact current xscs schema")?;
+                .context("database is not the exact current handy-desk-server schema")?;
             Ok::<_, anyhow::Error>(())
         }
         .await;
         // The private snapshot must outlive the native SQLite worker on every exit.
         let closed = connection.close().await;
         result?;
-        closed.context("close private xscs validation connection")
+        closed.context("close private handy-desk-server validation connection")
     })
 }
 

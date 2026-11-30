@@ -1,4 +1,4 @@
-XSCC GPUI Linux foreground preview
+Handy Desk GPUI Linux foreground preview
 
 Extract the entire archive, then run ./launch.sh from a logged-in Linux x86_64
 Wayland desktop. Do not run as root. This archive does not install a system
@@ -16,7 +16,7 @@ Runtime prerequisites include a compatible Wayland compositor, the session D-Bus
 xdg-desktop-portal with your compositor's RemoteDesktop/ScreenCast backend,
 PipeWire plus its GStreamer plugin, a PulseAudio-compatible audio server (including
 pipewire-pulse), GTK3/GLib, libpulse, libxkbcommon, Fontconfig, and the dynamically
-linked libraries required by this build. Use ldd ./xscc-desktop to identify
+linked libraries required by this build. Use ldd ./handy-desk to identify
 missing shared libraries. For host-only dependencies, use ldd
 ./sunshine/sunshine. Keep the entire sunshine directory beside the executable.
 

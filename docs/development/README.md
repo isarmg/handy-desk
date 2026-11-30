@@ -7,9 +7,9 @@
 管理库检查从仓库根目录运行：
 
 ```sh
-cargo fmt -p device-management -p xscc-native-management -- --check
-cargo clippy --locked -p device-management -p xscc-native-management --all-targets -- -D warnings
-cargo test --locked -p device-management -p xscc-native-management
+cargo fmt -p device-management -p native-management -- --check
+cargo clippy --locked -p device-management -p native-management --all-targets -- -D warnings
+cargo test --locked -p device-management -p native-management
 ```
 
 `server/crates/protocol` 是原生应用和服务端使用的设备协议源码。服务端与网页的开发命令见 [服务端验证](../../server/docs/development.md)。
@@ -27,8 +27,8 @@ Linux DRM 光标 IPC 的每条 `DrmCursor` 消息必须明确携带布尔字段 
 ## GPUI 产品构建
 
 ```sh
-cargo run --locked -p xscc-desktop
-cargo run --locked -p xscc-desktop -- --host
+cargo run --locked -p desktop-app
+cargo run --locked -p desktop-app -- --host
 ```
 
 移动应用在 `apps/mobile` 构建，安装包需要对应平台的打包和验证流程。见 [移动维护说明](../platforms/mobile.md)。

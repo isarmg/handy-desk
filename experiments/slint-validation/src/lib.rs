@@ -53,7 +53,7 @@ impl Options {
         while let Some(key) = arguments.next() {
             if key == "--help" {
                 println!(
-                    "xscc-slint-validation [--renderer wgpu|software] [--width N] [--height N] [--fps N] [--seconds 1..600] [--ivf VP9.ivf] [--state-dir /absolute/private/path] [--report new.json] [--snapshot new.png]"
+                    "slint-validation [--renderer wgpu|software] [--width N] [--height N] [--fps N] [--seconds 1..600] [--ivf VP9.ivf] [--state-dir /absolute/private/path] [--report new.json] [--snapshot new.png]"
                 );
                 std::process::exit(0);
             }
@@ -348,7 +348,7 @@ fn run_probe(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     let report = serde_json::json!({
         "schema": 1, "framework": "slint", "slint": "1.18.1", "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
-        "renderer": options.renderer, "source": if options.ivf.is_some() { "xscc-vp9-software-decoder" } else { "synthetic-cpu-rgba" },
+        "renderer": options.renderer, "source": if options.ivf.is_some() { "vp9-software-decoder" } else { "synthetic-cpu-rgba" },
         "requested_size": [options.width, options.height], "requested_fps": options.fps,
         "elapsed_seconds": elapsed, "source_frames": source_stats.produced,
         "mailbox_replacements": source_stats.replaced,

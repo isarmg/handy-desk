@@ -1,13 +1,16 @@
 #[test]
 fn embedded_foundation_is_bound_to_the_product_source() {
-    assert_eq!(env!("XCSS_REVISION"), env!("XSCS_SOURCE_REVISION"));
+    assert_eq!(
+        env!("XCSS_REVISION"),
+        env!("HANDY_DESK_SERVER_SOURCE_REVISION")
+    );
     let lockfile = include_str!("../../../Cargo.lock");
     let packages = lockfile
         .split("[[package]]")
         .filter(|package| {
             package
                 .lines()
-                .any(|line| line.trim() == r#"name = "xscs-foundation""#)
+                .any(|line| line.trim() == r#"name = "server-foundation""#)
         })
         .collect::<Vec<_>>();
     assert_eq!(packages.len(), 1);

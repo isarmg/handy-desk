@@ -156,7 +156,7 @@ mod tests {
                 .unwrap()
                 .to_str()
                 .unwrap()
-                .starts_with("admin-example-product-session=")
+                .starts_with("example-product-admin-session=")
         );
         assert!(HyperAdministratorRouter::owns_path(
             crate::contracts::ADMIN_LOGOUT_PATH

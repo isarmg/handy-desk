@@ -15,7 +15,7 @@ import release_sbom
 
 MANIFEST = 'share/package.json'
 CHECKSUM = 'share/package.sha256'
-PRODUCTS = {'xsoc', 'xscc', 'xcoc', 'xszc', 'xssc', 'xssi', 'taken-my'}
+PRODUCTS = {'xsoc', 'handy-desk', 'xcoc', 'xszc', 'xssc', 'xssi', 'taken-my'}
 
 
 def bounded(path, maximum):

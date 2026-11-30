@@ -1,4 +1,4 @@
-pub use xscc_native_ui::remote_image::remote_image;
+pub use native_ui::remote_image::remote_image;
 
 #[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 mod tests {

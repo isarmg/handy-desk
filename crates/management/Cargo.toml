@@ -21,7 +21,7 @@ tokio = { version = "~1.53.2", features = ["macros", "rt", "sync", "time", "net"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 url = "2"
 zeroize = "1.9.1"
-xscs-protocol = { path = "../../server/crates/protocol", default-features = false }
+device-management-protocol = { path = "../../server/crates/protocol", default-features = false }
 
 [dev-dependencies]
 uuid = { version = "1", features = ["v4"] }

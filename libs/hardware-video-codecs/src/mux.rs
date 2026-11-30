@@ -186,7 +186,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path =
-            std::env::temp_dir().join(format!("xscc-mux-{}-{stamp}.mp4", std::process::id()));
+            std::env::temp_dir().join(format!("capture-mux-{}-{stamp}.mp4", std::process::id()));
         let mut muxer = Muxer::new(MuxContext {
             filename: path.to_str().unwrap().to_owned(),
             width: 1280,

@@ -18,9 +18,10 @@ def require(condition, message):
 
 class AdapterContract(unittest.TestCase):
     def test_retained_files_match_product_database_and_secrets(self):
-        self.assertEqual(adapter.RETAINED_FILES, ('state/xscs.sqlite3', 'state/secrets.json'))
+        self.assertEqual(adapter.RETAINED_FILES, ('state/management.sqlite3', 'state/secrets.json'))
         source = Path(__file__).resolve().parents[1] / 'crates/server/src'
-        self.assertIn('data_dir.join("xscs.sqlite3")', (source / 'config.rs').read_text())
+        self.assertIn('.join(crate::database_definition::DATABASE_FILE)', (source / 'config.rs').read_text())
+        self.assertIn('DATABASE_FILE: &str = "management.sqlite3"', (source / 'database_definition.rs').read_text())
         self.assertIn('data_file("secrets.json")', (source / 'installation_definition.rs').read_text())
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

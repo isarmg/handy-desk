@@ -10,7 +10,7 @@ import sys
 def check(binary):
     result = subprocess.run([str(binary), '--build-capabilities'], capture_output=True,
                             text=True, timeout=15, check=False)
-    if result.returncode != 0 or result.stdout.strip() != 'XSCC_MANAGED_SUNSHINE_V1=1':
+    if result.returncode != 0 or result.stdout.strip() != 'MANAGED_SUNSHINE_V1=1':
         raise ValueError('Expected a desktop binary with the managed Sunshine host: '
                          f'{result.stdout!r} {result.stderr!r}')
     return {'mode': 'managed', 'streaming_backend': 'sunshine', 'distribution': 'managed beta candidate'}

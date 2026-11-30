@@ -2,7 +2,7 @@
 
 ## 统一桌面应用
 
-安装 XSCC 后，从开始菜单进入控制端。要让当前电脑被访问，打开「被控设置」并批准
+安装 Handy Desk 后，从开始菜单进入控制端。要让当前电脑被访问，打开「被控设置」并批准
 Windows 管理员提示。两个模式各自保存设备凭据，可使用同一账号登录。被控设置支持
 逗号分隔的多个域名或 IP。控制端依次尝试这些地址，也可输入 IP 或域名直连授权设备。
 
@@ -20,12 +20,12 @@ Windows 管理员提示。两个模式各自保存设备凭据，可使用同一
 
 The `GPUI Windows beta candidates` workflow builds `apps/desktop` for
 `x86_64-pc-windows-msvc` with `native-host-vram` and packages
-`xscc-desktop.exe` with its embedded `sunshine/sunshine.exe` host process.
+`handy-desk.exe` with its embedded `sunshine/sunshine.exe` host process.
 The desktop application includes the controller and host settings.
 Native controller libraries use the root vcpkg manifest and pinned revision.
 The vendored Sunshine build includes its required Windows capture shaders and
 the installer scopes firewall rules to the two programs. Across routed networks,
-use the configured XSCC direct TCP port (default 21118) and the Sunshine ports
+use the configured Handy Desk direct TCP port (default 21118) and the Sunshine ports
 TCP 47984 and 48010 plus UDP 47998–48000. Codec availability depends on the device.
 
 The presentation path transfers ownership of decoded packed BGRA8 pixels to
@@ -107,11 +107,11 @@ silent version switching or removal of `--locked`.
 Both installers and archives include the application's unchanged `LICENCE`,
 `THIRD_PARTY_NOTICES.txt` and the full upstream `GPUI-LICENSE-APACHE.txt` from
 the vendored GPUI source originating at Zed commit
-`28d0a3547f16b9609b301b48ab363bfca649c864`. XSCC maintains it independently in
+`28d0a3547f16b9609b301b48ab363bfca649c864`. Handy Desk maintains it independently in
 `vendor/gpui`; application dependencies resolve to local paths. The experimental
 Windows surface implementation does not change the production CPU-backed decoder
 frame path. The notice identifies
-the adapted text-input example and XSCC's changes. These notices do not assert
+the adapted text-input example and Handy Desk's changes. These notices do not assert
 that all dependencies use one license; broader dependency review remains a gate.
 The desktop build explicitly tests `management::host_tests` in addition to native
 GPUI and IPC authorization tests. With hardware codec support enabled, CI also
@@ -125,7 +125,7 @@ timeout; an empty capability list is valid and is not evidence of real GPU suppo
 The pinned GPUI platform embeds the single application manifest, including DPI,
 heap, compatibility and common-controls settings. The application build script
 must not embed a second MANIFEST#1 resource. After linking, the Windows release
-workflow adds the top-level `XSCC.Application.Desktop` identity and retains
+workflow adds the top-level `HandyDesk.Application.Desktop` identity and retains
 `asInvoker` for the controller launch. Opening host settings from the app uses
 the Windows administrator approval dialog. The SDK manifest tool verifies the
 result before CLI checks and packaging.
@@ -144,8 +144,8 @@ library is available; actual clean Windows 11 startup remains a release gate.
 ## Installer behavior / 安装行为
 
 The installer checks x86_64 architecture and Windows build 22000 or newer. It
-requires administrator approval, installs to `%ProgramFiles%\XSCC`, and registers
-the dedicated `XSCC Host` LocalSystem service. The Start menu shortcut opens the
+requires administrator approval, installs to `%ProgramFiles%\Handy Desk`, and registers
+the dedicated `Handy Desk Host` LocalSystem service. The Start menu shortcut opens the
 controller with standard user permissions. Host settings use the installed
 service after Windows grants administrator approval.
 
@@ -186,7 +186,7 @@ revisions. This workflow does not automate publication or create placeholders.
 ## Existing paths / 现有路径
 
 The Cargo binary target and installed executable both use the name
-`xscc-desktop`. Packaging records the candidate version and source SHA in
+`handy-desk`. Packaging records the candidate version and source SHA in
 `build-info.json`.
 
 ## Virtual display driver / 虚拟显示器驱动
@@ -218,7 +218,7 @@ virtual monitor can be removed, retaining the rule that protects the only displa
 
 Configuration is written atomically to protected `mtt_vdd/config`; a failed change
 restores the prior configuration and device state and reports failures. Existing VDD
-devices/configuration owned outside XSCC are not taken over. Normal device restart
+devices/configuration owned outside Handy Desk are not taken over. Normal device restart
 is used rather than the upstream pipe reload operation. Uninstall removes only the
 known bundled files and preserves owned configuration and the registered shared driver.
 Build, signature and configuration tests do not establish physical GPU compatibility,

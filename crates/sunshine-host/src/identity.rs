@@ -1,4 +1,4 @@
-//! Automatically generated leaf identities for the authenticated XSCC enrollment flow.
+//! Automatically generated leaf identities for the authenticated Handy Desk enrollment flow.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
@@ -14,11 +14,11 @@ const MAX_PEM_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Could not generate an XSCC device certificate")]
+    #[error("Could not generate an Handy Desk device certificate")]
     Generate(#[from] rcgen::Error),
-    #[error("Invalid XSCC device certificate or private key")]
+    #[error("Invalid Handy Desk device certificate or private key")]
     Pem,
-    #[error("XSCC device certificate does not match its private key")]
+    #[error("Handy Desk device certificate does not match its private key")]
     Key(#[from] rustls::Error),
 }
 

@@ -22,7 +22,7 @@ class PrivacyTests(unittest.TestCase):
                 privacy.check_high_refresh_api(methods - {missing})
 
     def test_playback_jni_requires_every_registered_entry(self):
-        bridge = "Lorg/xscc/gpui/AndroidPlaybackAudio;"
+        bridge = "Lorg/sarmg/nativeclient/AndroidPlaybackAudio;"
         members = {
             (bridge, "<init>", "(Landroid/content/Context;J)V"),
             (bridge, "activate", "()Z"),
@@ -71,7 +71,7 @@ class PrivacyTests(unittest.TestCase):
         real = (owner, "<init>", "(Lcom/google/androidgamesdk/gametextinput/InputConnection;)V")
         with self.assertRaisesRegex(ValueError, "members removed"):
             privacy.check_game_abi({owner}, {real}, {owner}, set())
-        bridge = "Lorg/xscc/gpui/AndroidImeBridge;"
+        bridge = "Lorg/sarmg/nativeclient/AndroidImeBridge;"
         classes = {bridge, bridge[:-1] + "$ImeSurfaceView;", bridge[:-1] + "$SessionConnection;"}
         members = {
             (bridge, "configureIme", "(JIIILjava/lang/String;IIIIZ)V"),

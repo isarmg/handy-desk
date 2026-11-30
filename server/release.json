@@ -1,6 +1,6 @@
 {
-  "manifest_format": "xscs-release-v1",
-  "application": "xscs",
+  "manifest_format": "handy-desk-server-release-v1",
+  "application": "handy-desk-server",
   "version": "4.0.0",
   "api_prefix": "/api/v1",
   "schema_revision": 6,

@@ -5,17 +5,17 @@ use crate::{
     error::{AppError, AppResult},
     model::{DeviceView, validate_instance_name},
 };
+use device_management_protocol::{
+    AUTHORIZATION_CODE_LENGTH, Backend, Binding, Capabilities, DiagnosticSnapshot,
+    is_valid_authorization_code,
+};
 use rand::TryRng;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
-use xscs_protocol::{
-    AUTHORIZATION_CODE_LENGTH, Backend, Binding, Capabilities, DiagnosticSnapshot,
-    is_valid_authorization_code,
-};
-pub const SCHEMA: &str = "xscs";
+pub const SCHEMA: &str = "handy-desk-server";
 pub use crate::database_schema::open_existing;
 #[cfg(test)]
 pub use crate::database_schema::{initialize_empty, open_or_initialize};
@@ -69,7 +69,7 @@ impl Device {
             .into_iter()
             .flatten()
         {
-            if json.len() > xscs_protocol::MAX_REPORT_BYTES {
+            if json.len() > device_management_protocol::MAX_REPORT_BYTES {
                 return Err(AppError::Internal(anyhow::anyhow!(
                     "stored Client JSON exceeds byte boundary"
                 )));
@@ -214,7 +214,7 @@ pub async fn create_device(
     pool: &SqlitePool,
     secrets: &SecretBox,
     name: &str,
-    role: xscs_protocol::InstanceRole,
+    role: device_management_protocol::InstanceRole,
     actor: &str,
 ) -> AppResult<EnrollmentTicket> {
     create_device_with_backend(pool, secrets, name, role, Backend::Rustdesk, actor).await
@@ -224,7 +224,7 @@ pub async fn create_device_with_backend(
     pool: &SqlitePool,
     secrets: &SecretBox,
     name: &str,
-    role: xscs_protocol::InstanceRole,
+    role: device_management_protocol::InstanceRole,
     backend: Backend,
     actor: &str,
 ) -> AppResult<EnrollmentTicket> {
@@ -377,7 +377,7 @@ async fn retire_operations_for_invalidation(
 pub async fn resolve_pairing(
     pool: &SqlitePool,
     token: &str,
-) -> AppResult<xscs_protocol::PairingResponse> {
+) -> AppResult<device_management_protocol::PairingResponse> {
     validate_authorization_code(token).map_err(|_| AppError::Unauthorized)?;
     let id: Option<String> = sqlx::query_scalar(
         "SELECT device_id FROM devices WHERE enrollment_hash=? AND installation_id IS NULL AND revoked_at_micros IS NULL \
@@ -386,7 +386,7 @@ pub async fn resolve_pairing(
         .bind(token_hash(token).as_slice()).fetch_optional(pool).await?;
     let id = id.ok_or(AppError::Unauthorized)?;
     let device = get_device(pool, &id).await?;
-    Ok(xscs_protocol::PairingResponse {
+    Ok(device_management_protocol::PairingResponse {
         manager_id: manager_id(pool).await?,
         device_id: uuid::Uuid::parse_str(&id).map_err(|error| AppError::Internal(error.into()))?,
         role: crate::access::role(&device)?,

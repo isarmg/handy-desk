@@ -12,7 +12,7 @@ mod client;
     any(target_os = "windows", target_os = "linux", target_os = "macos"),
     feature = "live-session"
 ))]
-use xscc_native_ui::dashboard;
+use native_ui::dashboard;
 #[cfg(any(
     all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
@@ -27,7 +27,7 @@ mod options;
     any(target_os = "windows", target_os = "linux", target_os = "macos"),
     feature = "live-session"
 ))]
-use xscc_native_ui::presentation;
+use native_ui::presentation;
 #[cfg(all(
     any(target_os = "windows", target_os = "linux", target_os = "macos"),
     feature = "live-session"
@@ -37,12 +37,12 @@ mod remote_video;
     any(target_os = "windows", target_os = "linux", target_os = "macos"),
     feature = "live-session"
 ))]
-use xscc_native_ui::text_field;
+use native_ui::text_field;
 #[cfg(all(
     any(target_os = "windows", target_os = "linux", target_os = "macos"),
     feature = "live-session"
 ))]
-use xscc_native_ui::theme;
+use native_ui::theme;
 mod virtual_display_cli;
 #[cfg(any(
     all(
@@ -64,6 +64,7 @@ use gpui::{
     Point, Render, RenderImage, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div,
     img, prelude::*, px, rgb, size,
 };
+use native_management::manager::NativeManager;
 use protobuf::Message as _;
 use std::{
     cell::Cell,
@@ -73,7 +74,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-use xscc_native_management::manager::NativeManager;
 
 const REVISION: &str = "28d0a3547f16b9609b301b48ab363bfca649c864";
 
@@ -210,7 +210,7 @@ impl Render for Probe {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, _| view.key(&event.keystroke, true)))
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, _| view.key(&event.keystroke, false)))
-            .child(if self.diagnostic { "GPUI diagnostics · local input observation" } else { "XSCC GPUI · development preview" })
+            .child(if self.diagnostic { "GPUI diagnostics · local input observation" } else { "Handy Desk GPUI · development preview" })
             .child(summary).child(native)
             .children(peers)
             .child(div().id("video").relative().w_full().flex_1().min_h(px(200.0)).bg(rgb(0))
@@ -227,7 +227,7 @@ impl Render for Probe {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--build-capabilities") {
         println!(
-            "XSCC_MANAGED_SUNSHINE_V1={}",
+            "MANAGED_SUNSHINE_V1={}",
             u8::from(cfg!(all(
                 any(
                     target_os = "windows",
@@ -272,7 +272,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )))]
         {
             let _ = command;
-            return Err("Virtual display management requires a supported XSCC Host build".into());
+            return Err(
+                "Virtual display management requires a supported Handy Desk Host build".into(),
+            );
         }
     }
     #[cfg(all(
@@ -389,7 +391,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "schema": 1, "framework": "gpui", "revision": REVISION, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "renderer": "platform-gpu", "mode": if options.diagnostic { "diagnostic" } else { "preview" },
-        "source": if !options.diagnostic { "none" } else if options.ivf.is_some() { "xscc-vp9-software-decoder" } else { "synthetic-cpu-rgba" },
+        "source": if !options.diagnostic { "none" } else if options.ivf.is_some() { "vp9-software-decoder" } else { "synthetic-cpu-rgba" },
         "requested_size": [options.width, options.height], "requested_fps": options.fps,
         "elapsed_seconds": elapsed, "source_frames": frames.produced, "mailbox_replacements": frames.replaced,
         "submitted_frames": stats.submitted, "submitted_fps": stats.submitted as f64 / elapsed,

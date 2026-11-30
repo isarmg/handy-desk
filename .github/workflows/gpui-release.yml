@@ -39,7 +39,7 @@ jobs:
           prerelease=false
           latest=true
           if [[ "$RELEASE_TAG" == *-beta.* ]]; then prerelease=true; latest=false; fi
-          gh release create "$RELEASE_TAG" --verify-tag --draft "--prerelease=$prerelease" --title "XSCC ${RELEASE_TAG#gpui-v}" --notes-file "$notes"
+          gh release create "$RELEASE_TAG" --verify-tag --draft "--prerelease=$prerelease" --title "Handy Desk ${RELEASE_TAG#gpui-v}" --notes-file "$notes"
           gh release upload "$RELEASE_TAG" release-assets/*
           python3 - <<'PY'
           import json, pathlib, subprocess, os

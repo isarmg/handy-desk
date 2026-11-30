@@ -10,7 +10,7 @@ use device_management::{
     host::{HostError, RustDeskHost},
     protocol::{Backend, DiagnosticSnapshot, ExecutionMode, HostAddress, IntegrationState},
 };
-use xscc_native_management::{
+use native_management::{
     manager::{NativeHost, NativeManager},
     private_fs::PrivateDirectory,
 };
@@ -32,8 +32,8 @@ impl RustDeskHost for Host {
 }
 #[async_trait]
 impl NativeHost for Host {
-    fn identity(&self) -> xscc_native_management::identity::ApplicationIdentity {
-        xscc_native_management::identity::ApplicationIdentity { backend: device_management::protocol::Backend::Rustdesk, role: device_management::protocol::InstanceRole::Controller }
+    fn identity(&self) -> native_management::identity::ApplicationIdentity {
+        native_management::identity::ApplicationIdentity { backend: device_management::protocol::Backend::Rustdesk, role: device_management::protocol::InstanceRole::Controller }
     }
     async fn addresses(&self, _: &[HostAddress]) -> Vec<HostAddress> {
         Vec::new()
@@ -46,7 +46,7 @@ pub(crate) fn start_runtime(directory: String) -> ResultType<()> {
     let result = STARTED.get_or_init(|| {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
-            .name("xscc-management".into())
+            .name("management-owner".into())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -63,7 +63,7 @@ pub(crate) fn start_runtime(directory: String) -> ResultType<()> {
                     let opened = tokio::task::spawn_blocking(
                         move || -> Result<Arc<NativeManager>, String> {
                             let directory =
-                                PrivateDirectory::create(&PathBuf::from(directory), "xscc-managed")
+                                PrivateDirectory::create(&PathBuf::from(directory), "handy-desk-management")
                                     .map_err(|error| {
                                         format!("protected storage directory: {error}")
                                     })?;

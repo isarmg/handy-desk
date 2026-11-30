@@ -1,6 +1,6 @@
-# XSCS server foundation
+# Handy Desk Server server foundation
 
-This crate is maintained within the XSCS repository. The initial implementation
+This crate is maintained within the Handy Desk Server repository. The initial implementation
 was copied from the Linux server support crate at
 https://github.com/isarmg/xcss/commit/d9f6f2a900d85eac0bb8c53575ccd4ca09890514.
 That URL records history; builds, tests and packages use only these tracked files.
@@ -10,10 +10,9 @@ Rust library and its build script, SQL schemas, and fixtures included by the
 library's existing tests. No standalone upstream services, web applications,
 release scripts or CI jobs are imported.
 
-The library keeps the xcss Rust API name for compatibility with existing XSCS
-call sites and generated embedded-asset code. Its Cargo package is the private
-xscs-foundation package, resolved through this repository's workspace path.
-Release provenance is the XSCS source commit, rather than an upstream checkout.
+The xcss API name identifies the imported API and its generated embedded-asset code. Its Cargo package is the private
+server-foundation package, resolved through this repository's workspace path.
+Release provenance is the Handy Desk Server source commit, rather than an upstream checkout.
 
 The product schema composer and server-control-plane profile are also retained
 for offline database-schema maintenance. Its generated SQL header remains

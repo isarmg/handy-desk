@@ -1,5 +1,5 @@
 [package]
-name = "xscs-protocol"
+name = "device-management-protocol"
 version = "4.0.0"
 edition.workspace = true
 rust-version.workspace = true

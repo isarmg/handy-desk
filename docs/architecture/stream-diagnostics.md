@@ -1,7 +1,7 @@
 # Stream diagnostics
 
 Check the session type before reading the numbers. This runbook covers
-**Sunshine / Moonlight** when an XSCC controller connects to an XSCC desktop host.
+**Sunshine / Moonlight** when an Handy Desk controller connects to an Handy Desk desktop host.
 The [native TCP/UDP transport](tcp-udp-session-transport.md) is a separate path
 used by One-KVM native sessions and explicit LAN diagnostics.
 
@@ -27,7 +27,7 @@ diagnostic build; it does not establish which backend produced a log entry.
 | Displayed motion and missed frames | Record platform presentation intervals and check unique visible frames against source frame numbers. Compositor events can repeat the same image; count duplicate or skipped source frames separately. |
 
 Debug-assertion builds emit the common `session_pipeline` sample except on iOS.
-On Android the tag can be read with `adb logcat -v epoch -s XSCC-GPUI:I` on an
+On Android the tag can be read with `adb logcat -v epoch -s NativeClient:I` on an
 authorized test device. The current Moonlight path does not populate RTT or use
 the legacy Android direct decoder-to-Surface submission counter. Record
 unavailable metrics as unavailable, not zero. Use host logs for start/stop and

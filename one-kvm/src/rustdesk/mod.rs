@@ -64,7 +64,7 @@ pub struct RustDeskService {
     rendezvous_handle: Arc<RwLock<Option<JoinHandle<()>>>>,
     tcp_listener_handle: Arc<RwLock<Option<Vec<JoinHandle<()>>>>>,
     listener_start_lock: Arc<tokio::sync::Mutex<()>>,
-    udp_listener: RwLock<Option<xscc_session_transport::host::HostListener>>,
+    udp_listener: RwLock<Option<session_transport::host::HostListener>>,
     listen_port: Arc<RwLock<u16>>,
     connection_manager: Arc<ConnectionManager>,
     video_manager: Arc<VideoStreamManager>,
@@ -395,7 +395,7 @@ impl RustDeskService {
             Err(error) => return Err(error),
         };
 
-        let udp_listener = xscc_session_transport::host::bind(listen_port)?;
+        let udp_listener = session_transport::host::bind(listen_port)?;
         let registration = udp_listener.registration();
         *self.udp_listener.write() = Some(udp_listener);
 

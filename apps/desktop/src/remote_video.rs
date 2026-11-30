@@ -1,7 +1,7 @@
 mod media_controls;
 pub use media_controls::MediaRequest;
 
-use xscc_native_ui::remote_image;
+use native_ui::remote_image;
 
 use crate::{input, presentation::VideoPresentation};
 use base::message_proto::Message;

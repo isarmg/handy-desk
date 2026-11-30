@@ -248,7 +248,7 @@ pub fn run() -> Result<()> {
             .iter()
             .any(|s| !["--warp", "--hardware", "--debug"].contains(&s.as_str()))
     {
-        bail!("Usage: xscc-windows-texture-bridge (--warp | --hardware) [--debug]");
+        bail!("Usage: windows-texture-bridge (--warp | --hardware) [--debug]");
     }
     let adapter = if hardware {
         let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };

@@ -66,7 +66,12 @@ impl ServeConfig {
         )?;
         let settings = loaded.value;
         let data_dir = settings.data_dir;
-        let database_url = format!("sqlite://{}", data_dir.join("xscs.sqlite3").display());
+        let database_url = format!(
+            "sqlite://{}",
+            data_dir
+                .join(crate::database_definition::DATABASE_FILE)
+                .display()
+        );
         let bind = settings.bind;
         let production = !settings.development;
         let static_dir = settings.development_web_dir.map(PathBuf::from);
@@ -96,27 +101,27 @@ use crate::config_definition::validate_intrinsic;
 
 const ENVIRONMENT: &[EnvMapping<'static>] = &[
     EnvMapping {
-        variable: "XSCS_DATA_DIR",
+        variable: "HANDY_DESK_SERVER_DATA_DIR",
         path: "/data_dir",
         kind: EnvValueKind::String,
     },
     EnvMapping {
-        variable: "XSCS_BIND",
+        variable: "HANDY_DESK_SERVER_BIND",
         path: "/bind",
         kind: EnvValueKind::String,
     },
     EnvMapping {
-        variable: "XSCS_DEVELOPMENT",
+        variable: "HANDY_DESK_SERVER_DEVELOPMENT",
         path: "/development",
         kind: EnvValueKind::Boolean,
     },
     EnvMapping {
-        variable: "XSCS_LOG_LEVEL",
+        variable: "HANDY_DESK_SERVER_LOG_LEVEL",
         path: "/log_level",
         kind: EnvValueKind::String,
     },
     EnvMapping {
-        variable: "XSCS_DEV_WEB_DIR",
+        variable: "HANDY_DESK_SERVER_DEV_WEB_DIR",
         path: "/development_web_dir",
         kind: EnvValueKind::String,
     },
@@ -321,7 +326,7 @@ mod deployment_defaults_tests {
         assert!(!Settings::default().development);
         assert_eq!(
             Settings::default().data_dir,
-            PathBuf::from("/opt/isarmg/xscs/state")
+            PathBuf::from("/opt/isarmg/handy-desk-server/state")
         );
         let mut json = serde_json::to_value(Settings::default()).unwrap();
         json["production"] = serde_json::json!(true);
@@ -361,7 +366,7 @@ mod deployment_defaults_tests {
         assert!(
             ENVIRONMENT
                 .iter()
-                .all(|mapping| mapping.variable.starts_with("XSCS_"))
+                .all(|mapping| mapping.variable.starts_with("HANDY_DESK_SERVER_"))
         );
         assert!(
             !ENVIRONMENT

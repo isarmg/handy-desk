@@ -237,7 +237,7 @@ impl EnrollmentClient {
         };
         let response = self
             .http
-            .post(self.server.endpoint("/xscc/v4/account/enroll"))
+            .post(self.server.endpoint("/device-management/v4/account/enroll"))
             .json(&AccountEnrollment {
                 username,
                 password,
@@ -640,7 +640,7 @@ mod tests {
             let server = ServerOrigin::parse(&format!("http://{host}:18104")).unwrap();
             assert_eq!(
                 server.connection_url().as_str(),
-                format!("ws://{host}:18104/xscc/v4/connect")
+                format!("ws://{host}:18104/device-management/v4/connect")
             );
         }
         let server = ServerOrigin::parse("https://EXAMPLE.com:443").unwrap();
@@ -653,7 +653,7 @@ mod tests {
         );
         assert_eq!(
             server.connection_url().as_str(),
-            "wss://example.com/xscc/v4/connect"
+            "wss://example.com/device-management/v4/connect"
         );
     }
 
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(server.as_str(), "http://192.168.31.245:18104/");
         assert_eq!(
             server.connection_url().as_str(),
-            "ws://192.168.31.245:18104/xscc/v4/connect"
+            "ws://192.168.31.245:18104/device-management/v4/connect"
         );
         // Build the real enrollment client/request without depending on a
         // particular LAN interface being present on the test runner.
@@ -763,7 +763,7 @@ mod tests {
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert!(line.starts_with("POST /xscc/v4/account/enroll "));
+            assert!(line.starts_with("POST /device-management/v4/account/enroll "));
             let mut length = 0;
             loop {
                 line.clear();

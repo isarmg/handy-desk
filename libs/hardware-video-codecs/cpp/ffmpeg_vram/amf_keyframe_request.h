@@ -1,5 +1,5 @@
-#ifndef XSCC_AMF_KEYFRAME_REQUEST_H
-#define XSCC_AMF_KEYFRAME_REQUEST_H
+#ifndef AMF_KEYFRAME_REQUEST_H
+#define AMF_KEYFRAME_REQUEST_H
 
 // Accessed only by the video encoder's owner thread. Repeated refreshes coalesce;
 // a failed/EAGAIN submission must retain the request for the next input.

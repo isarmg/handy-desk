@@ -23,7 +23,7 @@ tokio = { version = "~1.53.2", features = ["rt", "sync", "time", "macros"] }
 uuid = { version = "1.27.0", features = ["v4", "serde"] }
 zeroize = "1.9.1"
 device-management = { path = "../../../crates/management" }
-xscc-native-management = { path = "../../../crates/native-management" }
+native-management = { path = "../../../crates/native-management" }
 
 [dev-dependencies]
 axum = { version = "0.8.9", features = ["ws"] }

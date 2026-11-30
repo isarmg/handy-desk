@@ -152,7 +152,7 @@ pub enum ConnectionMode {
 pub struct Connection {
     managed: Option<Arc<one_kvm_management::ManagedKvm>>,
     managed_permit: Option<one_kvm_management::SessionPermit>,
-    media_registration: Option<xscc_session_transport::host::Registration>,
+    media_registration: Option<session_transport::host::Registration>,
     /// Connection ID
     id: u32,
     /// Our device ID (RustDesk ID)
@@ -296,7 +296,7 @@ impl Connection {
         stream: TcpStream,
         peer_addr: SocketAddr,
     ) -> anyhow::Result<()> {
-        use xscc_session_transport::SessionTransport;
+        use session_transport::SessionTransport;
         stream.set_nodelay(true)?;
         *self.state.write() = ConnectionState::Handshaking;
         let manager = self
@@ -409,7 +409,7 @@ impl Connection {
         audio_streaming: &mut bool,
     ) -> anyhow::Result<()> {
         if !self.managed_authorized() {
-            anyhow::bail!("XSCS session authorization expired");
+            anyhow::bail!("Handy Desk Server session authorization expired");
         }
         let msg = decode_message(data)?;
 
@@ -1178,7 +1178,7 @@ impl ConnectionManager {
         &self,
         stream: TcpStream,
         peer_addr: SocketAddr,
-        registration: xscc_session_transport::host::Registration,
+        registration: session_transport::host::Registration,
     ) -> anyhow::Result<u32> {
         let mode = match self.config.read().mode {
             super::config::RustDeskMode::Id => ConnectionMode::Secure,
@@ -1203,7 +1203,7 @@ impl ConnectionManager {
         stream: TcpStream,
         peer_addr: SocketAddr,
         _mode: ConnectionMode,
-        registration: Option<xscc_session_transport::host::Registration>,
+        registration: Option<session_transport::host::Registration>,
     ) -> anyhow::Result<u32> {
         if self.connection_count() >= MAX_CONNECTIONS {
             anyhow::bail!("RustDesk connection limit ({MAX_CONNECTIONS}) reached");

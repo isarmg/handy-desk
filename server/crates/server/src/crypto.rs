@@ -123,11 +123,11 @@ impl SecretBox {
 
     pub fn session_key(
         &self,
-        controller: &xscs_protocol::Binding,
-        host: &xscs_protocol::Binding,
+        controller: &device_management_protocol::Binding,
+        host: &device_management_protocol::Binding,
         controller_credential: &[u8],
         host_credential: &[u8],
-    ) -> AppResult<xscs_protocol::SessionKey> {
+    ) -> AppResult<device_management_protocol::SessionKey> {
         let controller =
             serde_json::to_vec(controller).map_err(|e| AppError::Internal(e.into()))?;
         let host = serde_json::to_vec(host).map_err(|e| AppError::Internal(e.into()))?;
@@ -135,10 +135,9 @@ impl SecretBox {
             b"direct-session-pair",
             &[&controller, &host, controller_credential, host_credential],
         );
-        Ok(xscs_protocol::SessionKey::from_bytes(hmac_sha256(
-            &self.session_pair_key,
-            &context,
-        )))
+        Ok(device_management_protocol::SessionKey::from_bytes(
+            hmac_sha256(&self.session_pair_key, &context),
+        ))
     }
 }
 

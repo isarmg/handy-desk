@@ -1,23 +1,23 @@
 # Windows GPUI host lifecycle
 
 The Windows installer includes `native-host` support in its single executable,
-`Program Files\XSCC\xscc-desktop.exe`. It opens the controller by default. Select
+`Program Files\Handy Desk\handy-desk.exe`. It opens the controller by default. Select
 「被控设置」 or pass `--host` to configure the host with administrator approval.
 
 ## Service and configuration
 
-- `xscc-desktop.exe --install-service-only`: administrator-only, creates and starts the
-  automatic LocalSystem service `XSCC Host`. An existing service must refer to the
+- `handy-desk.exe --install-service-only`: administrator-only, creates and starts the
+  automatic LocalSystem service `Handy Desk Host`. An existing service must refer to the
   same installed executable and `--service` command. A conflict is an error, never
   silently replaced. The command returns nonzero on failure.
-- `xscc-desktop.exe --service`: Windows service dispatcher. Its existing native
+- `handy-desk.exe --service`: Windows service dispatcher. Its existing native
   session supervisor launches the same executable with `--server` as SYSTEM in
   the active Windows session. That process runs actual desktop capture, encoded
   transport, input, and the single management owner.
-- `xscc-desktop.exe --host`: GPUI host configuration, opened with administrator approval.
+- `handy-desk.exe --host`: GPUI host configuration, opened with administrator approval.
   It does not start a user-owned fallback manager or copy credentials into the
   interactive user's profile. If the service is absent/stopped, the UI reports it.
-- `xscc-desktop.exe --uninstall-service-only`: stops and deletes only a matching
+- `handy-desk.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
   configuration. The installer must not delete application files when this fails.
 
@@ -28,7 +28,7 @@ verification are unchanged. The host must run from its Program Files installatio
 Both service commands and the configuration window reject an untrusted location.
 
 The service owner stores its installation UUID, binding and credentials in the
-system account's Known Folder LocalAppData `xscc-managed` directory, with existing
+system account's Known Folder LocalAppData `handy-desk-management` directory, with existing
 private DACL enforcement. Uninstall keeps this directory; reinstall therefore
 keeps identity. There is no second user-profile host identity.
 

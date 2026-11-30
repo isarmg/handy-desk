@@ -1,15 +1,15 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$profile = if ($env:XSCC_RUST_PROFILE) { $env:XSCC_RUST_PROFILE } else { 'release' }
-$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
+$profile = if ($env:NATIVE_BUILD_PROFILE) { $env:NATIVE_BUILD_PROFILE } else { 'release' }
+$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/handy-desk.exe"
 if ((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') {
     throw 'Refusing to modify a signed or invalid-signature executable'
 }
 $mt = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/mt.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (-not $mt) { throw 'Windows SDK manifest tool was not found' }
-$manifest = Join-Path $env:RUNNER_TEMP 'xscc-desktop.manifest.xml'
-$verified = Join-Path $env:RUNNER_TEMP 'xscc-desktop.verified.manifest.xml'
+$manifest = Join-Path $env:RUNNER_TEMP 'handy-desk.manifest.xml'
+$verified = Join-Path $env:RUNNER_TEMP 'handy-desk.verified.manifest.xml'
 & $mt.FullName -nologo "-inputresource:$exe;#1" "-out:$manifest"
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the GPUI application manifest' }
 
@@ -53,7 +53,7 @@ $identities = $root.SelectNodes("./*[local-name()='assemblyIdentity' and namespa
 if ($identities.Count -ne 0) { throw 'Upstream application identity changed; review before replacing it' }
 $identity = $document.CreateElement('assemblyIdentity', 'urn:schemas-microsoft-com:asm.v1')
 $identity.SetAttribute('type', 'win32')
-$identity.SetAttribute('name', 'XSCC.Application.Desktop')
+$identity.SetAttribute('name', 'HandyDesk.Application.Desktop')
 $identity.SetAttribute('processorArchitecture', 'amd64')
 $identity.SetAttribute('version', ($versionParts -join '.'))
 # assemblyIdentity must be first, or immediately follow optional noInherit.
@@ -73,5 +73,5 @@ $actualShape = Get-ElementShape $actual.DocumentElement | ConvertTo-Json -Depth 
 if ($actualShape -cne $expectedShape) { throw 'Final manifest differs beyond the intended application identity' }
 & $mt.FullName -nologo -manifest $verified -validate_manifest
 if ($LASTEXITCODE -ne 0) { throw 'Final application manifest validation failed' }
-"Verified XSCC desktop manifest: asInvoker, identity $($identity.GetAttribute('name')) $($identity.GetAttribute('version')); GPUI DPI, heap, compatibility and common-controls declarations preserved." |
+"Verified Handy Desk desktop manifest: asInvoker, identity $($identity.GetAttribute('name')) $($identity.GetAttribute('version')); GPUI DPI, heap, compatibility and common-controls declarations preserved." |
     Add-Content $env:GITHUB_STEP_SUMMARY

@@ -20,6 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use device_management_protocol::MAX_MESSAGE_BYTES;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -30,7 +31,6 @@ use xcss::{
     admin_auth::AdministratorOriginMode, admin_core::AdministratorService,
     admin_sqlite::SqliteAdministratorStore,
 };
-use xscs_protocol::MAX_MESSAGE_BYTES;
 
 #[derive(Clone)]
 pub struct WorkerState {
@@ -144,6 +144,8 @@ impl Drop for CompactRegistration<'_> {
     }
 }
 
+const ADMIN_SESSION_NAMESPACE: &str = "management";
+
 pub fn router(
     state: WorkerState,
     runtime: xcss::server_runtime::RuntimeHandle,
@@ -157,18 +159,30 @@ pub fn router(
         .fallback(|| async { AppError::NotFound("Not Found".into()) });
     let platform = xcss::server_runtime::platform_router(
         runtime,
-        "xscs",
+        ADMIN_SESSION_NAMESPACE,
         state.administrator_origin_mode,
         Arc::clone(&state.administrator_service),
     )?;
     let client = Router::new()
-        .route("/xscc/v4/account/enroll", post(accounts::enroll))
-        .route(xscs_protocol::ENROLL_PATH, post(enroll))
-        .route(xscs_protocol::PAIRING_PATH, post(resolve_pairing))
-        .route(xscs_protocol::IDENTITY_PATH, get(client_identity))
-        .route(xscs_protocol::ACCESS_PATH, get(client_access))
-        .route(xscs_protocol::UNBIND_PATH, post(client_unbind))
-        .route(xscs_protocol::CONNECT_PATH, get(client_connect));
+        .route(
+            "/device-management/v4/account/enroll",
+            post(accounts::enroll),
+        )
+        .route(device_management_protocol::ENROLL_PATH, post(enroll))
+        .route(
+            device_management_protocol::PAIRING_PATH,
+            post(resolve_pairing),
+        )
+        .route(
+            device_management_protocol::IDENTITY_PATH,
+            get(client_identity),
+        )
+        .route(device_management_protocol::ACCESS_PATH, get(client_access))
+        .route(device_management_protocol::UNBIND_PATH, post(client_unbind))
+        .route(
+            device_management_protocol::CONNECT_PATH,
+            get(client_connect),
+        );
     Ok(Router::new()
         .nest(API_NAMESPACE, api)
         .merge(client)
@@ -176,9 +190,9 @@ pub fn router(
         .fallback(
             |State(state): State<WorkerState>, request: Request| async move {
                 let path = request.uri().path();
-                if path == xscs_protocol::CLIENT_NAMESPACE
+                if path == device_management_protocol::CLIENT_NAMESPACE
                     || path
-                        .strip_prefix(xscs_protocol::CLIENT_NAMESPACE)
+                        .strip_prefix(device_management_protocol::CLIENT_NAMESPACE)
                         .is_some_and(|suffix| suffix.starts_with('/'))
                 {
                     return AppError::NotFound("Not Found".into()).into_response();
@@ -209,7 +223,7 @@ async fn authenticate(
         request.headers(),
         request.uri(),
         request.method(),
-        "xscs",
+        ADMIN_SESSION_NAMESPACE,
         state.administrator_origin_mode,
     )
     .await
@@ -290,7 +304,7 @@ async fn log_request(
         let started = std::time::Instant::now();
         let response = next.run(request).await;
         tracing::info!(
-            event = "xscs.http.completed",
+            event = "management.http.completed",
             component = "http",
             status = response.status().as_u16() as u64,
             duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64

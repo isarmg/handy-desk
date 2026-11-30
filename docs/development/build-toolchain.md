@@ -42,7 +42,7 @@ The controller, host and mobile management applications build without sibling
 `xcss` or `xcsc` checkouts, Git dependencies or package downloads. The contour
 implementation and palettes used by both GPUI applications live in
 `apps/desktop/src/theme.rs`; its source URL records attribution.
-The `xscs-protocol` dependency remains pinned to the server protocol crate and
+The `device-management-protocol` dependency remains pinned to the server protocol crate and
 does not import the server support library. Native management CI checks this
 dependency boundary alongside the workspace layout.
 

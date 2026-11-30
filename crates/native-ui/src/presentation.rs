@@ -1,6 +1,6 @@
 use gpui::{RenderImage, Window};
+use session_model::FrameBuffer;
 use std::sync::Arc;
-use xscc_session_model::FrameBuffer;
 
 /// Owns only UI-thread image resources. Native decoding never touches GPUI.
 #[derive(Default)]

@@ -4,15 +4,15 @@ if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
     throw 'Invalid candidate version'
 }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$profile = if ($env:XSCC_RUST_PROFILE) { $env:XSCC_RUST_PROFILE } else { 'release' }
+$profile = if ($env:NATIVE_BUILD_PROFILE) { $env:NATIVE_BUILD_PROFILE } else { 'release' }
 if ($profile -notin @('release', 'stream-debug')) { throw 'Invalid package build profile' }
 $profileSuffix = if ($profile -eq 'stream-debug') { '-debug' } else { '' }
-$name = 'xscc-desktop.exe'
-$stem = "xscc-desktop-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix"
+$name = 'handy-desk.exe'
+$stem = "handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix"
 $out = Join-Path $root 'dist/desktop'
 $payload = Join-Path $env:RUNNER_TEMP $stem
 New-Item -ItemType Directory -Force $out, $payload | Out-Null
-$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/xscc-desktop.exe"
+$exe = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/$profile/handy-desk.exe"
 & python "$root/.github/scripts/check-stream-diagnostics.py" $exe --profile $profile --role desktop
 if ($LASTEXITCODE -ne 0) { throw 'Stream diagnostics package gate failed' }
 & python "$root/.github/scripts/check-gpui-package-mode.py" $exe --output (Join-Path $payload 'build-capabilities.json')
@@ -39,10 +39,10 @@ if (($dependencies | Out-String) -match '(?im)^\s*(VCRUNTIME|MSVCP|CONCRT|VCOMP)
     throw 'Executable imports a VC++ redistributable DLL despite requested static CRT; resolve before packaging'
 }
 Copy-Item $exe (Join-Path $payload $name)
-$sunshine = $env:XSCC_SUNSHINE_STAGE
+$sunshine = $env:SUNSHINE_STAGE
 if (-not $sunshine -or -not (Test-Path (Join-Path $sunshine 'sunshine.exe') -PathType Leaf) -or
     -not (Test-Path (Join-Path $sunshine 'assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
-    throw 'Set XSCC_SUNSHINE_STAGE to the complete staged Sunshine engine'
+    throw 'Set SUNSHINE_STAGE to the complete staged Sunshine engine'
 }
 Copy-Item -LiteralPath $sunshine -Destination (Join-Path $payload 'sunshine') -Recurse
 Copy-Item "$root/LICENCE" $payload

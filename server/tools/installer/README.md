@@ -1,6 +1,6 @@
-# XSCS installation tools
+# Handy Desk Server installation tools
 
-This source belongs to XSCS and is built from the same product commit. It retains
+This source belongs to Handy Desk Server and is built from the same product commit. It retains
 the installation, upgrade, maintenance, integrity, audit and license contracts
 imported from XSSI. `UPSTREAM.json` records the original import for attribution.
 
@@ -15,15 +15,15 @@ explicit physical package path, configuration file, new installation root
 and initial administrator email:
 
 ```sh
-sudo ./install.sh --package /absolute/xscs-2.0.0-linux-x86_64 \
-  --root /opt/isarmg/xscs --config /absolute/config.json --username admin@example.test
+sudo ./install.sh --package /absolute/handy-desk-server-VERSION-linux-x86_64 \
+  --root /opt/isarmg/handy-desk-server --config /absolute/config.json --username admin@example.test
 ```
 
-The email must follow the [XSCS account rules](../../docs/account-settings.md).
+The email must follow the [Handy Desk Server account rules](../../docs/account-settings.md).
 The initial password is read interactively or from standard input; it must be
 12–1024 printable non-space ASCII characters. Installation
 does not start or enable the service. The administrator checks the effective
-configuration and starts `xscs.service` explicitly. Upgrade and maintenance keep
+configuration and starts `handy-desk-server.service` explicitly. Upgrade and maintenance keep
 their writer exclusion, current-contract and recovery requirements.
 
 The frontend receipt verifies retained source inventories and every source file

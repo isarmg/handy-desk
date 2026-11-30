@@ -110,7 +110,7 @@ fn configure_target(command: &mut Command) {
         }
         _ => panic!("Unsupported Moonlight target {target}"),
     };
-    define(command, "XSCC_TARGET_SYSTEM", system);
+    define(command, "MOONLIGHT_TARGET_SYSTEM", system);
 }
 
 fn main() {
@@ -145,7 +145,7 @@ fn main() {
     );
     define(
         &mut configure,
-        "XSCC_OPENSSL_INCLUDE_DIR",
+        "MOONLIGHT_OPENSSL_INCLUDE_DIR",
         env::var_os("DEP_OPENSSL_INCLUDE").expect("openssl-sys supplies target OpenSSL headers"),
     );
     configure_target(&mut configure);
@@ -155,12 +155,12 @@ fn main() {
             "--config",
             "Release",
             "--target",
-            "xscc_moonlight_bridge",
+            "moonlight_bridge",
         ]),
         "Building Moonlight",
     );
     println!("cargo:rustc-link-search=native={}", archives.display());
-    for library in ["xscc_moonlight_bridge", "moonlight-common-c", "enet"] {
+    for library in ["moonlight_bridge", "moonlight-common-c", "enet"] {
         println!("cargo:rustc-link-lib=static={library}");
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

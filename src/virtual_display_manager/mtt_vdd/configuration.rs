@@ -100,14 +100,14 @@ pub(super) fn query() -> ResultType<VirtualDisplayState> {
     }) || installed && (!folder.join("owner.txt").exists() || registered.is_none())
     {
         state.status = "external_owned".into();
-        state.message = "现有虚拟显示驱动由其他应用管理，XSCC 不会接管。".into();
+        state.message = "现有虚拟显示驱动由其他应用管理，Handy Desk 不会接管。".into();
         return Ok(state);
     }
     if folder.exists() {
         check_path(&folder, true)?;
         if bounded(&folder.join("owner.txt"), 128)? != OWNER {
             state.status = "external_owned".into();
-            state.message = "虚拟显示配置所有权不属于 XSCC。".into();
+            state.message = "虚拟显示配置所有权不属于 Handy Desk。".into();
             return Ok(state);
         }
         if let Some(config) = policy(&folder)? {

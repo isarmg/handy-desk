@@ -7,8 +7,8 @@
   },
   "rust": {
     "manifest": "Cargo.toml",
-    "package": "xscs",
-    "binary": "xscs",
-    "source_revision_env": "XSCS_SOURCE_REVISION"
+    "package": "handy-desk-server",
+    "binary": "handy-desk-server",
+    "source_revision_env": "HANDY_DESK_SERVER_SOURCE_REVISION"
   }
 }

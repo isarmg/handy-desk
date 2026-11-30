@@ -20,7 +20,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            data_dir: PathBuf::from("/opt/isarmg/xscs/state"),
+            data_dir: PathBuf::from("/opt/isarmg/handy-desk-server/state"),
             bind: "127.0.0.1:18104".parse().expect("valid default bind"),
             development: false,
             compact_policy: false,

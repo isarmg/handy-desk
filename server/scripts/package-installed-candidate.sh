@@ -9,4 +9,4 @@ binary="$1"; metadata="$2"; installer="$3"; output="$4"
 export GIT_NO_REPLACE_OBJECTS=1
 [[ -z "$(git -C "$source_root" status --porcelain=v1 --untracked-files=all)" ]]
 python3 -I -B "$installer/scripts/verify-foundation.py"
-exec python3 -I -B "$installer/scripts/package-installed-candidate.py" xscs "$source_root" "$binary" "$metadata" "$output"
+exec python3 -I -B "$installer/scripts/package-installed-candidate.py" handy-desk-server "$source_root" "$binary" "$metadata" "$output"

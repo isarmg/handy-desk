@@ -170,14 +170,22 @@ async fn validates_sets_and_revokes_admission_leases() {
         Exchange::get("/api/config", configuration()),
         Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
         Exchange::post(
-            "/api/xscc/lease",
+            "/api/managed/lease",
             json!({"uuid": ID, "lease_ms": 5000}),
             true,
         ),
         Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
-        Exchange::post("/api/xscc/lease", json!({"uuid": ID, "lease_ms": 0}), true),
+        Exchange::post(
+            "/api/managed/lease",
+            json!({"uuid": ID, "lease_ms": 0}),
+            true,
+        ),
         Exchange::get("/api/csrf-token", json!({"csrf_token": TOKEN})),
-        Exchange::post("/api/xscc/lease", json!({"uuid": ID, "lease_ms": 1}), false),
+        Exchange::post(
+            "/api/managed/lease",
+            json!({"uuid": ID, "lease_ms": 1}),
+            false,
+        ),
     ])
     .await;
     let mut admin = connect(fixture.address, fixture.certificate.clone())
@@ -389,7 +397,7 @@ impl Exchange {
 
     fn register(response: Value) -> Self {
         Self {
-            path: "/api/xscc/clients",
+            path: "/api/managed/clients",
             request: Some(json!({
                 "name": CLIENT_NAME, "certificate_pem": CERTIFICATE_PEM,
                 "certificate_sha256": CERTIFICATE,

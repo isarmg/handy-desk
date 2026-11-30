@@ -1,4 +1,4 @@
-# XSCS development rules
+# Handy Desk Server development rules
 
 The Rust workspace contains the Linux server, the shared device protocol and
 the repository-owned foundation. Read `docs/development.md` before validation.

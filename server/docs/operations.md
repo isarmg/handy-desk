@@ -2,11 +2,11 @@
 
 获取与目标 Linux x86_64 GNU 对应的正式发行包，执行任何载荷前核对归档 SHA-256、包内 `share/package.json`、`share/package.sha256` 和完整文件清单。完整安装、只读维护与升级工具随本包交付，源码位于本仓库的 [`tools/installer`](../tools/installer/README.md)，并与产品使用同一个提交。产品字段与目录差异见[配置](configuration.md)。
 
-安装工具准备服务账号、初始管理员、数据库、密钥和 systemd 配置，不自动启动或启用服务。管理员核对配置后手动运行 `systemctl start xscs.service`；是否开机自动运行由管理员决定。状态可通过 `systemctl status xscs.service` 及 `/readyz` 核对，存活不代表业务就绪。
+安装工具准备服务账号、初始管理员、数据库、密钥和 systemd 配置，不自动启动或启用服务。管理员核对配置后手动运行 `systemctl start handy-desk-server.service`；是否开机自动运行由管理员决定。状态可通过 `systemctl status handy-desk-server.service` 及 `/readyz` 核对，存活不代表业务就绪。
 
 安装使用 SQLite schema revision 6；首次安装必须在新的 ROOT 明确提供合规管理员邮箱和密码。v5 数据库不满足新契约，服务拒绝启动，工具不就地改写或清空原数据库，不会自动重置账号、密码或设备。保留旧 ROOT 和一致备份；需保留账号 ID、设备和授权关系时，应先在离线副本审核迁移，明确给每个账号分配唯一邮箱并由操作者提供合规密码。现有密码的字符格式无法从哈希判断。验证迁移与回滚后再切换，不提供旧账号名或旧密码格式的兼容入口。详见[凭据规则](account-settings.md)。
 
-应用日志为 ROOT/logs 中的 UTC 结构化记录；启动诊断可使用 `journalctl --utc -u xscs.service`。服务账号可写实际 state/logs/run 和经声明授权的业务目录，不能修改程序、工具、校验材料和维护记录。真实权限以安装后的服务账号及最终 systemd 配置验证。
+应用日志为 ROOT/logs 中的 UTC 结构化记录；启动诊断可使用 `journalctl --utc -u handy-desk-server.service`。服务账号可写实际 state/logs/run 和经声明授权的业务目录，不能修改程序、工具、校验材料和维护记录。真实权限以安装后的服务账号及最终 systemd 配置验证。
 
 升级先取得并核验完整新包，再停止全部已声明写入者，备份并只读检查目标当前契约，替换载荷、受控启动并核对实际程序和业务就绪。数据不符合目标契约时保留原环境并拒绝升级；工具不执行历史转换。失败恢复操作前匹配的完整程序、配置、数据、密钥、权限和服务状态，不能只还原数据库。
 

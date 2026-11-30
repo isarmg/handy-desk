@@ -15,7 +15,7 @@ use hbb_common::{
 use rustls_pki_types::{pem::PemObject, CertificateDer};
 use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, time::Duration};
-use xscc_native_management::session::WireMessage;
+use native_management::session::WireMessage;
 
 const MAX_HANDSHAKE_PACKET: usize = 4096;
 const MAX_CONTROL_PACKET: usize = 32 * 1024;

@@ -8,7 +8,7 @@ use std::{
 };
 #[path = "administrator.rs"]
 mod administrator;
-const PRODUCT: &str = "xscs";
+const PRODUCT: &str = "handy-desk-server";
 pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
     let objects: i64 =
@@ -33,11 +33,11 @@ pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
     xcss::platform_db::initialize_current_platform_metadata(&mut tx, "server-control-plane", now)
         .await?;
     let fingerprint = xcss::sqlite::schema_fingerprint(&mut *tx).await?;
-    let identity = xscs::database_schema::current_schema_identity();
+    let identity = management_server::database_schema::current_schema_identity();
     sqlx::query(xcss::schema_identity::PRODUCT_METADATA_INSERT_SQL)
         .bind(PRODUCT)
         .bind(identity.application_version)
-        .bind(xscs::database_schema::SCHEMA_REVISION)
+        .bind(management_server::database_schema::SCHEMA_REVISION)
         .bind(fingerprint)
         .execute(&mut *tx)
         .await?;
@@ -63,7 +63,7 @@ pub async fn open_or_initialize(url: &str) -> anyhow::Result<SqlitePool> {
         Err(error) => return Err(error.into()),
     };
     if !created {
-        return xscs::database_schema::open_existing(url).await;
+        return management_server::database_schema::open_existing(url).await;
     }
     let pool = xcss::sqlite::open_existing(path, xcss::sqlite::PoolOptions::new(16)).await?;
     if let Err(error) = initialize_empty(&pool).await {
@@ -77,7 +77,7 @@ pub async fn initialize_root(root: &Path) -> anyhow::Result<()> {
     fs::create_dir(&state)?;
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
 
-    let path = state.join(format!("{PRODUCT}.sqlite3"));
+    let path = state.join(management_server::database_schema::DATABASE_FILE);
     let pool = open_or_initialize(&format!("sqlite://{}", path.display())).await?;
     let service = xcss::admin_core::AdministratorService::new(
         xcss::admin_sqlite::SqliteAdministratorStore::new(pool.clone()),

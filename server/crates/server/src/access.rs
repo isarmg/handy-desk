@@ -3,13 +3,13 @@ use crate::{
     db::{self, Device, accounts::account_access_sql},
     error::{AppError, AppResult},
 };
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sqlx::{Sqlite, SqlitePool, Transaction};
-use xscs_protocol::{
+use device_management_protocol::{
     ACCESS_LEASE_MS, AccessPeer, AccessPolicy, Backend, Binding, DiagnosticSnapshot, HostAddress,
     InstanceRole, MAX_ACCESS_PEERS, compact_access::PeerFreshness, validate_addresses,
 };
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub fn role(device: &Device) -> AppResult<InstanceRole> {
     stored_role(&device.role)
@@ -514,7 +514,7 @@ async fn read_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xscs_protocol::Backend;
+    use device_management_protocol::Backend;
 
     async fn session(role: InstanceRole) -> (SqlitePool, Binding) {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()

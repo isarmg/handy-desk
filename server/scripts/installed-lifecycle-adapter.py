@@ -1,11 +1,11 @@
-"""XSCS assertions for XSSI's real installed lifecycle gate (no database fixtures)."""
+"""Handy Desk Server assertions for XSSI's real installed lifecycle gate (no database fixtures)."""
 import json
 import secrets
 
-PRODUCT = 'xscs'
-SERVICES = ('xscs.service',)
-ACCOUNT = 'isarmg-xscs'
-RETAINED_FILES = ('state/xscs.sqlite3', 'state/secrets.json')
+PRODUCT = 'handy-desk-server'
+SERVICES = ('handy-desk-server.service',)
+ACCOUNT = 'isarmg-handy-desk-server'
+RETAINED_FILES = ('state/management.sqlite3', 'state/secrets.json')
 
 
 def configure(config, root, shared, port):

@@ -1,6 +1,6 @@
 # 设备管理协议 v4
 
-设备 HTTP/WSS 入口为 `/xscc/v4/pairing`、`/xscc/v4/enroll`、`/xscc/v4/identity`、`/xscc/v4/connect`、`/xscc/v4/access`、`/xscc/v4/unbind`。管理员业务 API 为 `/api/v1/rustdesk/`。旧设备合同、旧业务命令和非 embedded 执行方式均不接受。
+设备 HTTP/WSS 入口为 `/device-management/v4/pairing`、`/device-management/v4/enroll`、`/device-management/v4/identity`、`/device-management/v4/connect`、`/device-management/v4/access`、`/device-management/v4/unbind`。管理员业务 API 为 `/api/v1/rustdesk/`。旧设备合同、旧业务命令和非 embedded 执行方式均不接受。
 
 Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backend=rustdesk 或 one_kvm、execution_mode=embedded；backend 和 role 均为必填字段，必须与实例创建时的固定类型和角色一致，携带客户端版本、平台与诊断能力。管理通道认证不等于 RustDesk 对等会话授权。
 
@@ -8,7 +8,7 @@ Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backe
 
 WSS 消息最多 64 KiB，报告预留信封空间。Server 先保存任务再投递；嵌入库先通过宿主 Journal 保存结果再发送。ResultAccepted 校验操作指纹与报告摘要，提交后才能压缩已收存结果。日志不包含凭据。
 
-配对、注册与撤销沿用一次性 enrollment 和独立 256-bit credential；原生宿主必须在注册前保存待完成身份，响应丢失后恢复原事务。配对界面和受保护存储由客户端宿主负责，其实现与验收见 [xscc 文档](https://github.com/isarmg/xscc/blob/main/docs/README.md)；本仓库不实现这些客户端能力。
+配对、注册与撤销沿用一次性 enrollment 和独立 256-bit credential；原生宿主必须在注册前保存待完成身份，响应丢失后恢复原事务。配对界面和受保护存储由客户端宿主负责，其实现与验收见 [native client 文档](https://github.com/isarmg/handy-desk/blob/main/docs/README.md)；本仓库不实现这些客户端能力。
 
 实例角色、授权关系、地址上报、授权租约见 [控制授权合同](access-control.md)。这是 v2 准备分支的合同扩展，Heartbeat 必须携带 addresses，客户端与服务端需同时升级。任务协议和只读诊断保持不变。硬件/编码等具体设置由对应客户端与设备处理，不通过管理任务下发。
 

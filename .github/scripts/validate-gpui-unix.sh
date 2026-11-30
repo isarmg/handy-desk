@@ -11,7 +11,7 @@ cargo check --locked -p scrap --lib --no-default-features --target "$target"
 cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
 cargo clippy --locked --no-deps --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" --all-targets -- -D warnings
 cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target"
-cargo test --locked -p xscc-native-ui --target "$target"
+cargo test --locked -p native-ui --target "$target"
 pointer_tests=$(cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1) || { printf '%s\n' "$pointer_tests"; exit 1; }
 printf '%s\n' "$pointer_tests"
 grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$pointer_tests" || { echo 'Pointer click regression did not run' >&2; exit 1; }
@@ -31,9 +31,9 @@ if [[ $target == x86_64-unknown-linux-gnu ]]; then
     # Keep the original parallel coverage and Cargo's dynamic-library environment.
     # Trace only the test child; retain ASLR and the runner's existing ptrace policy.
     command -v gdb >/dev/null
-    xscc_gdb_commands=$(mktemp /tmp/xscc-root-tests.XXXXXX)
-    trap 'rm -f -- "$xscc_gdb_commands"' EXIT
-    cat > "$xscc_gdb_commands" <<'GDB'
+    native_gdb_commands=$(mktemp /tmp/native-core-tests.XXXXXX)
+    trap 'rm -f -- "$native_gdb_commands"' EXIT
+    cat > "$native_gdb_commands" <<'GDB'
 set disable-randomization off
 set print thread-events off
 set follow-fork-mode parent
@@ -43,7 +43,7 @@ thread apply all bt
 quit
 GDB
     timeout --preserve-status --kill-after=10s 10m env RUST_BACKTRACE=1 \
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="gdb -nx -batch --return-child-result -x $xscc_gdb_commands --args" \
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="gdb -nx -batch --return-child-result -x $native_gdb_commands --args" \
         cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" -- --nocapture
 else
     cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target"
@@ -73,7 +73,7 @@ fi
 parse_tests=$(cargo test --locked -p enigo --lib --target "$target" dsl::tests::parse_error_display_describes_the_invalid_input 2>&1) || { printf '%s\n' "$parse_tests"; exit 1; }
 printf '%s\n' "$parse_tests"
 grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$parse_tests" || { echo 'Enigo parse error regression did not run' >&2; exit 1; }
-cargo test --locked -p xscc-native-management --target "$target"
+cargo test --locked -p native-management --target "$target"
 cargo test --locked -p hbb_common --lib --target "$target" tcp::tests
 cargo test --locked -p scrap --lib --target "$target" codec::rate_control::tests::
 streaming_tests=$(cargo test --locked -p scrap --lib --target "$target" codec::streaming_tests:: 2>&1) || { printf '%s\n' "$streaming_tests"; exit 1; }
@@ -104,5 +104,5 @@ for filter in management::sunshine_session::tests gpui_session::connection::test
     printf '%s\n' "$output"
     grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing streaming tests: $filter" >&2; exit 1; }
 done
-cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin xscc-desktop --target "$target"
-python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/xscc-desktop"
+cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin handy-desk --target "$target"
+python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/handy-desk"

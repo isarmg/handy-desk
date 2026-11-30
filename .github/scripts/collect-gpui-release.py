@@ -27,15 +27,15 @@ def sha256_file(path):
 def expected_artifacts(version, sha):
     return {
         'gpui-windows-beta.yml': {
-            f'xscc-desktop-{version}-windows11-x86_64-managed-unsigned': 'windows'
+            f'handy-desk-{version}-windows11-x86_64-managed-unsigned': 'windows'
         },
         'gpui-unix-beta.yml': {
-            f'xscc-desktop-{version}-{platform}-managed-unsigned': 'unix'
+            f'handy-desk-{version}-{platform}-managed-unsigned': 'unix'
             for platform in ('linux-x86_64', 'macos-arm64')
         },
-        'gpui-android-smoke.yml': {f'xscc-gpui-android-management-{sha}': 'android'},
+        'gpui-android-smoke.yml': {f'handy-desk-android-management-{sha}': 'android'},
         'gpui-ios-management.yml': {
-            f'xscc-gpui-interactive-playback-preview-ios26-arm64-unsigned-{sha}': 'ios'
+            f'handy-desk-interactive-playback-preview-ios26-arm64-unsigned-{sha}': 'ios'
         },
     }
 
@@ -105,8 +105,8 @@ def required_native_jobs(workflow):
                   'Assemble optimized release APK', 'Verify actual APK and package evidence')
         # GitHub truncates the default matrix job names to 100 characters.
         return {
-            'android (smoke, Smoke, experiments/gpui-android-smoke, xscc_gpui_android_smoke, org.xscc.gpui.smo...': common,
-            'android (management, Management, apps/mobile, xscc_gpui_android_management, org.sarmg.xscc.gpui.p...': common + (
+            'Android (smoke)': common,
+            'Android (management)': common + (
                 'Build Android native codec dependencies', 'Prepare stable management-preview signature'),
         }
     return {
@@ -226,7 +226,7 @@ def collect(repo, sha, version, output):
                 for file in directory.iterdir():
                     if not file.is_file():
                         raise ValueError(f'Unexpected nested release payload: {name}')
-                    destination = file.name if file.name.startswith('xscc-') else f'{name}--{file.name}'
+                    destination = file.name if file.name.startswith('handy-desk-') else f'{name}--{file.name}'
                     if (output / destination).exists():
                         raise ValueError(f'Release filename collision: {destination}')
                     shutil.copy2(file, output / destination)

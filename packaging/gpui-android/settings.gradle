@@ -1,5 +1,5 @@
 pluginManagement {
-    def tools = file(System.getenv('XSCC_ANDROID_TOOL_MAVEN') ?: new File(gradle.gradleUserHomeDir, 'xscc-android-tools'))
+    def tools = file(System.getenv('ANDROID_TOOL_MAVEN') ?: new File(gradle.gradleUserHomeDir, 'android-tools'))
     repositories {
         maven { url = uri(new File(tools, 'google')) }
         maven { url = uri(file('vendor/maven/google')) }
@@ -8,7 +8,7 @@ pluginManagement {
     }
 }
 dependencyResolutionManagement {
-    def tools = file(System.getenv('XSCC_ANDROID_TOOL_MAVEN') ?: new File(gradle.gradleUserHomeDir, 'xscc-android-tools'))
+    def tools = file(System.getenv('ANDROID_TOOL_MAVEN') ?: new File(gradle.gradleUserHomeDir, 'android-tools'))
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         maven { url = uri(file('vendor/maven/google')) }
@@ -18,5 +18,5 @@ dependencyResolutionManagement {
         maven { url = uri(new File(tools, 'central')) }
     }
 }
-rootProject.name = 'XSCCGPUIAndroidSmoke'
+rootProject.name = 'native-client-packaging'
 include ':app'

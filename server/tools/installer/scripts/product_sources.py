@@ -53,5 +53,5 @@ def committed_file(root, revision, relative):
 
 def source_url(root, revision, relative):
     _, prefix = repository_scope(root)
-    project = 'xscc' if prefix else 'xscs'
+    project = 'handy-desk' if prefix else 'handy-desk-server'
     return f'https://raw.githubusercontent.com/isarmg/{project}/{revision}/{prefix}{sbom.relative(relative)}'

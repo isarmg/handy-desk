@@ -24,7 +24,7 @@ output HEADLESS-1 mode 1440x1000
 output * bg #263238 solid_color
 font pango:Noto Sans CJK SC 12
 default_border normal 2
-for_window [title="^XSCC"] floating enable
+for_window [title="^Handy Desk"] floating enable
 seat seat0 fallback true
 CONFIG
 app_pid=''
@@ -51,11 +51,11 @@ app_pid=$!
 for _ in $(seq 1 60); do
     kill -0 "$app_pid" || { cat "$out/application.log"; exit 1; }
     swaymsg -t get_tree > "$out/tree.json"
-    window=$(jq -c --argjson pid "$app_pid" '.. | objects | select(.pid? == $pid and (.name? // "" | startswith("XSCC")))' "$out/tree.json" | head -1)
+    window=$(jq -c --argjson pid "$app_pid" '.. | objects | select(.pid? == $pid and (.name? // "" | startswith("Handy Desk")))' "$out/tree.json" | head -1)
     [[ -z $window ]] || break
     sleep 0.5
 done
-[[ -n ${window:-} ]] || { echo 'No real XSCC application window mapped; refusing a wallpaper screenshot.' >&2; exit 1; }
+[[ -n ${window:-} ]] || { echo 'No real Handy Desk application window mapped; refusing a wallpaper screenshot.' >&2; exit 1; }
 id=$(jq -r '.id' <<< "$window")
 swaymsg "[con_id=$id] focus" >/dev/null
 sleep 3

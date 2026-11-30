@@ -15,4 +15,4 @@
 
 - [架构](architecture.md) · [通信和执行恢复](communication-reliability.md) · [开发验证](development.md)
 - [React 管理网页](xcss-web.md) · [资源嵌入和发行校验](rust-native-web.md)
-- [XSCC 项目文档](../../docs/README.md)
+- [Handy Desk 项目文档](../../docs/README.md)

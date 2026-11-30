@@ -3,11 +3,11 @@ use super::{
     random_token, retire_operations_for_invalidation, token_hash,
 };
 use crate::{AppError, AppResult, crypto::SecretBox, model::DeviceView};
+use device_management_protocol::{Binding, InstanceRole, MAX_ACCESS_PEERS};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeSet;
 use uuid::Uuid;
-use xscs_protocol::{Binding, InstanceRole, MAX_ACCESS_PEERS};
 
 const MAX_ACCOUNTS: i64 = 4096;
 const MAX_DEVICES: i64 = 4096;

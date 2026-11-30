@@ -3,9 +3,9 @@ use std::{env, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=wdk/abi.h");
     for name in [
-        "XSCC_DRIVER_WDK_INCLUDE",
-        "XSCC_DRIVER_SDK_INCLUDE",
-        "XSCC_DRIVER_CRT_INCLUDE",
+        "DRIVER_WDK_INCLUDE",
+        "DRIVER_SDK_INCLUDE",
+        "DRIVER_CRT_INCLUDE",
     ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -18,9 +18,9 @@ fn main() {
             panic!("{name} is required to read the Windows Driver Kit; use the driver build script")
         }))
     };
-    let wdk = include("XSCC_DRIVER_WDK_INCLUDE");
-    let sdk = include("XSCC_DRIVER_SDK_INCLUDE");
-    let crt = include("XSCC_DRIVER_CRT_INCLUDE");
+    let wdk = include("DRIVER_WDK_INCLUDE");
+    let sdk = include("DRIVER_SDK_INCLUDE");
+    let crt = include("DRIVER_CRT_INCLUDE");
     let mut bindings = bindgen::Builder::default()
         .header("wdk/abi.h")
         .clang_args([
@@ -41,7 +41,7 @@ fn main() {
         .allowlist_type("(IDXGI(Factory1|Factory4|Adapter1|Device|Resource|Surface)|D3DKMT_(OPENADAPTERFROMLUID|QUERYADAPTERINFO|CLOSEADAPTER|ADAPTERTYPE))")
         .allowlist_type("D3D11_CREATE_DEVICE_FLAG")
         .allowlist_function("(CoCreateGuid|CompareStringOrdinal|CreateDXGIFactory1|D3D11CreateDevice|D3DKMT(OpenAdapterFromLuid|QueryAdapterInfo|CloseAdapter)|QueryPerformanceCounter|RegGetValueW)")
-        .allowlist_var("(IID_IDXGI(Factory1|Factory4|Adapter1|Device)|D3D11_SDK_VERSION|D3D11_CREATE_DEVICE_BGRA_SUPPORT|RRF_RT_REG_SZ|ERROR_(FILE_NOT_FOUND|PATH_NOT_FOUND)|XSCC_ABANDON_SWAPCHAIN|CSTR_EQUAL)")
+        .allowlist_var("(IID_IDXGI(Factory1|Factory4|Adapter1|Device)|D3D11_SDK_VERSION|D3D11_CREATE_DEVICE_BGRA_SUPPORT|RRF_RT_REG_SZ|ERROR_(FILE_NOT_FOUND|PATH_NOT_FOUND)|ABANDON_SWAPCHAIN|CSTR_EQUAL)")
         .generate_comments(false)
         .prepend_enum_name(false)
         .derive_default(true)

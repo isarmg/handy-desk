@@ -8,7 +8,7 @@ from pathlib import Path
 from gpui_mobile_test_gate import reject_unauthenticated_artifact
 
 PAGE = 16384
-LIBRARY = "lib/arm64-v8a/libxscc_gpui_android_smoke.so"
+LIBRARY = "lib/arm64-v8a/libandroid_smoke.so"
 
 
 def check_elf(data):
@@ -60,8 +60,8 @@ def verify(apk, library=LIBRARY):
         return libraries
 
 
-def check_manifest(badging, tree, package="org.xscc.gpui.smoke", mode="smoke"):
-    if package == "org.sarmg.xscc.gpui.testdirect":
+def check_manifest(badging, tree, package="org.sarmg.handydesk.smoke", mode="smoke"):
+    if package == "org.sarmg.handydesk.testdirect":
         raise ValueError("Retired unauthenticated application ID")
     if not re.search(r"^package: name='" + re.escape(package) + r"'", badging, re.M):
         raise ValueError("Unexpected application ID")
@@ -93,8 +93,8 @@ def check_manifest(badging, tree, package="org.xscc.gpui.smoke", mode="smoke"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
-    parser.add_argument("--expected-package", default="org.xscc.gpui.smoke")
-    parser.add_argument("--expected-library", default="xscc_gpui_android_smoke")
+    parser.add_argument("--expected-package", default="org.sarmg.handydesk.smoke")
+    parser.add_argument("--expected-library", default="android_smoke")
     parser.add_argument("--permission-mode", choices=("smoke", "management"), default="smoke")
     parser.add_argument("--badging", required=True)
     parser.add_argument("--manifest-tree", required=True)

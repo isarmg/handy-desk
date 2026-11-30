@@ -1,11 +1,11 @@
 #[path = "support/database.rs"]
 mod fixture_database;
-use xscs::{
+use device_management_protocol::*;
+use management_server::{
     access::{self, UpdateAccessRules},
     crypto::SecretBox,
     db,
 };
-use xscs_protocol::*;
 
 async fn create(
     pool: &sqlx::SqlitePool,
@@ -40,7 +40,7 @@ async fn replace(
     pool: &sqlx::SqlitePool,
     id: &str,
     peer_ids: &[&str],
-) -> xscs::AppResult<access::AccessRules> {
+) -> management_server::AppResult<access::AccessRules> {
     let current = access::rules(pool, id).await?;
     access::replace_rules(
         pool,
@@ -449,7 +449,7 @@ async fn stored_binding_corruption_is_not_reported_as_an_unregistered_device() {
     let unregistered = db::get_device(&pool, &id).await.unwrap();
     assert!(matches!(
         db::binding(&pool, &unregistered).await,
-        Err(xscs::AppError::Conflict(_))
+        Err(management_server::AppError::Conflict(_))
     ));
     sqlx::query("UPDATE devices SET installation_id=? WHERE device_id=?")
         .bind("g".repeat(36))
@@ -460,9 +460,9 @@ async fn stored_binding_corruption_is_not_reported_as_an_unregistered_device() {
     let corrupt = db::get_device(&pool, &id).await.unwrap();
     assert!(matches!(
         db::binding(&pool, &corrupt).await,
-        Err(xscs::AppError::Internal(_))
+        Err(management_server::AppError::Internal(_))
     ));
-    let manager = xscs::operations::OperationManager::new(
+    let manager = management_server::operations::OperationManager::new(
         pool.clone(),
         SecretBox::new("test", [7; 32]).unwrap(),
     );
@@ -470,7 +470,7 @@ async fn stored_binding_corruption_is_not_reported_as_an_unregistered_device() {
         manager
             .enqueue("admin", &id, "corrupt-id", Command::ReadDiagnostics {})
             .await,
-        Err(xscs::AppError::Internal(_))
+        Err(management_server::AppError::Internal(_))
     ));
 }
 
@@ -491,6 +491,6 @@ async fn corrupt_peer_row_is_a_server_fault_not_the_requesters_authorization() {
         .unwrap();
     assert!(matches!(
         access::policy(&pool, &secrets, &own, None).await,
-        Err(xscs::AppError::Internal(_))
+        Err(management_server::AppError::Internal(_))
     ));
 }

@@ -356,7 +356,7 @@ mod tests {
             let args = [
                 "setup",
                 "--product",
-                "xscs",
+                "handy-desk-server",
                 "--root",
                 "/srv/fixture",
                 subcommand,

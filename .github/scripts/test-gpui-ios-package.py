@@ -81,11 +81,11 @@ class SimulatorInstallTests(unittest.TestCase):
 
     def test_waits_until_the_installed_bundle_has_its_executable(self):
         clock = self.Clock()
-        path = '/fixture/XSCCSimulator.app'
+        path = '/fixture/HandyDeskSimulator.app'
         with patch.object(simulator, 'time', clock), patch.object(
                 simulator, 'run', side_effect=[subprocess.CalledProcessError(1, 'simctl'), path, path]
         ) as run, patch.object(Path, 'is_file', side_effect=[False, True]):
-            simulator.wait_for_installed_app('fixture', 'org.example.fixture', 'xscc-mobile')
+            simulator.wait_for_installed_app('fixture', 'org.example.fixture', 'handy-desk-mobile')
         self.assertEqual(run.call_count, 3)
         self.assertEqual(clock.now, 1.0)
         for actual in run.call_args_list:
@@ -97,7 +97,7 @@ class SimulatorInstallTests(unittest.TestCase):
         with patch.object(simulator, 'time', clock), patch.object(
                 simulator, 'run', side_effect=subprocess.TimeoutExpired('simctl', 0.5)
         ) as run, self.assertRaisesRegex(TimeoutError, 'before launch'):
-            simulator.wait_for_installed_app('fixture', 'org.example.fixture', 'xscc-mobile', timeout=1)
+            simulator.wait_for_installed_app('fixture', 'org.example.fixture', 'handy-desk-mobile', timeout=1)
         self.assertEqual(clock.now, 1.0)
         self.assertEqual([actual.kwargs['timeout'] for actual in run.call_args_list], [1.0, 0.5])
 

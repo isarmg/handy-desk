@@ -148,7 +148,7 @@ TEST_F(ClientAuthorizationTest, DuplicateCertificateIdentityFailsClosed) {
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
 }
 
-TEST_F(ClientAuthorizationTest, AcceptsCanonicalLowercaseClientUuidFromXscc) {
+TEST_F(ClientAuthorizationTest, AcceptsCanonicalLowercaseClientUuidFromManagedHost) {
   const auto credentials = test_utils::certificates::generate_ca_credentials();
   const auto stored_uuid = nvhttp::test_support::add_client("managed", credentials.x509, true);
   ASSERT_FALSE(stored_uuid.empty());
@@ -201,7 +201,7 @@ TEST_F(ClientAuthorizationTest, RevokedPendingLaunchCannotBeRevivedByReenablingT
   EXPECT_FALSE(rtsp_stream::has_sessions());
 }
 
-TEST_F(ClientAuthorizationTest, XsccLeaseExpiresWithoutRestoringAuthorityFromPairing) {
+TEST_F(ClientAuthorizationTest, StreamLeaseExpiresWithoutRestoringAuthorityFromPairing) {
   const auto client = test_utils::certificates::generate_ca_credentials();
   const auto uuid = nvhttp::test_support::add_client("managed client", client.x509, true);
   ASSERT_FALSE(uuid.empty());

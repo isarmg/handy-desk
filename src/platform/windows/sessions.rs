@@ -290,20 +290,20 @@ pub(super) fn finish_host_process(process: OwnedHandle) -> ResultType<()> {
             WAIT_OBJECT_0 => Ok(true),
             WAIT_TIMEOUT => Ok(false),
             WAIT_FAILED => Err(io::Error::last_os_error().into()),
-            status => bail!("Unexpected XSCC host process wait result: {}", status.0),
+            status => bail!("Unexpected Handy Desk host process wait result: {}", status.0),
         }
     };
     if wait(12_000)? {
         return Ok(());
     }
-    log::warn!("XSCC host did not exit after the shutdown request. Terminating the owned process.");
+    log::warn!("Handy Desk host did not exit after the shutdown request. Terminating the owned process.");
     if let Err(error) = unsafe { TerminateProcess(handle, 1) } {
         if !wait(0)? {
             return Err(error.into());
         }
     }
     if !wait(5_000)? {
-        bail!("Timed out waiting for the owned XSCC host process to exit");
+        bail!("Timed out waiting for the owned Handy Desk host process to exit");
     }
     Ok(())
 }

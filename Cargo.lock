@@ -2148,10 +2148,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-app"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "base",
+ "device-management",
+ "gpui_platform",
+ "image 0.25.10",
+ "libc",
+ "native-management",
+ "native-ui",
+ "openssl",
+ "protobuf",
+ "rustdesk",
+ "scrap",
+ "serde_json",
+ "tokio",
+ "unicode-segmentation",
+ "winres",
+]
+
+[[package]]
 name = "device-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management-protocol",
  "futures-util",
  "log",
  "serde",
@@ -2161,8 +2184,19 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "url",
  "uuid",
- "xscs-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "device-management-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -5615,6 +5649,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "mobile-app"
+version = "4.0.0"
+dependencies = [
+ "android_logger",
+ "async-trait",
+ "base",
+ "device-management",
+ "gpui",
+ "gpui_platform",
+ "image 0.25.10",
+ "jni 0.22.4",
+ "libc",
+ "log",
+ "native-management",
+ "native-ui",
+ "objc2-foundation 0.3.2",
+ "rustdesk",
+ "tempfile",
+ "tokio",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "moonlight-client"
+version = "0.1.0"
+dependencies = [
+ "openssl-sys",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5685,6 +5749,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "device-management",
+ "hex",
+ "hmac 0.13.0",
+ "libc",
+ "rand 0.10.3",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+ "windows 0.61.3",
+ "zeroize",
+]
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5699,6 +5786,15 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "tempfile",
+]
+
+[[package]]
+name = "native-ui"
+version = "4.0.0"
+dependencies = [
+ "gpui_platform",
+ "session-model",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -8067,6 +8163,8 @@ dependencies = [
  "libsamplerate-sys",
  "mac_address",
  "magnum-opus",
+ "moonlight-client",
+ "native-management",
  "ndk-context",
  "nix 0.29.0",
  "num_cpus",
@@ -8091,6 +8189,8 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "serde_repr",
+ "session-model",
+ "session-transport",
  "sha2 0.10.9",
  "shared_memory",
  "shutdown_hooks",
@@ -8119,10 +8219,6 @@ dependencies = [
  "winres",
  "wol-rs",
  "xkbcommon-dl",
- "xscc-moonlight-client",
- "xscc-native-management",
- "xscc-session-model",
- "xscc-session-transport",
  "xxhash-rust",
  "zeroize",
  "zstd 0.13.3",
@@ -8564,6 +8660,21 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "session-model"
+version = "4.0.0"
+
+[[package]]
+name = "session-transport"
+version = "4.0.0"
+dependencies = [
+ "base",
+ "hbb_common",
+ "serde",
+ "serde_json",
+ "winapi 0.3.9",
 ]
 
 [[package]]
@@ -11860,117 +11971,6 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
-
-[[package]]
-name = "xscc-desktop"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "base",
- "device-management",
- "gpui_platform",
- "image 0.25.10",
- "libc",
- "openssl",
- "protobuf",
- "rustdesk",
- "scrap",
- "serde_json",
- "tokio",
- "unicode-segmentation",
- "winres",
- "xscc-native-management",
- "xscc-native-ui",
-]
-
-[[package]]
-name = "xscc-mobile"
-version = "4.0.0"
-dependencies = [
- "android_logger",
- "async-trait",
- "base",
- "device-management",
- "gpui",
- "gpui_platform",
- "image 0.25.10",
- "jni 0.22.4",
- "libc",
- "log",
- "objc2-foundation 0.3.2",
- "rustdesk",
- "tempfile",
- "tokio",
- "unicode-segmentation",
- "xscc-native-management",
- "xscc-native-ui",
-]
-
-[[package]]
-name = "xscc-moonlight-client"
-version = "0.1.0"
-dependencies = [
- "openssl-sys",
-]
-
-[[package]]
-name = "xscc-native-management"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "device-management",
- "hex",
- "hmac 0.13.0",
- "libc",
- "rand 0.10.3",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "uuid",
- "windows 0.61.3",
- "zeroize",
-]
-
-[[package]]
-name = "xscc-native-ui"
-version = "4.0.0"
-dependencies = [
- "gpui_platform",
- "unicode-segmentation",
- "xscc-session-model",
-]
-
-[[package]]
-name = "xscc-session-model"
-version = "4.0.0"
-
-[[package]]
-name = "xscc-session-transport"
-version = "4.0.0"
-dependencies = [
- "base",
- "hbb_common",
- "serde",
- "serde_json",
- "winapi 0.3.9",
-]
-
-[[package]]
-name = "xscs-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
-]
 
 [[package]]
 name = "xxhash-rust"

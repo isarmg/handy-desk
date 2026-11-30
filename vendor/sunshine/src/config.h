@@ -264,7 +264,7 @@ namespace config {
   };
 
   /**
-   * @brief Credentials and client registry for XSCC stream launch.
+   * @brief Credentials and client registry for Handy Desk stream launch.
    */
   struct nvhttp_t {
     std::string pkey;  ///< Private key PEM string or path.
@@ -318,10 +318,10 @@ namespace config {
   struct sunshine_t {
     int min_log_level;  ///< Minimum severity level written to the configured log sink.
     std::bitset<flag::FLAG_SIZE> flags;  ///< Internal runtime and test flags.
-    std::string credentials_file;  ///< Path to credentials provisioned by XSCC.
+    std::string credentials_file;  ///< Path to credentials provisioned by Handy Desk.
 
-    std::string username;  ///< Username for the local XSCC admin account.
-    std::string password;  ///< Password hash or secret for the local XSCC admin account.
+    std::string username;  ///< Username for the local Handy Desk admin account.
+    std::string password;  ///< Password hash or secret for the local Handy Desk admin account.
     std::string salt;  ///< Salt used when hashing the local admin password.
 
     std::uint16_t port;  ///< TCP port used by Sunshine services.
@@ -340,7 +340,7 @@ namespace config {
   extern input_t input;
   extern sunshine_t sunshine;
 
-  /// Load the fixed streaming configuration under the XSCC-managed profile.
+  /// Load the fixed streaming configuration under the Handy Desk-managed profile.
   bool initialize_managed(const std::filesystem::path &profile);
 
 #ifdef SUNSHINE_TESTS

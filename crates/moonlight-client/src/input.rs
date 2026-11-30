@@ -91,8 +91,8 @@ unsafe extern "C" {
     fn scroll_horizontal(units: c_short) -> c_int;
     #[link_name = "LiSendUtf8TextEvent"]
     fn send_utf8(text: *const c_char, length: c_uint) -> c_int;
-    fn xscc_moonlight_pointer_button(button: u8, pressed: bool) -> c_int;
-    fn xscc_moonlight_key(
+    fn moonlight_pointer_button(button: u8, pressed: bool) -> c_int;
+    fn moonlight_key(
         virtual_key: u8,
         pressed: bool,
         shift: bool,
@@ -142,13 +142,13 @@ pub(crate) fn send(input: InputEvent) -> Result<(), InputError> {
                 position_pointer(x as i16, y as i16, width as i16, height as i16)
             }
             InputEvent::PointerButton { button, pressed } => {
-                xscc_moonlight_pointer_button(button as u8, pressed)
+                moonlight_pointer_button(button as u8, pressed)
             }
             InputEvent::Key {
                 virtual_key,
                 pressed,
                 modifiers,
-            } => xscc_moonlight_key(
+            } => moonlight_key(
                 virtual_key.get(),
                 pressed,
                 modifiers.shift,

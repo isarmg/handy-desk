@@ -28,7 +28,7 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
-use xscs_protocol::{
+use device_management_protocol::{
     AccessPeer, AccessPolicy, Binding, Capabilities, ClientMessage, DiagnosticSnapshot,
     HostAddress, InstanceRole, MAX_MESSAGE_BYTES, ManagerMessage, Report, WEBSOCKET_SUBPROTOCOL,
     compact_access::{
@@ -63,7 +63,7 @@ impl RetryBackoff {
     }
 }
 
-pub use xscs_protocol::CONNECT_PATH;
+pub use device_management_protocol::CONNECT_PATH;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const PEER_TIMEOUT: Duration = Duration::from_secs(45);
@@ -309,16 +309,17 @@ impl ManagerConnection {
                 result = self.session(&binding, &capabilities, executor.clone(), &health, &mut execution) => result,
             };
             let (event, code) = match result {
-                Err(TransportError::Revoked) => {
-                    ("xscc.session.authorization_failed", "credential_rejected")
-                }
+                Err(TransportError::Revoked) => (
+                    "management.session.authorization_failed",
+                    "credential_rejected",
+                ),
                 Err(TransportError::Protocol) => {
-                    ("xscc.session.protocol_failed", "protocol_invalid")
+                    ("management.session.protocol_failed", "protocol_invalid")
                 }
                 Err(TransportError::Configuration) => {
-                    ("xscc.session.state_failed", "state_invalid")
+                    ("management.session.state_failed", "state_invalid")
                 }
-                _ => ("xscc.session.disconnected", "connection_failed"),
+                _ => ("management.session.disconnected", "connection_failed"),
             };
             session_log(&binding, event, Some(code));
             if matches!(
@@ -373,7 +374,7 @@ impl ManagerConnection {
                 binding: binding.clone(),
                 capabilities: capabilities.clone(),
                 active_operation: execution.active.as_ref().map(|active| {
-                    xscs_protocol::ActiveOperation {
+                    device_management_protocol::ActiveOperation {
                         operation_id: active.id.clone(),
                         fingerprint: active.fingerprint.clone(),
                     }
@@ -381,7 +382,7 @@ impl ManagerConnection {
             },
         )
         .await?;
-        session_log(binding, "xscc.session.connected", None);
+        session_log(binding, "management.session.connected", None);
         let mut tick = tokio::time::interval(HEARTBEAT_INTERVAL);
         tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut health = health.clone();
@@ -460,7 +461,7 @@ impl ManagerConnection {
                                             if self.advertisable_addresses(&health.borrow()) != advertised_addresses.as_slice() {
                                                 tick.reset_immediately();
                                             }
-                                            log::trace!("xscc.session.compact_confirmation_verified");
+                                            log::trace!("management.session.compact_confirmation_verified");
                                         }
                                     } else {
                                         pending_renewal = Some(pending);
@@ -513,7 +514,7 @@ impl ManagerConnection {
                 Some(result) = execution.acknowledging.next(), if !execution.acknowledging.is_empty() => {
                     let (id, digest, result) = result.map_err(|_| TransportError::Configuration)?;
                     result.map_err(|_| TransportError::Configuration)?;
-                    if execution.completed.get(&id).is_some_and(|(_, report)| xscs_protocol::report_digest(report).ok().as_deref() == Some(&digest)) {
+                    if execution.completed.get(&id).is_some_and(|(_, report)| device_management_protocol::report_digest(report).ok().as_deref() == Some(&digest)) {
                         execution.completed.remove(&id);
                         superseded.remove(&id);
                     }
@@ -544,7 +545,7 @@ impl ManagerConnection {
                     }
                     let diagnostics = if fresh { observation.diagnostics.filter(|snapshot| last_snapshot.as_ref() != Some(snapshot)) } else { None };
                     if let Some(snapshot) = &diagnostics { last_snapshot = Some(snapshot.clone()); }
-                    xscs_protocol::validate_addresses(&addresses).map_err(|_| TransportError::Configuration)?;
+                    device_management_protocol::validate_addresses(&addresses).map_err(|_| TransportError::Configuration)?;
                     advertised_addresses.clone_from(&addresses);
                     send(&mut socket, ClientMessage::Heartbeat { diagnostics, addresses }).await?;
                     if let Some(snapshot) = &compact_snapshot
@@ -588,7 +589,8 @@ fn receipt_requires_commit(
     digest: &str,
     finalized: bool,
 ) -> Result<bool, TransportError> {
-    let current_digest = current.and_then(|(_, report)| xscs_protocol::report_digest(report).ok());
+    let current_digest =
+        current.and_then(|(_, report)| device_management_protocol::report_digest(report).ok());
     if superseded.is_some_and(|(previous, sent)| previous == fingerprint && sent == digest)
         && current_digest.as_deref() != Some(digest)
     {
@@ -621,8 +623,8 @@ impl ExecutionState {
         &mut self,
         socket: &mut Socket,
         executor: Arc<Executor<A, J>>,
-        mode: xscs_protocol::DeliveryMode,
-        task: Box<xscs_protocol::Task>,
+        mode: device_management_protocol::DeliveryMode,
+        task: Box<device_management_protocol::Task>,
         budget: (u64, u64),
         superseded: &mut BTreeMap<String, (String, String)>,
     ) -> Result<(), TransportError> {
@@ -651,7 +653,7 @@ impl ExecutionState {
         {
             return Err(TransportError::Protocol);
         }
-        if mode == xscs_protocol::DeliveryMode::InspectOnly {
+        if mode == device_management_protocol::DeliveryMode::InspectOnly {
             // On this ordered socket, Progress separates earlier replayed
             // results from the result of this inspection, including cache hits.
             send(
@@ -664,7 +666,7 @@ impl ExecutionState {
             .await?;
         }
         if let Some((_, report)) = self.completed.get(&task.operation_id) {
-            if mode != xscs_protocol::DeliveryMode::InspectOnly
+            if mode != device_management_protocol::DeliveryMode::InspectOnly
                 || !matches!(report, Report::Unknown { .. })
             {
                 send(
@@ -681,14 +683,15 @@ impl ExecutionState {
                 task.operation_id.clone(),
                 (
                     fingerprint.clone(),
-                    xscs_protocol::report_digest(report).map_err(|_| TransportError::Protocol)?,
+                    device_management_protocol::report_digest(report)
+                        .map_err(|_| TransportError::Protocol)?,
                 ),
             );
             // An inspect request must collect fresh evidence.
             self.completed.remove(&task.operation_id);
         }
         let id = task.operation_id.clone();
-        let deadline = (mode == xscs_protocol::DeliveryMode::Execute)
+        let deadline = (mode == device_management_protocol::DeliveryMode::Execute)
             .then(|| ExecutionDeadline::received(budget.0, budget.1));
         let handle =
             tokio::spawn(async move { executor.deliver_before(&task, mode, deadline).await });
@@ -712,7 +715,7 @@ impl ExecutionState {
                 if matches!(
                     report,
                     Report::Unknown {
-                        reason: xscs_protocol::Uncertainty::PersistenceFailure
+                        reason: device_management_protocol::Uncertainty::PersistenceFailure
                     }
                 ) {
                     return Err(TransportError::ShutdownIncomplete);

@@ -289,7 +289,7 @@ def main():
         raise ValueError('IDR header patch line count differs from production')
     header = '\n'.join(line[1:] for line in added[1:]) + '\n'
     temporary_root = Path(tempfile.gettempdir()).resolve()
-    with tempfile.TemporaryDirectory(prefix='xscc-amf-keyframe-', dir=temporary_root) as directory:
+    with tempfile.TemporaryDirectory(prefix='amf-keyframe-', dir=temporary_root) as directory:
         work = Path(directory).resolve()
         if work.parent != temporary_root:
             raise ValueError('IDR test directory escaped its temporary root')

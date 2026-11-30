@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use xcss::contracts::{ReleaseIdentity, SchemaIdentity};
 use xcss::secret_envelope::EnvelopeDomain;
-const PRODUCT: &str = "xscs";
+const PRODUCT: &str = "handy-desk-server";
 fn root_path(value: &str) -> Value {
     json!({"base":"root","value":value,"fallback":null,"suffix":"","encoding":"path"})
 }
@@ -181,7 +181,7 @@ pub(crate) fn emit(
         .remove("database")
         .unwrap();
     database["name"] = json!(PRODUCT);
-    database["path"] = data_file(&format!("{PRODUCT}.sqlite3"));
+    database["path"] = data_file(crate::database_definition::DATABASE_FILE);
     database["ddl"] = asset(&directory, "current-schema.sql", ddl.as_bytes());
     database["validation"] = json!([authorization_material()]);
     add_operation_material(&directory, &mut database);
@@ -198,7 +198,11 @@ pub(crate) fn emit(
     material["secrets"] = json!([secret_material()]);
     let state = crate::config_definition::data_path_spec();
     let instance = data_file(".state-instance.lock");
-    let database_lock = data_file(".xscs.sqlite3.xscs.instance.lock");
+    let database_lock = data_file(&format!(
+        ".{}{}",
+        crate::database_definition::DATABASE_FILE,
+        crate::database_definition::DATABASE_LOCK_SUFFIX
+    ));
     material["resources"] = json!({"state_paths":[state,root_path("config")],"writable_paths":[state,root_path("logs"),root_path("run")],"readonly_paths":[root_path("config/config.json")],"shared_paths":[],"business_paths":[],"business_directories":[],"config_write_paths":[],"private_directories":[state,root_path("logs"),root_path("run")],"runtime_locks":[{"path":instance,"kind":"file"},{"path":database_lock,"kind":"file"}]});
     material["writers"] = json!([{"role":"server","service":format!("{PRODUCT}.service"),"configuration_paths":[root_path("config/config.json")]}]);
     material["media"] = Value::Null;
@@ -265,10 +269,12 @@ fn add_operation_material(directory: &Path, database: &mut Value) {
         "cases":[{"name":"current-uuid","input":"00112233-4455-4677-8899-aabbccddeeff","valid":true},
             {"name":"nil-current-uuid","input":"00000000-0000-0000-0000-000000000000","valid":true},
             {"name":"invalid-current-uuid","input":"invalid-identity","valid":false}]}));
-    let request_schema =
-        serde_json::to_value(schemars::schema_for!(xscs_protocol::StoredRequest)).unwrap();
+    let request_schema = serde_json::to_value(schemars::schema_for!(
+        device_management_protocol::StoredRequest
+    ))
+    .unwrap();
     let mut commands = serde_json::Map::new();
-    for command in xscs_protocol::COMMAND_STORAGE_CONTRACTS {
+    for command in device_management_protocol::COMMAND_STORAGE_CONTRACTS {
         commands.insert(
             command.kind.into(),
             json!({"action":command.action,"resource_class":command.resource}),
@@ -281,15 +287,15 @@ fn add_operation_material(directory: &Path, database: &mut Value) {
             {"source":"literal","value":std::str::from_utf8(OPERATION_REQUEST_FIELD).unwrap()}],
         "ciphertext_prefix":format!("{PREFIX}{}:",crate::secret_definition::KEY_ID),"ciphertext_encoding":"base64",
         "key_secret":"instance-secrets.credential_key","maximum_rows":2_000_000,
-        "maximum_payload_bytes":xscs_protocol::MAX_MESSAGE_BYTES*2,"maximum_plaintext_bytes":xscs_protocol::MAX_MESSAGE_BYTES,
+        "maximum_payload_bytes":device_management_protocol::MAX_MESSAGE_BYTES*2,"maximum_plaintext_bytes":device_management_protocol::MAX_MESSAGE_BYTES,
         "query":"SELECT operation_id,action,target_key,namespace AS resource_namespace,CAST(request_payload AS TEXT) AS payload_json,lower(hex(request_fingerprint)) AS request_fingerprint FROM _common_operations",
         "fingerprint":{"algorithm":"hmac-sha256","hkdf_salt":std::str::from_utf8(HKDF_SALT).unwrap(),"hkdf_info":std::str::from_utf8(REQUEST_FINGERPRINT_INFO).unwrap()},
         "request_schema":request_schema,"action_pointer":"/command/kind","binding_device_pointer":"/binding/device_id",
-        "binding_installation_pointer":"/binding/installation_id","namespace_prefix":"xscc.client.v2","commands":commands});
+        "binding_installation_pointer":"/binding/installation_id","namespace_prefix":"device.client.v2","commands":commands});
     let cases: Value =
         serde_json::from_str(include_str!("../../../schema/validation/operation.json")).unwrap();
     database["validation"].as_array_mut().unwrap().push(json!({"kind":"wrapped-sgev-operation-v1","description":"Current durable request SGEV, keyed fingerprint, strict plaintext and dispatch identity","parameters":parameters,"cases":cases}));
-    let definitions = xscs_protocol::persistent_json_definitions();
+    let definitions = device_management_protocol::persistent_json_definitions();
     for (name, column) in [
         ("snapshot", "diagnostics_json"),
         ("capabilities", "capabilities_json"),
@@ -300,6 +306,6 @@ fn add_operation_material(directory: &Path, database: &mut Value) {
             &format!("{name}.schema.json"),
             &serde_json::to_vec(&definition["schema"]).unwrap(),
         );
-        database["validation"].as_array_mut().unwrap().push(json!({"kind":"sqlite-json-schema-v1","description":format!("Product-owned current {name} semantics"),"parameters":{"maximum_bytes":xscs_protocol::MAX_REPORT_BYTES,"maximum_rows":2_000_000,"schema":definition["schema"],"rules":definition["rules"],"query":format!("SELECT {column} AS value FROM devices WHERE {column} IS NOT NULL")},"cases":definition["cases"]}));
+        database["validation"].as_array_mut().unwrap().push(json!({"kind":"sqlite-json-schema-v1","description":format!("Product-owned current {name} semantics"),"parameters":{"maximum_bytes":device_management_protocol::MAX_REPORT_BYTES,"maximum_rows":2_000_000,"schema":definition["schema"],"rules":definition["rules"],"query":format!("SELECT {column} AS value FROM devices WHERE {column} IS NOT NULL")},"cases":definition["cases"]}));
     }
 }

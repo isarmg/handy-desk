@@ -1,4 +1,4 @@
-use xscc_native_ui::dashboard as ui;
+use native_ui::dashboard as ui;
 
 use crate::{
     management::{self, Command, Event},
@@ -10,14 +10,14 @@ use gpui::{
     AppContext, AppLifecyclePhase, Context, Entity, IntoElement, Render, Subscription, Window, div,
     prelude::*, px, rgb,
 };
-use std::{
-    path::PathBuf,
-    sync::{Arc, mpsc},
-};
-use xscc_native_management::{
+use native_management::{
     account::{valid_email, valid_password},
     enrollment::ServerOrigin,
     manager::{ACCOUNT_EMAIL_REQUIRED, Status},
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

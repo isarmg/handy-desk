@@ -1192,6 +1192,7 @@ name = "device-management"
 version = "4.0.0"
 dependencies = [
  "async-trait",
+ "device-management-protocol",
  "futures-util",
  "log",
  "serde",
@@ -1200,8 +1201,19 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
- "xscs-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "device-management-protocol"
+version = "4.0.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3465,6 +3477,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-management"
+version = "4.0.0"
+dependencies = [
+ "async-trait",
+ "device-management",
+ "hex",
+ "hmac",
+ "libc",
+ "rand 0.10.3",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+ "windows 0.61.3",
+ "zeroize",
+]
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5481,6 +5515,26 @@ dependencies = [
  "proc-macro2 1.0.107",
  "quote 1.0.47",
  "spin_on",
+]
+
+[[package]]
+name = "slint-validation"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base",
+ "device-management",
+ "image",
+ "libc",
+ "native-management",
+ "openssl",
+ "protobuf",
+ "scrap",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "tokio",
 ]
 
 [[package]]
@@ -7837,60 +7891,6 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
-
-[[package]]
-name = "xscc-native-management"
-version = "4.0.0"
-dependencies = [
- "async-trait",
- "device-management",
- "hex",
- "hmac",
- "libc",
- "rand 0.10.3",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "tokio",
- "url",
- "uuid",
- "windows 0.61.3",
- "zeroize",
-]
-
-[[package]]
-name = "xscc-slint-validation"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base",
- "device-management",
- "image",
- "libc",
- "openssl",
- "protobuf",
- "scrap",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "tokio",
- "xscc-native-management",
-]
-
-[[package]]
-name = "xscs-protocol"
-version = "4.0.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "uuid",
-]
 
 [[package]]
 name = "yazi"
