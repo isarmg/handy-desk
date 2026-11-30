@@ -65,6 +65,8 @@ PLATFORMS = {
         NVENC_13_1,
     ),
     'windows-amd64': (
+        Source('libvirtualhid/third-party/lizardbyte-common', 'LizardByte/lizardbyte-common',
+               'f9d91e1d29b7473f58e43acde4579da4e56c4abe', 'src/common/env.cpp'),
         Source('nvapi', 'NVIDIA/nvapi', 'cd6918f60b3c9a0476fdfe7e89bb32330602049d', 'nvapi.h'),
         Source('ViGEmClient', 'LizardByte/Virtual-Gamepad-Emulation-Client',
                '8d71f6740ffff4671cdadbca255ce528e3cd3fef', 'src/ViGEmClient.cpp'),
