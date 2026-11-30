@@ -67,7 +67,7 @@ def prepare(destination):
                     raise ValueError(f'{relative} could not be staged. {error}') from error
                 time.sleep(retry_delay(error.retry_after, delay))
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         for _ in pool.map(stage, artifacts):
             pass
     print(f'Verified {len(artifacts)} Android toolchain artifacts in {destination}')

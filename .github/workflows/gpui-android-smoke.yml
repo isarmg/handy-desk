@@ -317,7 +317,15 @@ jobs:
           python3 .github/scripts/test-gpui-android-ime.py
           python3 .github/scripts/test-gpui-android-editor-action.py
 
+      - name: Restore pinned Android Maven tools
+        id: maven-tools-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/xscc-android-tools
+          key: gpui-android-maven-${{ runner.os }}-${{ hashFiles('packaging/gpui-android/toolchain-maven.sha256') }}
+
       - name: Install pinned Gradle, Android SDK, and Maven build tools
+        id: android-build-tools
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -329,6 +337,13 @@ jobs:
           android_tool_maven="$RUNNER_TEMP/xscc-android-tools"
           python3 .github/scripts/prepare-gpui-android-toolchain.py "$android_tool_maven"
           echo "XSCC_ANDROID_TOOL_MAVEN=$android_tool_maven" >> "$GITHUB_ENV"
+
+      - name: Cache verified Android Maven tools
+        if: steps.android-build-tools.outcome == 'success' && steps.maven-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/xscc-android-tools
+          key: ${{ steps.maven-tools-cache.outputs.cache-primary-key }}
 
       - name: Prepare stable management-preview signature
         if: matrix.flavor == 'management'
