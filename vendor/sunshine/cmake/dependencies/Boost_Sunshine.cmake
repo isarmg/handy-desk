@@ -12,10 +12,6 @@ set(BOOST_COMPONENTS
 )
 # system is not used by Sunshine, but by Simple-Web-Server, added here for convenience
 
-if(NOT WIN32)
-    list(APPEND BOOST_COMPONENTS locale)
-endif()
-
 # algorithm, preprocessor, scope, and uuid are not used by Sunshine, but by libdisplaydevice, added here for convenience
 if(WIN32)
     list(APPEND BOOST_COMPONENTS
