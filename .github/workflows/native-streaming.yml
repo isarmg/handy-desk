@@ -62,7 +62,7 @@ jobs:
             libssl-dev libopus-dev libdrm-dev libgbm-dev libcap-dev libevdev-dev \
             libva-dev libvulkan-dev libnuma-dev libwayland-dev libglib2.0-dev \
             libpipewire-0.3-dev libpulse-dev libx11-dev libx11-xcb-dev libxcb-shm0-dev libxcb-xfixes0-dev \
-            libxfixes-dev libxrandr-dev libxtst-dev libsystemd-dev libudev-dev nlohmann-json3-dev
+            libxfixes-dev libxrandr-dev libxtst-dev libudev-dev nlohmann-json3-dev
       - name: Prepare pinned dependency sources and FFmpeg
         run: |
           python3 scripts/test-prepare-sunshine-dependencies.py
@@ -87,7 +87,7 @@ jobs:
           test "$status" -eq 2
           grep -F 'Start the streaming host from XSCC.' "$RUNNER_TEMP/sunshine-startup.txt"
           status=0
-          env -u XSCC_SUNSHINE_PROFILE "$sunshine" --xscc-managed </dev/null \
+          XSCC_SUNSHINE_PROFILE="$RUNNER_TEMP/sunshine-profile" "$sunshine" --xscc-managed </dev/null \
             >"$RUNNER_TEMP/sunshine-startup.txt" 2>&1 || status=$?
           test "$status" -eq 2
           grep -F 'Missing the XSCC streaming profile or owner pipe.' "$RUNNER_TEMP/sunshine-startup.txt"
