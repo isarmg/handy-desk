@@ -3,7 +3,7 @@ use super::{
     topology::{self, Topology},
     LOCK,
 };
-use crate::server::video_service::{wait_for_capture_idle, CaptureIdleGuard};
+use crate::server::capture_lifecycle::{wait_for_capture_idle, CaptureIdleGuard};
 use hbb_common::{anyhow, bail, ResultType};
 use std::{
     collections::BTreeSet,

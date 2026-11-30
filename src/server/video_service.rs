@@ -18,14 +18,8 @@
 // to-do:
 // https://slhck.info/video/2017/03/01/rate-control.html
 
-#[cfg(any(windows, test))]
-mod capture_lifecycle;
 #[cfg(windows)]
 mod encoder_retirement;
-#[cfg(windows)]
-pub(super) use capture_lifecycle::begin_connection;
-#[cfg(windows)]
-pub(crate) use capture_lifecycle::{wait_for_capture_idle, CaptureIdleGuard};
 
 #[cfg(any(feature = "gpui-host", all(windows, feature = "vram"), test))]
 mod frame_pacing;

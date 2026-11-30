@@ -1,5 +1,6 @@
 use super::topology::Topology;
 use super::*;
+use crate::virtual_display_manager::session_cleanup::temporary_displays_need_cleanup;
 use base::session_protocol::virtual_display::{
     VirtualDisplayConfiguration, VirtualDisplayMode, VirtualDisplayState, PROTOCOL_VERSION,
 };
@@ -50,8 +51,8 @@ fn policy(folder: &Path) -> ResultType<Option<VirtualDisplayConfiguration>> {
 }
 
 pub(super) fn capture_idle_for_change(
-) -> ResultType<crate::server::video_service::CaptureIdleGuard<'static>> {
-    crate::server::video_service::wait_for_capture_idle(Duration::from_secs(5)).map_err(|cause| {
+) -> ResultType<crate::server::capture_lifecycle::CaptureIdleGuard<'static>> {
+    crate::server::capture_lifecycle::wait_for_capture_idle(Duration::from_secs(5)).map_err(|cause| {
         anyhow::anyhow!("屏幕捕获未能安全释放，显示设备未更改；请断开远控会话后重试：{cause}")
     })
 }
@@ -464,12 +465,6 @@ pub(crate) fn configure(config: &VirtualDisplayConfiguration) -> ResultType<Virt
             );
         }
     }
-}
-
-fn temporary_displays_need_cleanup(state: &VirtualDisplayState) -> bool {
-    state.status != "external_owned"
-        && !state.persistent
-        && (state.configured_count > 0 || state.present_count > 0)
 }
 
 pub(crate) fn cleanup_required_at_exit() -> ResultType<bool> {

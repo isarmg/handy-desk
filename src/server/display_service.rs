@@ -625,7 +625,7 @@ fn temporary_display_will_be_removed(
 // Classify while the owned temporary paths are still active. Detach changes
 // that state, so a later query cannot identify which saved modes must be ignored.
 #[cfg(windows)]
-pub(super) fn temporary_resolution_changes_before_removal() -> ResultType<Vec<String>> {
+pub(crate) fn temporary_resolution_changes_before_removal() -> ResultType<Vec<String>> {
     if CHANGED_RESOLUTIONS.read().unwrap().is_empty() {
         return Ok(Vec::new());
     }
@@ -666,7 +666,7 @@ fn discard_resolution_changes_for_removed_displays(
 }
 
 #[cfg(windows)]
-pub(super) fn discard_detached_resolution_changes(removed: &[String]) {
+pub(crate) fn discard_detached_resolution_changes(removed: &[String]) {
     let skipped = discard_resolution_changes_for_removed_displays(
         &mut CHANGED_RESOLUTIONS.write().unwrap(),
         removed,
@@ -696,12 +696,12 @@ fn retained_virtual_display(
 }
 
 #[cfg(windows)]
-pub(super) fn has_resolution_changes() -> bool {
+pub(crate) fn has_resolution_changes() -> bool {
     !CHANGED_RESOLUTIONS.read().unwrap().is_empty()
 }
 
 #[cfg(windows)]
-pub(super) fn restore_session_resolutions(idle: &super::video_service::CaptureIdleGuard<'_>) {
+pub(crate) fn restore_session_resolutions(idle: &super::capture_lifecycle::CaptureIdleGuard<'_>) {
     if !has_resolution_changes() {
         return;
     }
@@ -736,7 +736,7 @@ pub fn restore_resolutions() {
 }
 
 #[cfg(windows)]
-pub(super) fn restore_resolutions(idle: &super::video_service::CaptureIdleGuard<'_>) {
+pub(crate) fn restore_resolutions(idle: &super::capture_lifecycle::CaptureIdleGuard<'_>) {
     let changed = std::mem::take(&mut *CHANGED_RESOLUTIONS.write().unwrap());
     for (name, res) in changed {
         let started = std::time::Instant::now();

@@ -1,5 +1,5 @@
 use std::{
-    sync::{Condvar, Mutex, MutexGuard},
+    sync::{Condvar, Mutex},
     time::Duration,
 };
 
@@ -100,6 +100,7 @@ impl CaptureLifecycle {
         self.state.lock().unwrap().cleanup
     }
 
+    #[cfg(test)]
     fn connection(&self, timeout: Duration) -> Result<ConnectionStartGuard<'_>, &'static str> {
         let (state, _) = self
             .changed
@@ -124,8 +125,9 @@ static CAPTURE_LIFECYCLE: CaptureLifecycle = CaptureLifecycle::new();
 
 pub(crate) struct CaptureGuard<'a>(&'a CaptureLifecycle);
 pub(crate) struct CaptureIdleGuard<'a>(&'a CaptureLifecycle);
-pub(crate) struct ConnectionStartGuard<'a> {
-    _state: MutexGuard<'a, State>,
+#[cfg(test)]
+struct ConnectionStartGuard<'a> {
+    _state: std::sync::MutexGuard<'a, State>,
 }
 
 impl Drop for CaptureGuard<'_> {
@@ -169,13 +171,6 @@ pub(crate) fn wait_for_capture_idle(
     timeout: Duration,
 ) -> Result<CaptureIdleGuard<'static>, &'static str> {
     CAPTURE_LIFECYCLE.idle(timeout)
-}
-
-#[cfg(windows)]
-pub(crate) fn begin_connection(
-    timeout: Duration,
-) -> Result<ConnectionStartGuard<'static>, &'static str> {
-    CAPTURE_LIFECYCLE.connection(timeout)
 }
 
 #[cfg(test)]

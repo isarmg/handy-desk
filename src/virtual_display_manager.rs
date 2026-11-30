@@ -8,7 +8,11 @@ pub const RUSTDESK_IDD_DEVICE_STRING: &'static str = "RustDeskIddDriver Device\0
 pub const AMYUNI_IDD_DEVICE_STRING: &'static str = "USB Mobile Monitor Virtual Display\0";
 
 mod mtt_vdd;
+mod session_cleanup;
 pub(crate) use mtt_vdd::current_display_mode as virtual_display_mode;
+#[cfg(all(feature = "managed", feature = "gpui-host"))]
+pub(crate) use session_cleanup::cleanup_orphaned_virtual_displays;
+pub(crate) use session_cleanup::finish_session_display;
 
 #[cfg(feature = "gpui-host")]
 const IDD_IMPL: &str = IDD_IMPL_MTT_VDD;
@@ -993,7 +997,7 @@ pub(crate) fn session_display_cleanup_required() -> ResultType<bool> {
 }
 
 pub(crate) fn prepare_session_display_removal(
-    idle: &crate::server::video_service::CaptureIdleGuard<'_>,
+    idle: &crate::server::capture_lifecycle::CaptureIdleGuard<'_>,
 ) -> ResultType<()> {
     if IDD_IMPL != IDD_IMPL_MTT_VDD {
         return Ok(());

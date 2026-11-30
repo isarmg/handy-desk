@@ -812,7 +812,7 @@ pub(super) fn session_display_active() -> bool {
 }
 
 pub(super) fn prepare_session_display_removal(
-    _idle: &crate::server::video_service::CaptureIdleGuard<'_>,
+    _idle: &crate::server::capture_lifecycle::CaptureIdleGuard<'_>,
 ) -> ResultType<()> {
     let _guard = LOCK.lock().unwrap();
     presentation::detach_for_removal_locked()

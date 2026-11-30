@@ -375,9 +375,9 @@ jobs:
       - name: Test native codec probe parser and failure handling
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::hwcodec::tests"
-      - name: Test idle host input unblock is a no-op
+      - name: Test managed Sunshine handshake limits
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::connection::test::unblock_without_owned_input_block_is_a_noop"
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::sunshine_session::tests"
       - name: Prepare disposable virtual display driver check
         if: inputs.validate_virtual_display_driver
         timeout-minutes: 10

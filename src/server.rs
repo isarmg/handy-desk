@@ -1,11 +1,10 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, RwLock, Weak},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 
 use base::message_proto::*;
-pub use connection::*;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use hbb_common::config::Config2;
 use hbb_common::{
@@ -15,17 +14,18 @@ use hbb_common::{
     config::Config,
     log,
     protobuf::Enum,
-    rendezvous_proto::ControlPermissions,
     timeout, tokio, ResultType,
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use service::ServiceTmpl;
 use service::{EmptyExtraFieldService, GenericService, Service, Subscriber};
-use video_service::VideoSource;
+pub use service::{ConnInner, Sender};
 
 use crate::ipc::Data;
 
 pub mod audio_service;
+#[cfg(any(windows, test))]
+pub(crate) mod capture_lifecycle;
 cfg_if::cfg_if! {
 if #[cfg(not(target_os = "ios"))] {
 mod clipboard_service;
@@ -57,7 +57,6 @@ pub mod input_service {
     pub const NAME_WINDOW_FOCUS: &'static str = "";
 }
 
-mod connection;
 pub mod display_service;
 #[cfg(windows)]
 pub mod portable_service;
@@ -67,7 +66,13 @@ mod video_qos;
 pub mod video_service;
 
 pub type Childs = Arc<Mutex<Vec<std::process::Child>>>;
-type ConnMap = HashMap<i32, ConnInner>;
+
+pub(crate) fn controlled_session_count() -> usize {
+    #[cfg(feature = "gpui-host")]
+    return crate::management::sunshine_session::active_session_count();
+    #[cfg(not(feature = "gpui-host"))]
+    0
+}
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 const CONFIG_SYNC_INTERVAL_SECS: f32 = 0.3;
@@ -78,178 +83,6 @@ const CONFIG_SYNC_INITIAL_WAIT_SECS: u64 = 3;
 
 lazy_static::lazy_static! {
     pub static ref CHILD_PROCESS: Childs = Default::default();
-}
-
-pub struct Server {
-    connections: ConnMap,
-    services: HashMap<String, Box<dyn Service>>,
-}
-
-pub type ServerPtrWeak = Weak<RwLock<Server>>;
-
-impl Server {
-    fn is_video_service_name(name: &str) -> bool {
-        name.starts_with(VideoSource::Monitor.service_name_prefix())
-    }
-
-    pub fn try_add_monitor_service(&mut self, display_idx: usize) {
-        let monitor_service_name =
-            video_service::get_service_name(VideoSource::Monitor, display_idx);
-        if !self.contains(&monitor_service_name) {
-            self.add_service(Box::new(video_service::new(
-                VideoSource::Monitor,
-                display_idx,
-            )));
-        }
-    }
-
-    pub fn add_monitor_connection(
-        &mut self,
-        conn: ConnInner,
-        noperms: &Vec<&'static str>,
-        display_idx: usize,
-    ) {
-        let monitor_service_name =
-            video_service::get_service_name(VideoSource::Monitor, display_idx);
-        for s in self.services.values() {
-            let name = s.name();
-            if Self::is_video_service_name(&name) && name != monitor_service_name {
-                continue;
-            }
-            if !noperms.contains(&(&name as _)) {
-                s.on_subscribe(conn.clone());
-            }
-        }
-        #[cfg(target_os = "macos")]
-        self.update_enable_retina();
-        self.connections.insert(conn.id(), conn);
-    }
-
-    pub fn remove_connection(&mut self, conn: &ConnInner) {
-        for s in self.services.values() {
-            s.on_unsubscribe(conn.id());
-        }
-        self.connections.remove(&conn.id());
-        #[cfg(target_os = "macos")]
-        self.update_enable_retina();
-    }
-
-    pub fn close_connections(&mut self) {
-        let conn_inners: Vec<_> = self.connections.values_mut().collect();
-        for c in conn_inners {
-            let mut misc = Misc::new();
-            misc.set_stop_service(true);
-            let mut msg = Message::new();
-            msg.set_misc(misc);
-            c.send(Arc::new(msg));
-        }
-    }
-
-    fn add_service(&mut self, service: Box<dyn Service>) {
-        let name = service.name();
-        self.services.insert(name, service);
-    }
-
-    pub fn contains(&self, name: &str) -> bool {
-        self.services.contains_key(name)
-    }
-
-    pub fn subscribe(&mut self, name: &str, conn: ConnInner, sub: bool) {
-        if let Some(s) = self.services.get(name) {
-            if s.is_subed(conn.id()) == sub {
-                return;
-            }
-            if sub {
-                s.on_subscribe(conn.clone());
-            } else {
-                s.on_unsubscribe(conn.id());
-            }
-            #[cfg(target_os = "macos")]
-            self.update_enable_retina();
-        }
-    }
-
-    pub fn set_video_service_opt(
-        &self,
-        display: Option<(VideoSource, usize)>,
-        opt: &str,
-        value: &str,
-    ) {
-        for (k, v) in self.services.iter() {
-            if let Some((source, display)) = display {
-                if k != &video_service::get_service_name(source, display) {
-                    continue;
-                }
-            }
-
-            if Self::is_video_service_name(k) {
-                v.set_option(opt, value);
-            }
-        }
-    }
-
-    fn get_subbed_displays_count(&self, conn_id: i32) -> usize {
-        self.services
-            .keys()
-            .filter(|k| {
-                Self::is_video_service_name(k)
-                    && self
-                        .services
-                        .get(*k)
-                        .map(|s| s.is_subed(conn_id))
-                        .unwrap_or(false)
-            })
-            .count()
-    }
-
-    fn capture_displays(
-        &mut self,
-        conn: ConnInner,
-        source: VideoSource,
-        displays: &[usize],
-        include: bool,
-        exclude: bool,
-    ) {
-        let displays = displays
-            .iter()
-            .map(|d| video_service::get_service_name(source, *d))
-            .collect::<Vec<_>>();
-        let keys = self.services.keys().cloned().collect::<Vec<_>>();
-        for name in keys.iter() {
-            if Self::is_video_service_name(&name) {
-                if displays.contains(&name) {
-                    if include {
-                        self.subscribe(&name, conn.clone(), true);
-                    }
-                } else {
-                    if exclude {
-                        self.subscribe(&name, conn.clone(), false);
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn update_enable_retina(&self) {
-        let mut video_service_count = 0;
-        for (name, service) in self.services.iter() {
-            if Self::is_video_service_name(&name) && service.ok() {
-                video_service_count += 1;
-            }
-        }
-        *scrap::quartz::ENABLE_RETINA.lock().unwrap() = video_service_count < 2;
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        for s in self.services.values() {
-            s.join();
-        }
-        #[cfg(target_os = "linux")]
-        wayland::clear();
-    }
 }
 
 pub fn check_zombie() {

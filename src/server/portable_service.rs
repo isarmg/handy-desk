@@ -1410,13 +1410,7 @@ pub mod client {
                                                             },
                                                             ConnCount(None) => {
                                                                 if !quick_support {
-                                                                    let remote_count = crate::server::AUTHED_CONNS
-                                                                        .lock()
-                                                                        .unwrap()
-                                                                        .iter()
-                                                                        .filter(|c| c.conn_type == crate::server::AuthConnType::Remote)
-                                                                        .count();
-                                                                    stream.send(&Data::DataPortableService(ConnCount(Some(remote_count)))).await.ok();
+                                                                    stream.send(&Data::DataPortableService(ConnCount(Some(0)))).await.ok();
                                                                 }
                                                             },
                                                             WillClose => {

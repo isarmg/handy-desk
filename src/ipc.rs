@@ -379,7 +379,10 @@ pub async fn start(postfix: &str) -> ResultType<()> {
     let mut incoming = new_listener(postfix).await?;
     #[cfg(all(windows, feature = "managed", feature = "gpui-host"))]
     if postfix.is_empty() && is_server() && crate::gpui_host::is_host() {
-        tokio::task::spawn_blocking(crate::server::cleanup_orphaned_virtual_displays).await?;
+        tokio::task::spawn_blocking(
+            crate::virtual_display_manager::cleanup_orphaned_virtual_displays,
+        )
+        .await?;
     }
     loop {
         if let Some(result) = incoming.next().await {
@@ -600,13 +603,11 @@ async fn handle(data: Data, stream: &mut Connection) {
             allow_err!(stream.send(&Data::SystemInfo(Some(info))).await);
         }
         Data::ClickTime(_) => {
-            let t = crate::server::CLICK_TIME.load(Ordering::SeqCst);
-            allow_err!(stream.send(&Data::ClickTime(t)).await);
+            allow_err!(stream.send(&Data::ClickTime(0)).await);
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Data::MouseMoveTime(_) => {
-            let t = crate::server::MOUSE_MOVE_TIME.load(Ordering::SeqCst);
-            allow_err!(stream.send(&Data::MouseMoveTime(t)).await);
+            allow_err!(stream.send(&Data::MouseMoveTime(0)).await);
         }
         Data::Close => {
             log::info!("Receive close message");
@@ -620,7 +621,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                 crate::management::shutdown().await;
                 #[cfg(windows)]
                 if is_server() {
-                    match tokio::task::spawn_blocking(crate::server::finish_session_display).await {
+                    match tokio::task::spawn_blocking(
+                        crate::virtual_display_manager::finish_session_display,
+                    )
+                    .await
+                    {
                         Ok(Ok(())) => {}
                         Ok(Err(error)) => {
                             log::error!(
@@ -790,7 +795,7 @@ async fn handle(data: Data, stream: &mut Connection) {
             allow_err!(
                 stream
                     .send(&Data::ControlledSessionCount(
-                        crate::Connection::alive_conns().len()
+                        crate::server::controlled_session_count()
                     ))
                     .await
             );
@@ -887,12 +892,9 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
 
         Data::ControlPermissionsRemoteModify(_) => {
-            use hbb_common::rendezvous_proto::control_permissions::Permission;
-            let state =
-                crate::server::get_control_permission_state(Permission::remote_modify, true);
             allow_err!(
                 stream
-                    .send(&Data::ControlPermissionsRemoteModify(state))
+                    .send(&Data::ControlPermissionsRemoteModify(None))
                     .await
             );
         }

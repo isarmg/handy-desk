@@ -137,7 +137,7 @@ fn change_guarded(name: &str, requested: &Resolution, remember: bool) -> ResultT
 pub(crate) fn restore(
     name: &str,
     original: &Resolution,
-    _idle: &crate::server::video_service::CaptureIdleGuard<'_>,
+    _idle: &crate::server::capture_lifecycle::CaptureIdleGuard<'_>,
 ) -> ResultType<()> {
     if !matches_mode(&current(name)?, original) {
         if original.refresh_rate != 0 {

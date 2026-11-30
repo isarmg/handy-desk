@@ -22,8 +22,13 @@ const MAX_CONTROL_PACKET: usize = 32 * 1024;
 const MAX_CERTIFICATE_PEM: usize = 16 * 1024;
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(2500);
 const LEASE_REQUEST_TIMEOUT: Duration = Duration::from_millis(1800);
-static SESSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+const MAX_SESSIONS: usize = 1;
+static SESSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_SESSIONS);
 static ADMISSION: Admission = Admission::new();
+
+pub(crate) fn active_session_count() -> usize {
+    MAX_SESSIONS - SESSION.available_permits()
+}
 
 pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()> {
     let address = hbb_common::try_into_v4(peer);

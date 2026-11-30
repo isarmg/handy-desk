@@ -1,8 +1,10 @@
 use super::*;
-use crate::session_transport::SharedVideoFrame;
+use crate::session_transport::{MediaSender, SharedVideoFrame};
+use hbb_common::tokio::{sync::mpsc, time::Instant};
 use std::{
     collections::HashSet,
     ops::{Deref, DerefMut},
+    sync::atomic::{AtomicUsize, Ordering},
     thread::{self, JoinHandle},
     time,
 };
@@ -21,6 +23,95 @@ pub trait Service: Send + Sync {
 pub trait Subscriber: Default + Send + Sync + 'static {
     fn id(&self) -> i32;
     fn send(&mut self, msg: Arc<Message>);
+}
+
+pub type Sender = mpsc::UnboundedSender<(Instant, Arc<Message>)>;
+const AUDIO_QUEUE_CAPACITY: usize = 16;
+
+#[derive(Clone, Default)]
+pub struct ConnInner {
+    id: i32,
+    tx: Option<Sender>,
+    tx_video: Option<Sender>,
+    video_writer: Arc<Mutex<Option<MediaSender>>>,
+    queued_audio: Arc<AtomicUsize>,
+}
+
+impl ConnInner {
+    pub fn new(id: i32, tx: Option<Sender>, tx_video: Option<Sender>) -> Self {
+        Self {
+            id,
+            tx,
+            tx_video,
+            video_writer: Default::default(),
+            queued_audio: Default::default(),
+        }
+    }
+
+    fn reserve_audio_slot(&self) -> bool {
+        self.queued_audio
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < AUDIO_QUEUE_CAPACITY).then(|| count + 1)
+            })
+            .is_ok()
+    }
+
+    fn release_audio_slot(&self) {
+        self.queued_audio.fetch_sub(1, Ordering::Relaxed);
+    }
+
+    // Return whether the legacy TCP queue requires a handoff acknowledgement.
+    pub(super) fn send_video(
+        &self,
+        message: Arc<Message>,
+        shared: Option<&SharedVideoFrame<'_>>,
+    ) -> bool {
+        let writer = self.video_writer.lock().unwrap();
+        if let Some(writer) = writer.as_ref() {
+            let _ = match shared {
+                Some(frame) => writer.send_shared_video(frame),
+                None => writer.send_video(message),
+            };
+            false
+        } else {
+            self.tx_video
+                .as_ref()
+                .is_some_and(|tx| tx.send((Instant::now(), message)).is_ok())
+        }
+    }
+}
+
+impl Subscriber for ConnInner {
+    #[inline]
+    fn id(&self) -> i32 {
+        self.id
+    }
+
+    #[inline]
+    fn send(&mut self, msg: Arc<Message>) {
+        // Send SwitchDisplay on the same channel as VideoFrame to avoid send order problems.
+        let tx_by_video = match &msg.union {
+            Some(message::Union::VideoFrame(_)) => true,
+            Some(message::Union::Misc(misc)) => match &misc.union {
+                Some(misc::Union::SwitchDisplay(_)) => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if tx_by_video {
+            self.send_video(msg, None);
+        } else if let Some(tx) = self.tx.as_ref() {
+            let audio = matches!(&msg.union, Some(message::Union::AudioFrame(_)));
+            if audio && !self.reserve_audio_slot() {
+                return;
+            }
+            let sent = tx.send((Instant::now(), msg));
+            if audio && sent.is_err() {
+                self.release_audio_slot();
+            }
+            allow_err!(sent);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -413,5 +504,40 @@ impl ServiceTmpl<ConnInner> {
             }
         }
         conn_ids
+    }
+}
+
+#[cfg(test)]
+mod subscriber_tests {
+    use super::*;
+
+    #[test]
+    fn congested_peer_bounds_queued_audio_and_keeps_the_format_ordered() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut peer = ConnInner::new(1, Some(tx), None);
+        let mut audio = Message::new();
+        audio.set_audio_frame(AudioFrame::new());
+        let audio = Arc::new(audio);
+        let mut misc = Misc::new();
+        misc.set_audio_format(AudioFormat::new());
+        let mut format = Message::new();
+        format.set_misc(misc);
+        let format = Arc::new(format);
+
+        for _ in 0..=AUDIO_QUEUE_CAPACITY {
+            peer.send(audio.clone());
+        }
+        peer.send(format.clone());
+        for _ in 0..AUDIO_QUEUE_CAPACITY {
+            let (_, queued) = rx.try_recv().unwrap();
+            assert!(Arc::ptr_eq(&queued, &audio));
+            peer.release_audio_slot();
+        }
+        assert!(Arc::ptr_eq(&rx.try_recv().unwrap().1, &format));
+        assert!(rx.try_recv().is_err());
+
+        peer.send(audio.clone());
+        assert!(Arc::ptr_eq(&rx.try_recv().unwrap().1, &audio));
+        peer.release_audio_slot();
     }
 }
