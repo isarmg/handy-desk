@@ -3,6 +3,21 @@
 param([switch] $ApprovedDisposableRunner)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Write-SmokeFailure([string] $Phase, [System.Management.Automation.ErrorRecord] $Failure) {
+    # Public annotations contain only a fixed phase and a numeric source line.
+    $location = ''
+    if ($Failure.InvocationInfo -and $Failure.InvocationInfo.ScriptName -eq $PSCommandPath -and $Failure.InvocationInfo.ScriptLineNumber -gt 0) {
+        $location = ',line=' + $Failure.InvocationInfo.ScriptLineNumber
+    }
+    Write-Host "::error file=.github/scripts/test-gpui-host-installer.ps1${location},title=Windows host smoke::${Phase} failed; see the assertion in this script."
+}
+
+$stage = 'preflight'
+trap {
+    if ($stage -in @('preflight', 'verify-uninstall')) { Write-SmokeFailure $stage $_ }
+    break
+}
 if (-not $ApprovedDisposableRunner) { throw 'Host service smoke test requires explicit approval' }
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'This test may run only on a disposable GitHub-hosted Windows runner'
@@ -74,6 +89,7 @@ $publisherCertificate = $null
 $publisherAdded = $false
 $identityHash = $null
 try {
+    $stage = 'install'
     Write-Host 'HOST_CI_STAGE=install'
     Invoke-Installer $installer
     if (-not (Test-Path $sunshine -PathType Leaf) -or
@@ -88,6 +104,7 @@ try {
             throw 'Installed Sunshine failed to start with its packaged dependencies'
         }
     } finally { $env:SUNSHINE_PROFILE = $sunshineProfile }
+    $stage = 'verify-service'
     Write-Host 'HOST_CI_STAGE=verify-service'
     foreach ($program in @(@{ Name = 'Handy Desk Host'; Path = $exe }, @{ Name = 'Handy Desk Sunshine'; Path = $sunshine })) {
         foreach ($protocol in @('TCP', 'UDP')) {
@@ -235,13 +252,20 @@ public static extern uint WTSGetActiveConsoleSessionId();
         if ($external.Count -gt 0) { throw 'Unexpected external TCP activity was observed; stop and investigate before rerunning' }
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
+} catch {
+    Write-SmokeFailure $stage $_
+    throw
 } finally {
     # Remove only the host installed by this test, including when a later assertion fails.
     try {
         if (Test-Path (Join-Path $installed 'Uninstall.exe')) {
             Write-Host 'HOST_CI_STAGE=uninstall'
             try { Invoke-Installer (Join-Path $installed 'Uninstall.exe') }
-            catch { Write-RemainingPackageProcesses; throw }
+            catch {
+                Write-SmokeFailure 'uninstall' $_
+                Write-RemainingPackageProcesses
+                throw
+            }
         }
     } finally {
         if ($publisherAdded) {
@@ -251,6 +275,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
         }
     }
 }
+$stage = 'verify-uninstall'
 $deadline = (Get-Date).AddSeconds(45)
 while (((Get-HostService) -or (Test-Path $exe) -or (Test-Path $key)) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
