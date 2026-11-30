@@ -11,6 +11,8 @@ pub(crate) struct Settings {
     pub(crate) data_dir: PathBuf,
     pub(crate) bind: SocketAddr,
     pub(crate) development: bool,
+    #[serde(default)]
+    pub(crate) compact_policy: bool,
     pub(crate) log_level: String,
     pub(crate) development_web_dir: Option<String>,
 }
@@ -21,6 +23,7 @@ impl Default for Settings {
             data_dir: PathBuf::from("/opt/isarmg/xscs/state"),
             bind: "127.0.0.1:18104".parse().expect("valid default bind"),
             development: false,
+            compact_policy: false,
             log_level: "info".into(),
             development_web_dir: None,
         }

@@ -247,8 +247,18 @@ async fn replace_grants(
     }
     let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let account = accounts::session(&mut tx, &token).await?;
-    accounts::replace_grants(&mut tx, &account.account_id, &recipient, value.device_ids).await?;
+    let affected = accounts::replace_grants(
+        &mut tx,
+        &account.account_id,
+        &recipient,
+        value.device_ids,
+        state.compact_policy,
+    )
+    .await?;
     tx.commit().await?;
+    state
+        .compact_wakes
+        .notify(&affected.into_iter().collect::<Vec<_>>());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -264,7 +274,7 @@ pub(super) async fn enroll(
         return Err(AppError::BadRequest("安装身份无效".into()));
     }
     let (_, account_id) = verify_credentials(&state, &value.username, value.password).await?;
-    let binding = accounts::enroll(
+    let (binding, affected) = accounts::enroll_affected(
         &state.pool,
         &state.secrets,
         &account_id,
@@ -274,7 +284,9 @@ pub(super) async fn enroll(
             name: &value.name,
             role: value.role,
         },
+        state.compact_policy,
     )
     .await?;
+    state.compact_wakes.notify(&affected);
     Ok(json_response(StatusCode::OK, binding))
 }

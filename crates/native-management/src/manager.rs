@@ -101,12 +101,11 @@ pub enum TargetAvailability {
 }
 
 fn peer_availability(
-    peers: &[protocol::AccessPeer],
-    id: uuid::Uuid,
+    peer: Option<(bool, &[HostAddress])>,
     require_address: bool,
 ) -> TargetAvailability {
-    match peers.iter().find(|peer| peer.binding.device_id == id) {
-        Some(peer) if peer.online && (!require_address || !peer.addresses.is_empty()) => {
+    match peer {
+        Some((true, addresses)) if !require_address || !addresses.is_empty() => {
             TargetAvailability::Available
         }
         Some(_) => TargetAvailability::Offline,
@@ -272,9 +271,8 @@ impl NativeManager {
         };
         let access = self.access.read().unwrap();
         let observation = access.as_ref().map(|receiver| receiver.borrow());
-        let policy = observation
-            .as_ref()
-            .and_then(|observation| observation.as_ref().and_then(AccessObservation::policy));
+        let observation = observation.as_ref().and_then(|slot| slot.as_ref());
+        let policy = observation.and_then(AccessObservation::policy);
         Status {
             configured: server.is_some(),
             server,
@@ -287,16 +285,21 @@ impl NativeManager {
             binding: self.binding.read().unwrap().clone(),
             role: policy.map(|p| p.role),
             addresses,
-            peers: policy
-                .map(|p| {
-                    p.peers
+            peers: observation
+                .zip(policy)
+                .map(|(observation, policy)| {
+                    policy
+                        .peers
                         .iter()
-                        .map(|p| PeerView {
-                            binding: p.binding.clone(),
-                            name: p.name.clone(),
-                            role: p.role,
-                            online: p.online,
-                            addresses: p.addresses.clone(),
+                        .map(|peer| {
+                            let (online, addresses) = observation.peer_status(peer);
+                            PeerView {
+                                binding: peer.binding.clone(),
+                                name: peer.name.clone(),
+                                role: peer.role,
+                                online,
+                                addresses: addresses.to_vec(),
+                            }
                         })
                         .collect()
                 })
@@ -316,21 +319,29 @@ impl NativeManager {
             return TargetAvailability::ManagementUnavailable;
         };
         let observation = receiver.borrow();
-        let Some(policy) = observation.as_ref().and_then(AccessObservation::policy) else {
+        let Some(observation) = observation.as_ref() else {
+            return TargetAvailability::ManagementUnavailable;
+        };
+        let Some(policy) = observation.policy() else {
             return TargetAvailability::ManagementUnavailable;
         };
         if policy.role != self.identity.role || policy.role != InstanceRole::Controller {
             return TargetAvailability::Denied;
         }
-        peer_availability(&policy.peers, id, require_address)
+        peer_availability(
+            policy
+                .peers
+                .iter()
+                .find(|peer| peer.binding.device_id == id)
+                .map(|peer| observation.peer_status(peer)),
+            require_address,
+        )
     }
     pub fn target(&self, id: uuid::Uuid, require_address: bool) -> Result<Target> {
         let access = self.access.read().unwrap();
         let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
-        let policy = observation
-            .as_ref()
-            .and_then(AccessObservation::policy)
-            .ok_or(Error::Unavailable)?;
+        let observation = observation.as_ref().ok_or(Error::Unavailable)?;
+        let policy = observation.policy().ok_or(Error::Unavailable)?;
         if self.identity.role != InstanceRole::Controller || policy.role != InstanceRole::Controller
         {
             return Err(Error::Denied);
@@ -338,28 +349,26 @@ impl NativeManager {
         let peer = policy
             .peers
             .iter()
-            .find(|p| {
-                p.binding.device_id == id
-                    && p.online
-                    && (!require_address || !p.addresses.is_empty())
-            })
+            .find(|p| p.binding.device_id == id)
             .ok_or(Error::Denied)?;
+        let (online, addresses) = observation.peer_status(peer);
+        if !online || (require_address && addresses.is_empty()) {
+            return Err(Error::Denied);
+        }
         Ok(Target {
             permit: SessionPermit {
                 controller: policy.binding.clone(),
                 controlled: peer.binding.clone(),
                 epoch: session::epoch(&peer.session_key),
             },
-            addresses: peer.addresses.clone(),
+            addresses: addresses.to_vec(),
         })
     }
     pub fn permit_to(&self, binding: &Binding) -> Result<SessionPermit> {
         let access = self.access.read().unwrap();
         let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
-        let policy = observation
-            .as_ref()
-            .and_then(AccessObservation::policy)
-            .ok_or(Error::Unavailable)?;
+        let observation = observation.as_ref().ok_or(Error::Unavailable)?;
+        let policy = observation.policy().ok_or(Error::Unavailable)?;
         if self.identity.role != InstanceRole::Controller || policy.role != InstanceRole::Controller
         {
             return Err(Error::Denied);
@@ -367,7 +376,7 @@ impl NativeManager {
         let peer = policy
             .peers
             .iter()
-            .find(|peer| peer.binding == *binding && peer.online)
+            .find(|peer| peer.binding == *binding && observation.peer_status(peer).0)
             .ok_or(Error::Denied)?;
         Ok(SessionPermit {
             controller: policy.binding.clone(),
@@ -392,10 +401,8 @@ impl NativeManager {
         }
         let access = self.access.read().unwrap();
         let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
-        let policy = observation
-            .as_ref()
-            .and_then(AccessObservation::policy)
-            .ok_or(Error::Unavailable)?;
+        let observation = observation.as_ref().ok_or(Error::Unavailable)?;
+        let policy = observation.policy().ok_or(Error::Unavailable)?;
         let (own, other) = if role == InstanceRole::Controller {
             (&permit.controller, &permit.controlled)
         } else {
@@ -407,7 +414,7 @@ impl NativeManager {
         let peer = policy
             .peers
             .iter()
-            .find(|p| p.binding == *other && p.online)
+            .find(|p| p.binding == *other && observation.peer_status(p).0)
             .ok_or(Error::Denied)?;
         if !session::matches_epoch(&peer.session_key, &permit.epoch) {
             return Err(Error::Denied);
@@ -687,12 +694,15 @@ impl NativeManager {
             .map(|s| s.server.clone())
             .ok_or(Error::Denied)?;
         let client = EnrollmentClient::new(origin, self.identity)?;
-        let saved = loop {
-            let recovered = tokio::select! {_=shutdown.changed()=>return Ok(()),value=client.recover(&self.store)=>value};
+        let (saved, compact) = loop {
+            let recovered = tokio::select! {
+                _=shutdown.changed()=>return Ok(()),
+                value=client.recover_with_policy_mode(&self.store)=>value
+            };
             match recovered {
-                Ok((saved, binding)) => {
+                Ok((saved, binding, compact)) => {
                     *self.binding.write().unwrap() = Some(binding);
-                    break saved;
+                    break (saved, compact);
                 }
                 Err(EnrollmentError::Unavailable) => {}
                 Err(e) => return Err(e.into()),
@@ -700,6 +710,11 @@ impl NativeManager {
             tokio::select! {_=shutdown.changed()=>return Ok(()),_=tokio::time::sleep(Duration::from_secs(5))=>{}}
         };
         let connection = saved.connection()?;
+        let connection = if compact {
+            connection.with_compact_policy()
+        } else {
+            connection
+        };
         let access = connection.access_policy();
         *self.access.write().unwrap() = Some(access);
         let root = self.root.clone();
@@ -801,37 +816,19 @@ mod tests {
 
     #[test]
     fn a_withdrawn_address_only_blocks_a_new_connection() {
-        let id = uuid::Uuid::new_v4();
-        let mut peers = [protocol::AccessPeer {
-            binding: Binding {
-                manager_id: uuid::Uuid::new_v4(),
-                device_id: id,
-                installation_id: uuid::Uuid::new_v4(),
-            },
-            name: "Controlled peer".into(),
-            role: InstanceRole::Controlled,
-            online: true,
-            addresses: vec![],
-            session_key: SessionKey::from_bytes([7; 32]),
-        }];
         assert_eq!(
-            peer_availability(&peers, id, true),
+            peer_availability(Some((true, &[])), true),
             TargetAvailability::Offline
         );
         assert_eq!(
-            peer_availability(&peers, id, false),
+            peer_availability(Some((true, &[])), false),
             TargetAvailability::Available
         );
-
-        peers[0].online = false;
         assert_eq!(
-            peer_availability(&peers, id, false),
+            peer_availability(Some((false, &[])), false),
             TargetAvailability::Offline
         );
-        assert_eq!(
-            peer_availability(&[], id, false),
-            TargetAvailability::Denied
-        );
+        assert_eq!(peer_availability(None, false), TargetAvailability::Denied);
     }
 
     #[test]

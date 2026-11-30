@@ -1,10 +1,11 @@
 use super::{
-    Device, audit, manager_id, now_micros, random_authorization_code, random_token,
-    retire_operations_for_invalidation, token_hash,
+    Device, audit, manager_id, now_micros, policy_consumers, random_authorization_code,
+    random_token, retire_operations_for_invalidation, token_hash,
 };
 use crate::{AppError, AppResult, crypto::SecretBox, model::DeviceView};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 use xscs_protocol::{Binding, InstanceRole, MAX_ACCESS_PEERS};
 
@@ -172,12 +173,25 @@ struct PreviousDevice {
     revoked_at_micros: Option<i64>,
 }
 
+#[cfg(test)]
 pub(crate) async fn enroll(
     pool: &SqlitePool,
     secrets: &SecretBox,
     account_id: &str,
     value: Enrollment<'_>,
 ) -> AppResult<Binding> {
+    enroll_affected(pool, secrets, account_id, value, false)
+        .await
+        .map(|(binding, _)| binding)
+}
+
+pub(crate) async fn enroll_affected(
+    pool: &SqlitePool,
+    secrets: &SecretBox,
+    account_id: &str,
+    value: Enrollment<'_>,
+    collect: bool,
+) -> AppResult<(Binding, Vec<String>)> {
     let manager_id = manager_id(pool).await?;
     let installation_id = value.installation_id.to_string();
     let credential_hash = token_hash(value.credential);
@@ -204,6 +218,7 @@ pub(crate) async fn enroll(
         return Err(AppError::Conflict("此安装已绑定其他账号".into()));
     }
 
+    let mut affected = Vec::new();
     let device_id = if let Some(previous) = previous {
         if previous.role != value.role.as_str() || previous.revoked_at_micros.is_some() {
             return Err(AppError::Conflict("此安装的角色不匹配或设备已撤销".into()));
@@ -211,6 +226,7 @@ pub(crate) async fn enroll(
         let device_id = Uuid::parse_str(&previous.device_id)
             .map_err(|source| AppError::Internal(source.into()))?;
         if previous.credential_hash.as_deref() != Some(credential_hash.as_slice()) {
+            affected = policy_consumers(&mut tx, &previous.device_id, collect).await?;
             sqlx::query(
                 "UPDATE devices SET name=?,installation_id=?,credential_hash=?,session_id=NULL, \
                  last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL, \
@@ -289,11 +305,14 @@ pub(crate) async fn enroll(
         device_id
     };
     tx.commit().await?;
-    Ok(Binding {
-        manager_id,
-        device_id,
-        installation_id: value.installation_id,
-    })
+    Ok((
+        Binding {
+            manager_id,
+            device_id,
+            installation_id: value.installation_id,
+        },
+        affected,
+    ))
 }
 
 async fn check_peer_capacity(
@@ -364,7 +383,8 @@ pub(crate) async fn replace_grants(
     account_id: &str,
     recipient: &str,
     device_ids: Vec<Uuid>,
-) -> AppResult<()> {
+    collect: bool,
+) -> AppResult<BTreeSet<String>> {
     let recipient_id: String =
         sqlx::query_scalar("SELECT account_id FROM accounts WHERE username=?")
             .bind(recipient)
@@ -374,14 +394,28 @@ pub(crate) async fn replace_grants(
     if account_id == recipient_id {
         return Err(AppError::BadRequest("同一账号的设备已允许互访".into()));
     }
-    sqlx::query(
-        "DELETE FROM account_device_grants WHERE recipient_id=? AND device_id IN \
-         (SELECT device_id FROM account_devices WHERE account_id=?)",
-    )
-    .bind(&recipient_id)
-    .bind(account_id)
-    .execute(&mut **tx)
-    .await?;
+    let mut affected: BTreeSet<String> = if collect {
+        sqlx::query_scalar::<_, String>(
+            "DELETE FROM account_device_grants WHERE recipient_id=? AND device_id IN \
+             (SELECT device_id FROM account_devices WHERE account_id=?) RETURNING device_id",
+        )
+        .bind(&recipient_id)
+        .bind(account_id)
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        sqlx::query(
+            "DELETE FROM account_device_grants WHERE recipient_id=? AND device_id IN \
+             (SELECT device_id FROM account_devices WHERE account_id=?)",
+        )
+        .bind(&recipient_id)
+        .bind(account_id)
+        .execute(&mut **tx)
+        .await?;
+        BTreeSet::new()
+    };
     for device_id in device_ids {
         let device_id = device_id.to_string();
         let changed = sqlx::query(
@@ -411,6 +445,20 @@ pub(crate) async fn replace_grants(
             )));
         }
         check_peer_capacity(tx, &device_id, InstanceRole::Controlled).await?;
+        if collect && !affected.remove(&device_id) {
+            affected.insert(device_id);
+        }
+    }
+    if !affected.is_empty() {
+        let controllers = sqlx::query_scalar::<_, String>(
+            "SELECT d.device_id FROM account_devices a JOIN devices d USING(device_id) \
+             WHERE a.account_id=? AND d.role='controller' \
+             AND d.installation_id IS NOT NULL AND d.revoked_at_micros IS NULL",
+        )
+        .bind(&recipient_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        affected.extend(controllers);
     }
     audit(
         tx,
@@ -420,5 +468,5 @@ pub(crate) async fn replace_grants(
         None,
     )
     .await?;
-    Ok(())
+    Ok(affected)
 }

@@ -25,7 +25,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use xcss::{
     admin_auth::AdministratorOriginMode, admin_core::AdministratorService,
     admin_sqlite::SqliteAdministratorStore,
@@ -41,6 +41,8 @@ pub struct WorkerState {
     account_attempts: Arc<xcss::admin_core::AuthenticationState>,
     account_password_slots: Arc<Semaphore>,
     operations: OperationManager,
+    compact_policy: bool,
+    compact_wakes: CompactWakes,
     web_directory: Option<Arc<xcss::web_assets::DirectoryAssets>>,
     client_slots: HistoryReads,
     history_reads: HistoryReads,
@@ -65,6 +67,8 @@ impl WorkerState {
             account_attempts: Arc::new(xcss::admin_core::AuthenticationState::new()),
             account_password_slots: Arc::new(Semaphore::new(2)),
             operations: OperationManager::new(pool.clone(), secrets.clone()),
+            compact_policy: false,
+            compact_wakes: CompactWakes::default(),
             pool,
             secrets,
             web_directory: static_dir
@@ -77,10 +81,69 @@ impl WorkerState {
             task_writes: HistoryReads::new(),
         })
     }
+    /// Explicit opt-in for current compact policy confirmations with a 30-second lease.
+    pub fn with_compact_policy(mut self) -> Self {
+        self.compact_policy = true;
+        self
+    }
+
+    async fn wake_compact_presence_peers(&self, source: &str) -> AppResult<()> {
+        let mut tx = self.pool.begin().await?;
+        let mut affected = crate::db::policy_consumers(&mut tx, source, true).await?;
+        tx.commit().await?;
+        affected.retain(|device| device != source);
+        self.compact_wakes.notify(&affected);
+        Ok(())
+    }
+
     pub fn operation_manager(&self) -> &OperationManager {
         &self.operations
     }
 }
+#[derive(Clone, Default)]
+struct CompactWakes(Arc<Mutex<HashMap<String, Weak<Notify>>>>);
+
+struct CompactRegistration<'a> {
+    registry: &'a CompactWakes,
+    device: &'a str,
+}
+
+impl CompactWakes {
+    fn register<'a>(&'a self, device: &'a str, wake: &Arc<Notify>) -> CompactRegistration<'a> {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(device.to_owned(), Arc::downgrade(wake));
+        CompactRegistration {
+            registry: self,
+            device,
+        }
+    }
+
+    fn notify(&self, devices: &[String]) {
+        if devices.is_empty() {
+            return;
+        }
+        // Complete the wake before the registration can be retired and a v4 successor admitted.
+        let watching = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        for device in devices {
+            if let Some(wake) = watching.get(device).and_then(Weak::upgrade) {
+                wake.notify_one();
+            }
+        }
+    }
+}
+
+impl Drop for CompactRegistration<'_> {
+    fn drop(&mut self) {
+        self.registry
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(self.device);
+    }
+}
+
 pub fn router(
     state: WorkerState,
     runtime: xcss::server_runtime::RuntimeHandle,

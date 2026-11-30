@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 mod access;
 pub use access::*;
+pub mod compact_access;
 mod enrollment;
 pub use enrollment::*;
 

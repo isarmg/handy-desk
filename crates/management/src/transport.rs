@@ -29,8 +29,12 @@ use tokio_tungstenite::{
 use url::Url;
 
 use xscs_protocol::{
-    AccessPolicy, Binding, Capabilities, ClientMessage, DiagnosticSnapshot, HostAddress,
-    InstanceRole, MAX_MESSAGE_BYTES, ManagerMessage, Report, WEBSOCKET_SUBPROTOCOL,
+    AccessPeer, AccessPolicy, Binding, Capabilities, ClientMessage, DiagnosticSnapshot,
+    HostAddress, InstanceRole, MAX_MESSAGE_BYTES, ManagerMessage, Report, WEBSOCKET_SUBPROTOCOL,
+    compact_access::{
+        COMPACT_WEBSOCKET_SUBPROTOCOL, KnownSnapshot, MIN_PROOF_INTERVAL, PendingRenewal,
+        RenewalDeadlines, RenewalMessage,
+    },
     decode_manager_message,
 };
 use zeroize::Zeroizing;
@@ -90,18 +94,82 @@ pub struct HealthObservation {
 pub struct AccessObservation {
     policy: AccessPolicy,
     received_at: Instant,
+    compact_deadlines: Option<RenewalDeadlines>,
     current: Arc<AtomicBool>,
 }
 impl AccessObservation {
     pub fn policy(&self) -> Option<&AccessPolicy> {
-        (self.current.load(Ordering::Acquire)
-            && self.received_at.elapsed() < Duration::from_millis(self.policy.valid_for_ms))
-        .then_some(&self.policy)
+        let live = self.compact_deadlines.as_ref().map_or_else(
+            || self.received_at.elapsed() < Duration::from_millis(self.policy.valid_for_ms),
+            |proof| std::time::Instant::now() < proof.valid_until,
+        );
+        (self.current.load(Ordering::Acquire) && live).then_some(&self.policy)
     }
+
+    /// Use for a peer selected from this observation's current policy.
+    pub fn peer_status<'a>(&self, peer: &'a AccessPeer) -> (bool, &'a [HostAddress]) {
+        self.peer_status_at(peer, std::time::Instant::now())
+    }
+
+    fn peer_status_at<'a>(
+        &self,
+        peer: &'a AccessPeer,
+        now: std::time::Instant,
+    ) -> (bool, &'a [HostAddress]) {
+        let Some(proof) = &self.compact_deadlines else {
+            return (peer.online, &peer.addresses);
+        };
+        let Some(deadlines) = proof
+            .peers
+            .iter()
+            .find(|p| p.device_id == peer.binding.device_id)
+        else {
+            return (false, &[]);
+        };
+        let online = self.current.load(Ordering::Acquire)
+            && peer.online
+            && now < proof.valid_until
+            && now < deadlines.online_until;
+        let addresses = if online && now < deadlines.addresses_until {
+            peer.addresses.as_slice()
+        } else {
+            &[]
+        };
+        (online, addresses)
+    }
+
     /// `peer` must come from authenticated RustDesk peer identity, never its source IP.
     pub fn permits(&self, peer: &Binding) -> bool {
-        self.policy()
-            .is_some_and(|policy| policy.peers.iter().any(|p| &p.binding == peer))
+        self.policy().is_some_and(|policy| {
+            policy.peers.iter().any(|p| {
+                &p.binding == peer && (self.compact_deadlines.is_none() || self.peer_status(p).0)
+            })
+        })
+    }
+
+    fn restrict_to(&self, snapshot: &AccessPolicy) -> Option<Self> {
+        // Only the new mode applies reductions between positive confirmations.
+        self.compact_deadlines.as_ref()?;
+        let mut policy = self.policy()?.clone();
+        policy.peers.retain_mut(|old| {
+            let Some(peer) = snapshot.peers.iter().find(|peer| {
+                peer.binding == old.binding
+                    && peer.role == old.role
+                    && peer.session_key == old.session_key
+            }) else {
+                return false;
+            };
+            old.online &= peer.online;
+            if !old.online || old.addresses != peer.addresses {
+                old.addresses.clear();
+            }
+            true
+        });
+        (policy != self.policy).then(|| Self {
+            policy,
+            current: Arc::new(AtomicBool::new(true)),
+            ..self.clone()
+        })
     }
 }
 struct PolicySession<'a>(&'a watch::Sender<Option<AccessObservation>>);
@@ -128,6 +196,7 @@ pub struct ManagerConnection {
     endpoint: Url,
     credential: Zeroizing<String>,
     access: watch::Sender<Option<AccessObservation>>,
+    compact_policy: bool,
 }
 
 impl ManagerConnection {
@@ -146,7 +215,14 @@ impl ManagerConnection {
             endpoint,
             credential,
             access: watch::channel(None).0,
+            compact_policy: false,
         })
+    }
+
+    /// Opt in only with a manager that supports compact policy confirmation.
+    pub fn with_compact_policy(mut self) -> Self {
+        self.compact_policy = true;
+        self
     }
 
     /// Subscribe before run(). Disconnect, revocation and shutdown clear this value.
@@ -156,6 +232,11 @@ impl ManagerConnection {
     }
 
     async fn connect(&self) -> Result<Socket, TransportError> {
+        let subprotocol = if self.compact_policy {
+            COMPACT_WEBSOCKET_SUBPROTOCOL
+        } else {
+            WEBSOCKET_SUBPROTOCOL
+        };
         let mut request = self
             .endpoint
             .as_str()
@@ -168,7 +249,7 @@ impl ManagerConnection {
         request.headers_mut().insert(header::AUTHORIZATION, value);
         request.headers_mut().insert(
             header::SEC_WEBSOCKET_PROTOCOL,
-            header::HeaderValue::from_static(WEBSOCKET_SUBPROTOCOL),
+            header::HeaderValue::from_static(subprotocol),
         );
         let mut config = WebSocketConfig::default();
         config.max_message_size = Some(MAX_MESSAGE_BYTES);
@@ -186,7 +267,7 @@ impl ManagerConnection {
             .headers()
             .get(header::SEC_WEBSOCKET_PROTOCOL)
             .and_then(|value| value.to_str().ok())
-            != Some(WEBSOCKET_SUBPROTOCOL)
+            != Some(subprotocol)
         {
             return Err(TransportError::Protocol);
         }
@@ -319,6 +400,9 @@ impl ManagerConnection {
             .await?;
         }
         let mut last_snapshot = None;
+        let mut compact_snapshot: Option<KnownSnapshot> = None;
+        let mut pending_renewal: Option<PendingRenewal> = None;
+        let mut last_proof_sent = None;
         // One inspection per operation per session can supersede an earlier Unknown.
         // Keep only that sent report's identity until the new report is acknowledged.
         let mut superseded = BTreeMap::<String, (String, String)>::new();
@@ -329,13 +413,72 @@ impl ManagerConnection {
                 incoming = socket.next() => {
                     let frame = incoming.ok_or(TransportError::Disconnected)?.map_err(|_| TransportError::Disconnected)?;
                     last_peer = Instant::now();
+                    if self.compact_policy
+                        && let Message::Text(text) = &frame
+                        && let Ok(message) = RenewalMessage::decode(text.as_bytes())
+                    {
+                        match message {
+                            RenewalMessage::PolicySnapshot { snapshot, policy } => {
+                                let known = KnownSnapshot::new(snapshot, *policy, binding, capabilities.role)
+                                    .map_err(|_| TransportError::Protocol)?;
+                                if let Some(previous) = &compact_snapshot {
+                                    if previous.id() > known.id()
+                                        || (previous.id() == known.id() && previous.policy() != known.policy())
+                                    {
+                                        return Err(TransportError::Protocol);
+                                    }
+                                    if previous.id() != known.id() {
+                                        pending_renewal = None;
+                                    }
+                                }
+                                let changed = compact_snapshot.as_ref().is_none_or(|old| old.id() != known.id());
+                                if changed {
+                                    let narrower = self.access.borrow().as_ref()
+                                        .and_then(|active| active.restrict_to(known.policy()));
+                                    if let Some(narrower) = narrower {
+                                        publish_policy(&self.access, Some(narrower));
+                                    }
+                                    let now = Instant::now();
+                                    let pending = PendingRenewal::start(&known, now.into_std());
+                                    send(&mut socket, RenewalMessage::ProvePolicy { request: pending.request() }).await?;
+                                    pending_renewal = Some(pending);
+                                    last_proof_sent = Some(now);
+                                }
+                                compact_snapshot = Some(known);
+                            }
+                            response @ RenewalMessage::PolicyRenewed { request, .. } => {
+                                if let (Some(pending), Some(snapshot)) = (pending_renewal.take(), &compact_snapshot) {
+                                    if pending.request() == request {
+                                        let now = Instant::now();
+                                        if let Ok(deadlines) = pending.accept(response, snapshot, now.into_std()) {
+                                            publish_policy(&self.access, Some(AccessObservation {
+                                                policy: snapshot.policy().clone(),
+                                                received_at: now,
+                                                compact_deadlines: Some(deadlines),
+                                                current: Arc::new(AtomicBool::new(true)),
+                                            }));
+                                            if self.advertisable_addresses(&health.borrow()) != advertised_addresses.as_slice() {
+                                                tick.reset_immediately();
+                                            }
+                                            log::trace!("xscc.session.compact_confirmation_verified");
+                                        }
+                                    } else {
+                                        pending_renewal = Some(pending);
+                                    }
+                                }
+                            }
+                            _ => return Err(TransportError::Protocol),
+                        }
+                        continue;
+                    }
                     match frame {
                         Message::Text(text) => match decode_manager_message(text.as_bytes()).map_err(|_| TransportError::Protocol)? {
                             ManagerMessage::Revoked {} => return Err(TransportError::Revoked),
                             ManagerMessage::AccessPolicy { policy } => {
+                                if self.compact_policy { return Err(TransportError::Protocol); }
                                 policy.validate(binding).map_err(|_| TransportError::Protocol)?;
                                 if policy.role != capabilities.role { return Err(TransportError::Protocol); }
-                                publish_policy(&self.access, Some(AccessObservation { policy: *policy, received_at: Instant::now(), current: Arc::new(AtomicBool::new(true)) }));
+                                publish_policy(&self.access, Some(AccessObservation { policy: *policy, received_at: Instant::now(), compact_deadlines: None, current: Arc::new(AtomicBool::new(true)) }));
                                 if self.advertisable_addresses(&health.borrow()) != advertised_addresses.as_slice() {
                                     tick.reset_immediately();
                                 }
@@ -404,6 +547,15 @@ impl ManagerConnection {
                     xscs_protocol::validate_addresses(&addresses).map_err(|_| TransportError::Configuration)?;
                     advertised_addresses.clone_from(&addresses);
                     send(&mut socket, ClientMessage::Heartbeat { diagnostics, addresses }).await?;
+                    if let Some(snapshot) = &compact_snapshot
+                        && last_proof_sent.is_none_or(|last| last.elapsed() >= MIN_PROOF_INTERVAL)
+                    {
+                        let now = Instant::now();
+                        let pending = PendingRenewal::start(snapshot, now.into_std());
+                        send(&mut socket, RenewalMessage::ProvePolicy { request: pending.request() }).await?;
+                        pending_renewal = Some(pending);
+                        last_proof_sent = Some(now);
+                    }
                     send_frame(&mut socket, Message::Ping(Vec::new().into())).await?;
                 },
             }
@@ -598,7 +750,7 @@ struct ActiveExecution {
     handle: tokio::task::JoinHandle<Report>,
 }
 
-async fn send(socket: &mut Socket, message: ClientMessage) -> Result<(), TransportError> {
+async fn send(socket: &mut Socket, message: impl serde::Serialize) -> Result<(), TransportError> {
     let bytes = serde_json::to_string(&message).map_err(|_| TransportError::Protocol)?;
     if bytes.len() > MAX_MESSAGE_BYTES {
         return Err(TransportError::Protocol);

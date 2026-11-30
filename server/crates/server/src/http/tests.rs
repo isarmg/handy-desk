@@ -277,6 +277,16 @@ async fn policy(app: &Router, token: &str) -> xscs_protocol::AccessPolicy {
 
 #[tokio::test]
 async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
+    account_device_sharing(false).await;
+}
+
+#[tokio::test]
+async fn compact_account_sharing_notifies_only_affected_consumers() {
+    account_device_sharing(true).await;
+}
+
+async fn account_device_sharing(compact: bool) {
+    use futures_util::FutureExt;
     use serde_json::json;
 
     async fn enroll(app: &Router, username: &str, role: &str) -> (String, String) {
@@ -310,7 +320,13 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         (binding["device_id"].as_str().unwrap().into(), token)
     }
 
-    let app = test_router().await;
+    let state = test_state().await;
+    let state = if compact {
+        state.with_compact_policy()
+    } else {
+        state
+    };
+    let app = router(state.clone(), test_runtime()).unwrap();
     for (username, password) in [
         ("Alice@example.test", "Long-account-password!"),
         ("alice", "Long-account-password!"),
@@ -393,6 +409,31 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
             .any(|entry| entry["id"] == bob_controller)
     );
 
+    let observed = [
+        (&host, true),
+        (&bob_controller, true),
+        (&private_host, false),
+        (&alice_controller, false),
+    ]
+    .map(|(id, affected)| (id, state.operations.wake_for_device(id), affected));
+    let _registrations = if compact {
+        observed
+            .iter()
+            .map(|(id, wake, _)| state.compact_wakes.register(id, wake))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let expect_wakes = |changed| {
+        for (id, wake, affected) in &observed {
+            assert_eq!(
+                wake.notified().now_or_never().is_some(),
+                compact && changed && *affected,
+                "unexpected policy wake for {id}"
+            );
+        }
+    };
+
     let path = "/api/v1/account/grants/bob%40example.test";
     let unauthorized = request(
         &app,
@@ -403,6 +444,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(unauthorized.0, StatusCode::UNAUTHORIZED);
+    expect_wakes(false);
     let shared = request(
         &app,
         Method::PUT,
@@ -412,6 +454,17 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(shared.0, StatusCode::NO_CONTENT);
+    expect_wakes(true);
+    let unchanged = request(
+        &app,
+        Method::PUT,
+        path,
+        Some(session_token),
+        Some(json!({"device_ids": [host]})),
+    )
+    .await;
+    assert_eq!(unchanged.0, StatusCode::NO_CONTENT);
+    expect_wakes(false);
     let invalid = request(
         &app,
         Method::PUT,
@@ -421,6 +474,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    expect_wakes(false);
     let (status, grants) = request(
         &app,
         Method::GET,
@@ -487,6 +541,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(removed.0, StatusCode::NO_CONTENT);
+    expect_wakes(true);
     assert!(policy(&app, &bob_controller_token).await.peers.is_empty());
     assert_eq!(policy(&app, &host_token).await.peers.len(), 1);
     let logout = request(
@@ -510,6 +565,56 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         .0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn test_device_administrator(
+    state: &WorkerState,
+    app: &Router,
+) -> impl Fn(Method, &str) -> axum::http::request::Builder {
+    crate::test_support::seed_administrator(
+        &state.administrator_service,
+        "admin@example.test",
+        "Correct-horse-battery-staple!",
+        u64::try_from(db::now_micros().unwrap()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let login = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .body(Body::from(
+                    r#"{"username":"admin@example.test","password":"Correct-horse-battery-staple!"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body: Value =
+        serde_json::from_slice(&login.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let csrf = body["csrf_token"].as_str().unwrap().to_owned();
+    move |method, path| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, cookie.as_str())
+            .header(header::HOST, "localhost")
+            .header(header::ORIGIN, "http://localhost")
+            .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+            .header(xcss::admin_auth::CSRF_HEADER, csrf.as_str())
+    }
 }
 
 #[tokio::test]
@@ -1693,4 +1798,570 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
         serde_json::from_slice(&revoked.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(envelope.code.as_str(), "auth.session_required");
     assert!(!envelope.retryable);
+}
+
+#[tokio::test]
+async fn compact_rule_changes_and_revoke_notify_without_waking_legacy() {
+    use futures_util::FutureExt;
+    use xscs_protocol::InstanceRole;
+
+    let state = test_state().await.with_compact_policy();
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let admin = test_device_administrator(&state, &app).await;
+    let mut devices = Vec::new();
+    for role in [InstanceRole::Controller, InstanceRole::Controlled] {
+        let ticket = db::create_device(&state.pool, &state.secrets, role.as_str(), role, "admin")
+            .await
+            .unwrap();
+        let token = db::random_token();
+        let binding = db::enroll(
+            &state.pool,
+            &ticket.device.id,
+            uuid::Uuid::new_v4(),
+            &ticket.token,
+            &token,
+        )
+        .await
+        .unwrap();
+        devices.push((binding.device_id.to_string(), token));
+    }
+    let [(controller, token), (legacy, _)] = devices.as_slice() else {
+        unreachable!()
+    };
+    let compact_wake = state.operations.wake_for_device(controller);
+    let legacy_wake = state.operations.wake_for_device(legacy);
+    let _registration = state.compact_wakes.register(controller, &compact_wake);
+    let rules = format!("/api/v1/rustdesk/devices/{controller}/access");
+    let set_rule = |revision: &str| {
+        app.clone().oneshot(
+            admin(Method::PUT, &rules)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"peer_ids":[legacy],"expected_revision":revision})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+    };
+    let before = crate::access::rules(&state.pool, controller).await.unwrap();
+    let update = set_rule(&before.revision).await.unwrap();
+    assert_eq!(update.status(), StatusCode::OK);
+    let after: crate::access::AccessRules =
+        serde_json::from_slice(&update.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(compact_wake.notified().now_or_never().is_some());
+    assert!(legacy_wake.notified().now_or_never().is_none());
+    assert_eq!(policy(&app, token).await.peers.len(), 1);
+
+    let identical = set_rule(&after.revision).await.unwrap();
+    assert_eq!(identical.status(), StatusCode::OK);
+    assert!(compact_wake.notified().now_or_never().is_none());
+    let invalid = set_rule(&before.revision).await.unwrap();
+    assert_eq!(invalid.status(), StatusCode::CONFLICT);
+    assert!(compact_wake.notified().now_or_never().is_none());
+
+    let revoke = format!("/api/v1/rustdesk/devices/{legacy}/revoke");
+    let response = app
+        .clone()
+        .oneshot(admin(Method::POST, &revoke).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(compact_wake.notified().now_or_never().is_some());
+    assert!(legacy_wake.notified().now_or_never().is_none());
+    assert!(policy(&app, token).await.peers.is_empty());
+}
+
+#[tokio::test]
+async fn compact_subprotocol_is_advertised_only_for_authenticated_xscc() {
+    use xscs_protocol::{
+        Backend, Binding, IDENTITY_PATH, InstanceRole,
+        compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
+    };
+
+    let state = test_state().await;
+    let mut devices = Vec::new();
+    for backend in [Backend::Rustdesk, Backend::OneKvm] {
+        let ticket = db::create_device_with_backend(
+            &state.pool,
+            &state.secrets,
+            backend.as_str(),
+            InstanceRole::Controlled,
+            backend,
+            "admin",
+        )
+        .await
+        .unwrap();
+        let token = db::random_token();
+        let binding = db::enroll(
+            &state.pool,
+            &ticket.device.id,
+            uuid::Uuid::new_v4(),
+            &ticket.token,
+            &token,
+        )
+        .await
+        .unwrap();
+        devices.push((backend, binding, token));
+    }
+    for (app, enabled) in [
+        (router(state.clone(), test_runtime()).unwrap(), false),
+        (
+            router(state.with_compact_policy(), test_runtime()).unwrap(),
+            true,
+        ),
+    ] {
+        let identity = |token: &str| {
+            app.clone().oneshot(
+                Request::get(IDENTITY_PATH)
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        for (backend, binding, token) in &devices {
+            let response = identity(token).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let advertised = response
+                .headers()
+                .get(MANAGEMENT_SUBPROTOCOL_HEADER)
+                .map(|header| header.as_bytes());
+            let expected = (enabled && *backend == Backend::Rustdesk)
+                .then_some(COMPACT_WEBSOCKET_SUBPROTOCOL.as_bytes());
+            assert_eq!(advertised, expected);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(serde_json::from_slice::<Binding>(&body).unwrap(), *binding);
+        }
+        let response = identity(&db::random_token()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()["x-error-code"], "unauthorized");
+        assert!(
+            !response
+                .headers()
+                .contains_key(MANAGEMENT_SUBPROTOCOL_HEADER)
+        );
+    }
+}
+
+#[tokio::test]
+async fn compact_credential_commits_wake_only_registered_policy_consumers() {
+    use futures_util::FutureExt;
+    use xscs_protocol::InstanceRole;
+
+    let state = test_state().await.with_compact_policy();
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let admin = test_device_administrator(&state, &app).await;
+    let mut ids = Vec::new();
+    for (name, role) in [
+        ("Controller", InstanceRole::Controller),
+        ("Rotated host", InstanceRole::Controlled),
+        ("Deleted host", InstanceRole::Controlled),
+        ("Unbound host", InstanceRole::Controlled),
+        ("Unrelated controller", InstanceRole::Controller),
+    ] {
+        let ticket = db::create_device(&state.pool, &state.secrets, name, role, "admin")
+            .await
+            .unwrap();
+        let token = db::random_token();
+        db::enroll(
+            &state.pool,
+            &ticket.device.id,
+            uuid::Uuid::new_v4(),
+            &ticket.token,
+            &token,
+        )
+        .await
+        .unwrap();
+        ids.push((ticket.device.id, token));
+    }
+    let [
+        (controller, _),
+        (rotate, _),
+        (deleted, _),
+        (unbind, token),
+        (other, _),
+    ] = ids.as_slice()
+    else {
+        unreachable!()
+    };
+    crate::access::replace_rules(
+        &state.pool,
+        controller,
+        crate::access::UpdateAccessRules {
+            expected_revision: crate::access::rules(&state.pool, controller)
+                .await
+                .unwrap()
+                .revision,
+            peer_ids: vec![rotate.clone(), deleted.clone(), unbind.clone()],
+        },
+        "admin",
+    )
+    .await
+    .unwrap();
+
+    let controller_wake = state.operations.wake_for_device(controller);
+    let registration = state.compact_wakes.register(controller, &controller_wake);
+    let unrelated_wake = state.operations.wake_for_device(other);
+    let _unrelated = state.compact_wakes.register(other, &unrelated_wake);
+    let legacy = [rotate, deleted, unbind].map(|id| state.operations.wake_for_device(id));
+    let check_wakes = |changed| {
+        assert_eq!(controller_wake.notified().now_or_never().is_some(), changed);
+        assert!(unrelated_wake.notified().now_or_never().is_none());
+        assert!(
+            legacy
+                .iter()
+                .all(|wake| wake.notified().now_or_never().is_none())
+        );
+    };
+    let rotate_request = || {
+        let path = format!("/api/v1/rustdesk/devices/{rotate}/authorization");
+        admin(Method::PUT, &path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "authorization_code": db::random_authorization_code()
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    sqlx::query(
+        "CREATE TEMP TRIGGER reject_rotation_audit BEFORE INSERT ON audit_logs \
+         WHEN NEW.action='device.authorization.rotate' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END",
+    ).execute(&state.pool).await.unwrap();
+    let rolled_back = app.clone().oneshot(rotate_request()).await.unwrap();
+    assert_eq!(rolled_back.status(), StatusCode::SERVICE_UNAVAILABLE);
+    check_wakes(false);
+    sqlx::query("DROP TRIGGER reject_rotation_audit")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let rotated = app.clone().oneshot(rotate_request()).await.unwrap();
+    assert_eq!(rotated.status(), StatusCode::OK);
+    check_wakes(true);
+
+    let deleted = app
+        .clone()
+        .oneshot(
+            admin(
+                Method::DELETE,
+                &format!("/api/v1/rustdesk/devices/{deleted}"),
+            )
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    check_wakes(true);
+
+    let detached = request(
+        &app,
+        Method::POST,
+        xscs_protocol::UNBIND_PATH,
+        Some(token),
+        None,
+    )
+    .await;
+    assert_eq!(detached.0, StatusCode::NO_CONTENT);
+    check_wakes(true);
+    assert!(policy(&app, &ids[0].1).await.peers.is_empty());
+
+    drop(registration);
+    state.compact_wakes.notify(std::slice::from_ref(controller));
+    check_wakes(false);
+}
+
+#[tokio::test]
+async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
+    use crate::db::accounts;
+    use futures_util::FutureExt;
+    use xscs_protocol::InstanceRole;
+
+    let state = test_state().await.with_compact_policy();
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let username = "paired@example.test";
+    let password = "Long-account-password!";
+    let registered = request(
+        &app,
+        Method::POST,
+        "/api/v1/account/register",
+        None,
+        Some(serde_json::json!({"username": username, "password": password})),
+    )
+    .await;
+    assert_eq!(registered.0, StatusCode::CREATED);
+    let account_id = accounts::password_record(&state.pool, username)
+        .await
+        .unwrap()
+        .unwrap()
+        .account_id;
+    let controller = {
+        let token = db::random_token();
+        let binding = accounts::enroll(
+            &state.pool,
+            &state.secrets,
+            &account_id,
+            accounts::Enrollment {
+                installation_id: uuid::Uuid::new_v4(),
+                name: "Account controller",
+                role: InstanceRole::Controller,
+                credential: &token,
+            },
+        )
+        .await
+        .unwrap();
+        binding.device_id.to_string()
+    };
+    let installation_id = uuid::Uuid::new_v4();
+    let enrollment = |credential: &str| {
+        let payload = serde_json::json!({
+            "username": username, "password": password, "role": "controlled",
+            "name": "Account host", "installation_id": installation_id, "credential": credential,
+        });
+        request(
+            &app,
+            Method::POST,
+            "/xscc/v4/account/enroll",
+            None,
+            Some(payload),
+        )
+    };
+    let old = db::random_token();
+    assert_eq!(enrollment(&old).await.0, StatusCode::OK);
+    let wake = state.operations.wake_for_device(&controller);
+    let _guard = state.compact_wakes.register(&controller, &wake);
+    assert_eq!(enrollment(&old).await.0, StatusCode::OK);
+    assert!(wake.notified().now_or_never().is_none());
+
+    let new = db::random_token();
+    assert_eq!(enrollment(&new).await.0, StatusCode::OK);
+    assert!(wake.notified().now_or_never().is_some());
+    assert!(db::authenticate_device(&state.pool, &old).await.is_err());
+    assert_eq!(enrollment(&new).await.0, StatusCode::OK);
+    assert!(wake.notified().now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{Message as Frame, client::IntoClientRequest},
+    };
+    use xscs_protocol::{
+        Backend, Capabilities, ClientOs, ExecutionMode, HostAddress, InstanceRole, PROTOCOL,
+        compact_access::{
+            COMPACT_WEBSOCKET_SUBPROTOCOL, KnownSnapshot, PendingRenewal, RenewalMessage,
+        },
+    };
+
+    timeout(Duration::from_secs(10), async {
+        let state = test_state().await.with_compact_policy();
+        let mut devices = Vec::new();
+        for role in [InstanceRole::Controller, InstanceRole::Controlled] {
+            let ticket =
+                db::create_device(&state.pool, &state.secrets, role.as_str(), role, "admin")
+                    .await
+                    .unwrap();
+            let token = db::random_token();
+            let binding = db::enroll(
+                &state.pool,
+                &ticket.device.id,
+                uuid::Uuid::new_v4(),
+                &ticket.token,
+                &token,
+            )
+            .await
+            .unwrap();
+            devices.push((binding, token));
+        }
+        let [(controller, token), (host, host_token)] = devices.as_slice() else {
+            unreachable!()
+        };
+        let controller_id = controller.device_id.to_string();
+        let revision = crate::access::rules(&state.pool, &controller_id)
+            .await
+            .unwrap()
+            .revision;
+        crate::access::replace_rules(
+            &state.pool,
+            &controller_id,
+            crate::access::UpdateAccessRules {
+                peer_ids: vec![host.device_id.to_string()],
+                expected_revision: revision,
+            },
+            "admin",
+        )
+        .await
+        .unwrap();
+        let pool = state.pool.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            axum::serve(listener, router(state, test_runtime()).unwrap()).into_future(),
+        );
+        let connect = |token: &str, subprotocol: &str| {
+            let mut request = format!("ws://{address}{}", xscs_protocol::CONNECT_PATH)
+                .into_client_request()
+                .unwrap();
+            request.headers_mut().insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            request
+                .headers_mut()
+                .insert("sec-websocket-protocol", subprotocol.parse().unwrap());
+            connect_async(request)
+        };
+        let hello = |binding: &xscs_protocol::Binding, role| {
+            Frame::Text(
+                serde_json::to_string(&ClientMessage::Hello {
+                    binding: binding.clone(),
+                    capabilities: Capabilities {
+                        role,
+                        protocol: PROTOCOL.into(),
+                        client_version: "test".into(),
+                        os: ClientOs::LinuxX86_64,
+                        backend: Backend::Rustdesk,
+                        execution_mode: ExecutionMode::Embedded,
+                        diagnostics: true,
+                    },
+                    active_operation: None,
+                })
+                .unwrap()
+                .into(),
+            )
+        };
+        let (mut legacy, response) = connect(host_token, WEBSOCKET_SUBPROTOCOL).await.unwrap();
+        assert_eq!(
+            response.headers()["sec-websocket-protocol"],
+            WEBSOCKET_SUBPROTOCOL
+        );
+        legacy
+            .send(hello(host, InstanceRole::Controlled))
+            .await
+            .unwrap();
+        let frame = legacy.next().await.unwrap().unwrap();
+        assert!(matches!(
+            xscs_protocol::decode_manager_message(frame.to_text().unwrap().as_bytes()).unwrap(),
+            ManagerMessage::AccessPolicy { .. }
+        ));
+        legacy
+            .send(Frame::Text(
+                serde_json::to_string(&ClientMessage::Heartbeat {
+                    diagnostics: None,
+                    addresses: vec![HostAddress {
+                        host: "synthetic.invalid".into(),
+                        port: 21118,
+                    }],
+                })
+                .unwrap()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        while db::get_device(&pool, &host.device_id.to_string())
+            .await
+            .unwrap()
+            .addresses_json
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+
+        let (mut socket, response) = connect(token, COMPACT_WEBSOCKET_SUBPROTOCOL).await.unwrap();
+        assert_eq!(
+            response.headers()["sec-websocket-protocol"],
+            COMPACT_WEBSOCKET_SUBPROTOCOL
+        );
+        socket
+            .send(hello(controller, InstanceRole::Controller))
+            .await
+            .unwrap();
+
+        let first = socket.next().await.unwrap().unwrap();
+        let RenewalMessage::PolicySnapshot { snapshot, policy } =
+            RenewalMessage::decode(first.to_text().unwrap().as_bytes()).unwrap()
+        else {
+            panic!("expected compact-mode full policy");
+        };
+        let current =
+            KnownSnapshot::new(snapshot, *policy, controller, InstanceRole::Controller).unwrap();
+        assert_eq!(current.policy().peers[0].binding, *host);
+        let seen_before = db::get_device(&pool, &controller_id)
+            .await
+            .unwrap()
+            .last_seen_at_micros;
+        let pending = PendingRenewal::start(&current, std::time::Instant::now());
+        socket
+            .send(Frame::Text(
+                serde_json::to_string(&RenewalMessage::ProvePolicy {
+                    request: pending.request(),
+                })
+                .unwrap()
+                .into(),
+            ))
+            .await
+            .unwrap();
+
+        let frame = socket.next().await.unwrap().unwrap();
+        let reply = RenewalMessage::decode(frame.to_text().unwrap().as_bytes()).unwrap();
+        assert!(matches!(reply, RenewalMessage::PolicyRenewed { .. }));
+
+        let now = std::time::Instant::now();
+        let verified = pending.accept(reply, &current, now).unwrap();
+        assert_eq!(verified.peers[0].device_id, host.device_id);
+        assert!(now < verified.peers[0].addresses_until);
+        let seen_after = db::get_device(&pool, &controller_id)
+            .await
+            .unwrap()
+            .last_seen_at_micros;
+        assert_eq!(seen_before, seen_after, "proof is not a device heartbeat");
+
+        let replacement_address = HostAddress {
+            host: "changed.invalid".into(),
+            port: 21118,
+        };
+        legacy
+            .send(Frame::Text(
+                serde_json::to_string(&ClientMessage::Heartbeat {
+                    diagnostics: None,
+                    addresses: vec![replacement_address.clone()],
+                })
+                .unwrap()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let frame = socket.next().await.unwrap().unwrap();
+        let RenewalMessage::PolicySnapshot {
+            snapshot: changed,
+            policy,
+        } = RenewalMessage::decode(frame.to_text().unwrap().as_bytes()).unwrap()
+        else {
+            panic!("committed address update must be visible without another proof");
+        };
+        assert!(changed > snapshot);
+        assert_eq!(policy.peers[0].addresses, [replacement_address]);
+
+        legacy.close(None).await.unwrap();
+        let frame = socket.next().await.unwrap().unwrap();
+        let RenewalMessage::PolicySnapshot {
+            snapshot: closed,
+            policy,
+        } = RenewalMessage::decode(frame.to_text().unwrap().as_bytes()).unwrap()
+        else {
+            panic!("confirmed close must update presence, not revoke the peer");
+        };
+        assert!(closed > changed);
+        assert_eq!(policy.peers[0].binding, *host);
+        assert!(!policy.peers[0].online && policy.peers[0].addresses.is_empty());
+        drop(socket);
+        server.abort();
+        let _ = server.await;
+    })
+    .await
+    .unwrap();
 }

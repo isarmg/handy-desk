@@ -21,6 +21,7 @@ pub struct ServeConfig {
     pub bind: SocketAddr,
     pub database_url: String,
     pub production: bool,
+    pub compact_policy: bool,
     pub log_level: String,
     pub static_dir: Option<PathBuf>,
     pub data_dir: PathBuf,
@@ -80,6 +81,7 @@ impl ServeConfig {
             bind,
             database_url,
             production,
+            compact_policy: settings.compact_policy,
             log_level: settings.log_level,
             static_dir,
             data_dir,
@@ -325,6 +327,35 @@ mod deployment_defaults_tests {
         json["production"] = serde_json::json!(true);
         assert!(serde_json::from_value::<Settings>(json).is_err());
     }
+    #[test]
+    fn compact_policy_requires_an_explicit_boolean_in_configuration() {
+        let defaults = Settings::default();
+        for (file, expected) in [
+            (br#"{}"#.as_slice(), Ok(false)),
+            (br#"{"compact_policy":false}"#.as_slice(), Ok(false)),
+            (br#"{"compact_policy":true}"#.as_slice(), Ok(true)),
+            (
+                br#"{"compact_policy":"true"}"#.as_slice(),
+                Err(ConfigSource::File),
+            ),
+            (
+                br#"{"compact_policy":null}"#.as_slice(),
+                Err(ConfigSource::File),
+            ),
+        ] {
+            let actual = xcss::config::resolve_validated(
+                &defaults,
+                Some(file),
+                &[],
+                &[],
+                validate_intrinsic,
+            )
+            .map(|loaded| loaded.value.compact_policy)
+            .map_err(|error| error.source);
+            assert_eq!(actual, expected);
+        }
+    }
+
     #[test]
     fn environment_mappings_are_product_specific_and_have_no_bootstrap_secrets() {
         assert!(

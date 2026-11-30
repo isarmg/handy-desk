@@ -47,6 +47,11 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
     let pool =
         xscs::database_schema::open_validated_location(&application_lock.database_url()).await?;
     let state = WorkerState::new(pool, secrets, config.production, config.static_dir)?;
+    let state = if config.compact_policy {
+        state.with_compact_policy()
+    } else {
+        state
+    };
     let recovered = state.operation_manager().recover_startup().await?;
     if let Err(error) = state.operation_manager().deliver_outbox().await {
         tracing::warn!(%error, "initial audit outbox delivery failed; background retry will continue");

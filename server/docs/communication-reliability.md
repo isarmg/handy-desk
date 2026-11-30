@@ -1,6 +1,6 @@
 # 通信与执行恢复
 
-当前管理通道为 xscs-management/4，任务身份为 xscs-task/2。只读诊断是唯一可投递业务。
+默认管理通道为 xscs-management/4；新版 XSCC 可使用[显式启用的紧凑授权刷新](configuration.md#可选紧凑授权刷新)。两种模式的任务身份均为 xscs-task/2，只读诊断是唯一可投递业务。
 
 Server 使用 xcss 持久任务与审计，设备串行领取。任务从创建起最多等待 15 分钟，宿主诊断执行最多 10 秒。浏览器退出不取消已接受任务，重试使用原 Idempotency-Key。
 

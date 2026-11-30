@@ -129,6 +129,136 @@ async fn transmit(peer: &mut Peer, message: ManagerMessage) {
 }
 
 #[tokio::test]
+async fn compact_snapshot_only_grants_after_confirmation_and_revoke_clears() {
+    use std::num::NonZeroU64;
+
+    timeout(Duration::from_secs(10), async {
+        let binding = Binding {
+            manager_id: uuid::Uuid::new_v4(),
+            device_id: uuid::Uuid::new_v4(),
+            installation_id: uuid::Uuid::new_v4(),
+        };
+        let caps = Capabilities {
+            role: InstanceRole::Controller,
+            protocol: PROTOCOL.into(),
+            client_version: "test".into(),
+            os: ClientOs::LinuxX86_64,
+            backend: Backend::Rustdesk,
+            execution_mode: ExecutionMode::Embedded,
+            diagnostics: true,
+        };
+        let executor = Arc::new(Executor::new_with_capabilities(
+            binding.clone(),
+            caps.clone(),
+            Host {
+                started: Arc::new(Notify::new()),
+                release: Arc::new(Notify::new()),
+                calls: Arc::new(AtomicUsize::new(0)),
+            },
+            Facts::default(),
+        ));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connection = ManagerConnection::new(
+            &format!("ws://{}{CONNECT_PATH}", listener.local_addr().unwrap()),
+            Zeroizing::new("a".repeat(64)),
+        )
+        .unwrap()
+        .with_compact_policy();
+        let mut observed = connection.access_policy();
+        let policy = AccessPolicy {
+            binding: binding.clone(),
+            role: caps.role,
+            valid_for_ms: ACCESS_LEASE_MS,
+            peers: vec![],
+        };
+        let (_health, receiver) = watch::channel(HealthObservation::default());
+        let (_shutdown, shutdown) = watch::channel(false);
+        let running = tokio::spawn(async move {
+            connection
+                .run(binding, caps, executor, receiver, shutdown)
+                .await
+        });
+        let (stream, _) = listener.accept().await.unwrap();
+        #[allow(clippy::result_large_err)] // Tungstenite fixes the handshake callback's error type.
+        let mut peer = tokio_tungstenite::accept_hdr_async(
+            stream,
+            |request: &tungstenite::handshake::server::Request,
+             mut response: tungstenite::handshake::server::Response| {
+                assert_eq!(
+                    request.headers()[header::SEC_WEBSOCKET_PROTOCOL],
+                    COMPACT_WEBSOCKET_SUBPROTOCOL
+                );
+                response.headers_mut().insert(
+                    header::SEC_WEBSOCKET_PROTOCOL,
+                    header::HeaderValue::from_static(COMPACT_WEBSOCKET_SUBPROTOCOL),
+                );
+                Ok(response)
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            receive(&mut peer).await,
+            ClientMessage::Hello { .. }
+        ));
+        peer.send(Message::Text(
+            serde_json::to_string(&RenewalMessage::PolicySnapshot {
+                snapshot: NonZeroU64::MIN,
+                policy: Box::new(policy),
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        let request = loop {
+            let frame = peer.next().await.unwrap().unwrap();
+            if let Message::Text(text) = frame
+                && let Ok(RenewalMessage::ProvePolicy { request }) =
+                    RenewalMessage::decode(text.as_bytes())
+            {
+                break request;
+            }
+        };
+        assert!(
+            observed.borrow().is_none(),
+            "a snapshot alone is not a lease"
+        );
+        peer.send(Message::Text(
+            serde_json::to_string(&RenewalMessage::PolicyRenewed {
+                request,
+                peers: vec![],
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        // Matching Pong synchronizes receipt after the compact frame without a timing sleep.
+        peer.send(Message::Ping(b"after-proof".to_vec().into()))
+            .await
+            .unwrap();
+        loop {
+            if let Message::Pong(bytes) = peer.next().await.unwrap().unwrap()
+                && bytes.as_ref() == b"after-proof"
+            {
+                break;
+            }
+        }
+        observed.changed().await.unwrap();
+        let before = observed.borrow().as_ref().unwrap().clone();
+        assert!(before.compact_deadlines.is_some());
+        assert!(before.policy().is_some());
+        transmit(&mut peer, ManagerMessage::Revoked {}).await;
+        assert_eq!(running.await.unwrap(), Err(TransportError::Revoked));
+        assert!(before.policy().is_none());
+        assert!(observed.borrow().is_none());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn revoked_session_finishes_owned_execution_before_returning() {
     timeout(Duration::from_secs(5), async {
         let binding = Binding {
@@ -400,6 +530,73 @@ async fn embedded_execution_survives_socket_replacement_and_commits_the_receipt(
 }
 
 #[test]
+fn compact_peer_presence_and_addresses_expire_independently_at_use() {
+    use xscs_protocol::compact_access::PeerDeadlines;
+    let start = std::time::Instant::now();
+    let manager_id = uuid::Uuid::new_v4();
+    let peer = AccessPeer {
+        binding: Binding {
+            manager_id,
+            device_id: uuid::Uuid::new_v4(),
+            installation_id: uuid::Uuid::new_v4(),
+        },
+        name: "Fixture".into(),
+        role: InstanceRole::Controlled,
+        online: true,
+        addresses: vec![HostAddress {
+            host: "synthetic.invalid".into(),
+            port: 21118,
+        }],
+        session_key: SessionKey::from_bytes([7; 32]),
+    };
+    let valid_until = start + Duration::from_secs(30);
+    let mut policy = AccessPolicy {
+        binding: Binding {
+            manager_id,
+            device_id: uuid::Uuid::new_v4(),
+            installation_id: uuid::Uuid::new_v4(),
+        },
+        role: InstanceRole::Controller,
+        valid_for_ms: ACCESS_LEASE_MS,
+        peers: vec![peer.clone()],
+    };
+    let observation = AccessObservation {
+        policy: policy.clone(),
+        received_at: Instant::now(),
+        compact_deadlines: Some(RenewalDeadlines {
+            valid_until,
+            peers: vec![PeerDeadlines {
+                device_id: peer.binding.device_id,
+                online_until: start + Duration::from_secs(10),
+                addresses_until: start + Duration::from_secs(3),
+            }],
+        }),
+        current: Arc::new(AtomicBool::new(true)),
+    };
+    assert_eq!(
+        observation.peer_status_at(&peer, start),
+        (true, peer.addresses.as_slice())
+    );
+    assert_eq!(
+        observation.peer_status_at(&peer, start + Duration::from_secs(3)),
+        (true, &[][..])
+    );
+    assert_eq!(
+        observation.peer_status_at(&peer, start + Duration::from_secs(10)),
+        (false, &[][..])
+    );
+    assert_eq!(
+        observation.peer_status_at(&peer, valid_until),
+        (false, &[][..])
+    );
+
+    policy.peers.clear();
+    let narrowed = observation.restrict_to(&policy).unwrap();
+    assert!(!narrowed.permits(&peer.binding));
+    assert_eq!(narrowed.compact_deadlines.unwrap().valid_until, valid_until);
+}
+
+#[test]
 fn permission_observations_expire_and_replacements_invalidate_copies() {
     let binding = Binding {
         manager_id: uuid::Uuid::new_v4(),
@@ -427,6 +624,7 @@ fn permission_observations_expire_and_replacements_invalidate_copies() {
     let observation = AccessObservation {
         policy,
         received_at: Instant::now(),
+        compact_deadlines: None,
         current: Arc::new(AtomicBool::new(true)),
     };
     assert!(observation.permits(&peer));
@@ -442,6 +640,7 @@ fn permission_observations_expire_and_replacements_invalidate_copies() {
     assert!(!expired.permits(&peer));
     let (sender, receiver) = watch::channel(Some(observation.clone()));
     let renewed = AccessObservation {
+        compact_deadlines: None,
         current: Arc::new(AtomicBool::new(true)),
         received_at: Instant::now(),
         ..observation.clone()

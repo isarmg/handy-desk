@@ -1,11 +1,12 @@
 use crate::identity::ApplicationIdentity;
 use device_management::protocol::{
     self, Binding, EnrollmentRequest, PairingRequest, PairingResponse,
+    compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
 };
 use rand::{TryRng, rngs::SysRng};
 use reqwest::{
     Client, Response, StatusCode,
-    header::{AUTHORIZATION, HeaderValue},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
     redirect::Policy,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -299,11 +300,32 @@ impl EnrollmentClient {
     /// Returns the verified saved binding too, so the caller does not reload
     /// and re-validate the same record from disk right after.
     pub async fn recover<S: BindingStore>(&self, store: &S) -> Result<(SavedBinding, Binding)> {
+        self.recover_with_mode(store, false)
+            .await
+            .map(|(saved, binding, _)| (saved, binding))
+    }
+
+    pub(crate) async fn recover_with_policy_mode<S: BindingStore>(
+        &self,
+        store: &S,
+    ) -> Result<(SavedBinding, Binding, bool)> {
+        self.recover_with_mode(store, self.identity.backend == protocol::Backend::Rustdesk)
+            .await
+    }
+
+    async fn recover_with_mode<S: BindingStore>(
+        &self,
+        store: &S,
+        select_mode: bool,
+    ) -> Result<(SavedBinding, Binding, bool)> {
         let saved = self.load(store).await?;
-        let binding = self.identity(&saved).await?;
+        let response = self.identity_response(&saved).await?;
+        let advertised = select_mode.then(|| advertised_compact_policy(response.headers()));
+        let binding = decode(response).await?;
         verify_binding(&saved.binding, &binding)?;
+        let compact = advertised.transpose()?.unwrap_or(false);
         store.mark_enrolled(&saved).await?;
-        Ok((saved, binding))
+        Ok((saved, binding, compact))
     }
 
     /// Retry only the same saved transaction. Identity recovery always precedes
@@ -387,18 +409,20 @@ impl EnrollmentClient {
     }
 
     async fn identity(&self, saved: &SavedBinding) -> Result<Binding> {
+        decode(self.identity_response(saved).await?).await
+    }
+
+    async fn identity_response(&self, saved: &SavedBinding) -> Result<Response> {
         let raw = Zeroizing::new(format!("Bearer {}", saved.credential()));
         let mut header =
             HeaderValue::from_str(raw.as_str()).map_err(|_| EnrollmentError::Configuration)?;
         header.set_sensitive(true);
-        let response = self
-            .http
+        self.http
             .get(self.server.endpoint(protocol::IDENTITY_PATH))
             .header(AUTHORIZATION, header)
             .send()
             .await
-            .map_err(|_| EnrollmentError::Unavailable)?;
-        decode(response).await
+            .map_err(|_| EnrollmentError::Unavailable)
     }
 
     async fn submit<S: BindingStore>(
@@ -432,6 +456,18 @@ fn verify_binding(expected: &Binding, actual: &Binding) -> Result<()> {
     } else {
         Err(EnrollmentError::BindingMismatch)
     }
+}
+
+fn advertised_compact_policy(headers: &HeaderMap) -> Result<bool> {
+    let values = headers.get_all(MANAGEMENT_SUBPROTOCOL_HEADER);
+    let mut values = values.iter();
+    let Some(value) = values.next() else {
+        return Ok(false);
+    };
+    if value.as_bytes() != COMPACT_WEBSOCKET_SUBPROTOCOL.as_bytes() || values.next().is_some() {
+        return Err(EnrollmentError::Protocol);
+    }
+    Ok(true)
 }
 
 async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T> {
@@ -781,11 +817,48 @@ mod tests {
         server.await.unwrap();
     }
 
+    async fn serve_identity_once(
+        listener: tokio::net::TcpListener,
+        status: &'static str,
+        headers: String,
+        response: Vec<u8>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+            let mut chunk = [0; 512];
+            let count = stream.read(&mut chunk).await.unwrap();
+            assert!(count > 0 && request.len() + count <= 4096);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        assert!(request.starts_with(&format!("GET {} ", protocol::IDENTITY_PATH)));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains(&format!("authorization: bearer {}", "a".repeat(64)))
+        );
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+                    response.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        stream.write_all(&response).await.unwrap();
+    }
+
     #[tokio::test]
     async fn recovery_returns_the_saved_credential_verified_by_the_server() {
         use crate::{binding_store::FileBindingStore, private_fs::PrivateDirectory};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
         let temporary = tempfile::tempdir().unwrap();
         let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -805,37 +878,12 @@ mod tests {
         let store = FileBindingStore::open(root.path(), binding.installation_id).unwrap();
         store.create(&saved).await.unwrap();
         let response = serde_json::to_vec(&binding).unwrap();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
-                .await
-                .unwrap()
-                .unwrap();
-            let mut request = Vec::new();
-            while !request.windows(4).any(|part| part == b"\r\n\r\n") {
-                let mut chunk = [0; 512];
-                let count = stream.read(&mut chunk).await.unwrap();
-                assert!(count > 0 && request.len() + count <= 4096);
-                request.extend_from_slice(&chunk[..count]);
-            }
-            let request = String::from_utf8(request).unwrap();
-            assert!(request.starts_with(&format!("GET {} ", protocol::IDENTITY_PATH)));
-            assert!(
-                request
-                    .to_ascii_lowercase()
-                    .contains(&format!("authorization: bearer {}", "a".repeat(64)))
-            );
-            stream
-                .write_all(
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        response.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            stream.write_all(&response).await.unwrap();
-        });
+        let server = tokio::spawn(serve_identity_once(
+            listener,
+            "200 OK",
+            String::new(),
+            response,
+        ));
         let (recovered, identity) = EnrollmentClient::new(origin.clone(), TEST_IDENTITY)
             .unwrap()
             .recover(&store)
@@ -846,6 +894,139 @@ mod tests {
         assert_eq!(recovered.server(), &origin);
         assert_eq!(recovered.credential(), saved.credential());
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn compact_policy_selection_requires_checked_identity_and_exact_advertisement() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct RecoveryStore {
+            saved: SavedBinding,
+            checked: AtomicBool,
+        }
+
+        #[async_trait::async_trait]
+        impl BindingStore for RecoveryStore {
+            async fn load(&self, _: &ServerOrigin) -> Result<Option<SavedBinding>> {
+                Ok(Some(self.saved.clone()))
+            }
+
+            async fn create(&self, _: &SavedBinding) -> Result<()> {
+                panic!("recovery must not create a new binding");
+            }
+
+            async fn mark_enrolled(&self, _: &SavedBinding) -> Result<()> {
+                self.checked.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+        }
+
+        let header = |value: &str| format!("{MANAGEMENT_SUBPROTOCOL_HEADER}: {value}\r\n");
+        let supported = header(COMPACT_WEBSOCKET_SUBPROTOCOL);
+        let unsupported = header("other");
+        for (status, headers, matching_binding, backend, expected) in [
+            (
+                "200 OK",
+                String::new(),
+                true,
+                protocol::Backend::Rustdesk,
+                Ok(false),
+            ),
+            (
+                "200 OK",
+                supported.clone(),
+                true,
+                protocol::Backend::Rustdesk,
+                Ok(true),
+            ),
+            (
+                "200 OK",
+                supported.clone(),
+                true,
+                protocol::Backend::OneKvm,
+                Ok(false),
+            ),
+            (
+                "200 OK",
+                unsupported.clone(),
+                true,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::Protocol),
+            ),
+            (
+                "200 OK",
+                format!("{supported}{supported}"),
+                true,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::Protocol),
+            ),
+            (
+                "200 OK",
+                header(&format!(
+                    "{COMPACT_WEBSOCKET_SUBPROTOCOL}, {COMPACT_WEBSOCKET_SUBPROTOCOL}"
+                )),
+                true,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::Protocol),
+            ),
+            (
+                "200 OK",
+                supported.clone(),
+                false,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::BindingMismatch),
+            ),
+            (
+                "401 Unauthorized",
+                format!("{supported}x-error-code: unauthorized\r\n"),
+                true,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::Unauthorized),
+            ),
+            (
+                "401 Unauthorized",
+                supported,
+                true,
+                protocol::Backend::Rustdesk,
+                Err(EnrollmentError::Rejected),
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin =
+                ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let binding = Binding {
+                manager_id: Uuid::new_v4(),
+                device_id: Uuid::new_v4(),
+                installation_id: Uuid::new_v4(),
+            };
+            let mut response_binding = binding.clone();
+            if !matching_binding {
+                response_binding.installation_id = Uuid::new_v4();
+            }
+            let store = RecoveryStore {
+                saved: SavedBinding::restore(
+                    origin.clone(),
+                    binding,
+                    Zeroizing::new("a".repeat(64)),
+                )
+                .unwrap(),
+                checked: AtomicBool::new(false),
+            };
+            let response = serde_json::to_vec(&response_binding).unwrap();
+            let server = tokio::spawn(serve_identity_once(listener, status, headers, response));
+            let application = ApplicationIdentity {
+                backend,
+                ..TEST_IDENTITY
+            };
+            let actual = EnrollmentClient::new(origin, application)
+                .unwrap()
+                .recover_with_policy_mode(&store)
+                .await
+                .map(|(_, _, compact)| compact);
+            assert_eq!(actual, expected);
+            assert_eq!(store.checked.load(Ordering::Relaxed), expected.is_ok());
+            server.await.unwrap();
+        }
     }
 
     #[test]
