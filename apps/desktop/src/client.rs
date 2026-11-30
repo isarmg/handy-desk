@@ -1243,7 +1243,7 @@ fn session_statistics(state: &VideoState, mode: Statistics) -> String {
         );
     }
     if let Some(kbps) = quality.target_bitrate_kbps {
-        details.push(format!("当前编码码率 {kbps} kbps"));
+        details.push(format!("编码目标 {kbps} kbps"));
     }
     if let Some(delay) = quality.round_trip_ms {
         details.push(format!("网络往返 {delay} ms"));
@@ -1833,7 +1833,7 @@ mod tests {
 
     #[test]
     fn compact_and_detailed_statistics_preserve_metric_meanings() {
-        let state = crate::remote_video::VideoState {
+        let mut state = crate::remote_video::VideoState {
             connecting: false,
             has_session: true,
             connected: true,
@@ -1875,6 +1875,17 @@ mod tests {
             assert!(detailed.contains(label), "{label}");
         }
         assert!(super::session_statistics(&state, super::Statistics::Off).is_empty());
+
+        state.transport = Some("Sunshine / Moonlight".into());
+        state.quality = librustdesk::gpui_session::SessionQuality {
+            target_bitrate_kbps: Some(6000),
+            receive_rate: Some("125.00kB/s".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::session_statistics(&state, super::Statistics::Compact),
+            "Sunshine / Moonlight · 接收 1.02 Mbps · 编码目标 6000 kbps"
+        );
     }
     #[test]
     fn binding_panel_collapses_after_binding_and_preserves_manual_expansion() {
