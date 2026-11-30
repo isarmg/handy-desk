@@ -44,6 +44,22 @@ ShowUninstDetails show
     DetailPrint "Sunshine ${Protocol} firewall cleanup returned $1 (the rule may already be absent)."
   ${EndIf}
 !macroend
+!macro RemovePackageExecutable File
+  StrCpy $0 20
+  ${Do}
+    Delete "$INSTDIR\${File}"
+    ${IfNot} ${FileExists} "$INSTDIR\${File}"
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+    IntOp $0 $0 - 1
+  ${LoopWhile} $0 > 0
+  ${If} ${FileExists} "$INSTDIR\${File}"
+    SetErrorLevel 1
+    Abort "Could not remove ${File}. Close XSCC and retry the uninstall."
+  ${EndIf}
+  ClearErrors
+!macroend
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PAYLOAD_DIR}\LICENCE"
 !insertmacro MUI_PAGE_INSTFILES
@@ -155,8 +171,11 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext all
   SetRegView 64
+  ClearErrors
+  StrCpy $0 -1
   ExecWait '$\"$INSTDIR\xscc-desktop.exe$\" --uninstall-service-only' $0
-  ${If} $0 != 0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
     MessageBox MB_ICONSTOP "Host service removal failed (code $0). Files and configuration have been retained."
     SetErrorLevel 1
     Abort
@@ -181,9 +200,10 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro RemoveSunshineFirewall TCP
   !insertmacro RemoveSunshineFirewall UDP
+  !insertmacro RemovePackageExecutable "sunshine\sunshine.exe"
+  !insertmacro RemovePackageExecutable "xscc-desktop.exe"
   Delete "$SMPROGRAMS\XSCC\XSCC.lnk"
   RMDir "$SMPROGRAMS\XSCC"
-  Delete "$INSTDIR\xscc-desktop.exe"
   Delete "$INSTDIR\LICENCE"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\GPUI-LICENSE-APACHE.txt"
@@ -191,7 +211,6 @@ Section "Uninstall"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\build-info.json"
   Delete "$INSTDIR\dependencies.txt"
-  Delete "$INSTDIR\sunshine\sunshine.exe"
   Delete "$INSTDIR\sunshine\zlib1.dll"
   Delete "$INSTDIR\sunshine\SUNSHINE-LICENSE.txt"
   Delete "$INSTDIR\sunshine\SUNSHINE-NOTICE.txt"

@@ -47,6 +47,22 @@ function Invoke-Installer([string] $Path) {
 function Get-HostService {
     Get-CimInstance Win32_Service -Filter "Name='XSCC Host'"
 }
+function Write-RemainingPackageProcesses {
+    try {
+        $running = @(Get-CimInstance Win32_Process -Filter "Name='xscc-desktop.exe' OR Name='sunshine.exe'" -ErrorAction Stop |
+            Where-Object { ([string]$_.ExecutablePath).Replace('\\?\', '') -in @($exe, $sunshine) })
+    } catch {
+        Write-Warning 'Could not query installed XSCC processes'
+        return
+    }
+    if ($running.Count -eq 0) {
+        Write-Warning 'No running process matching the installed XSCC executable paths was found'
+    }
+    foreach ($item in $running) {
+        $role = [regex]::Match([string]$item.CommandLine, '\s(--(?:service|server|xscc-managed))$').Groups[1].Value
+        Write-Warning "Installed process $($item.Name) $role PID=$($item.ProcessId) parent=$($item.ParentProcessId) session=$($item.SessionId)"
+    }
+}
 function Assert-Unbound {
     if ((Test-Path (Join-Path $state 'active.json')) -or
         @(Get-ChildItem (Join-Path $state 'management') -Filter '*.json' -File -ErrorAction Stop).Count -gt 0) {
@@ -222,7 +238,11 @@ public static extern uint WTSGetActiveConsoleSessionId();
 } finally {
     # Remove only the host installed by this test, including when a later assertion fails.
     try {
-        if (Test-Path (Join-Path $installed 'Uninstall.exe')) { Invoke-Installer (Join-Path $installed 'Uninstall.exe') }
+        if (Test-Path (Join-Path $installed 'Uninstall.exe')) {
+            Write-Host 'HOST_CI_STAGE=uninstall'
+            try { Invoke-Installer (Join-Path $installed 'Uninstall.exe') }
+            catch { Write-RemainingPackageProcesses; throw }
+        }
     } finally {
         if ($publisherAdded) {
             $store = [Security.Cryptography.X509Certificates.X509Store]::new('TrustedPublisher', 'LocalMachine')
@@ -235,12 +255,18 @@ $deadline = (Get-Date).AddSeconds(45)
 while (((Get-HostService) -or (Test-Path $exe) -or (Test-Path $key)) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
 }
-if ((Get-HostService) -or (Test-Path $key)) { throw 'Service/uninstall registration remains after uninstall' }
+if ((Get-HostService) -or (Test-Path $key)) {
+    Write-RemainingPackageProcesses
+    throw 'Service/uninstall registration remains after uninstall'
+}
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'
 }
 foreach ($name in @('xscc-desktop.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
-    if (Test-Path (Join-Path $installed $name)) { throw "Known package file was not removed: $name" }
+    if (Test-Path (Join-Path $installed $name)) {
+        Write-RemainingPackageProcesses
+        throw "Known package file was not removed: $name"
+    }
 }
 if (-not (Test-Path $sentinel)) { throw 'Uninstaller deleted the unknown sentinel file' }
 if (-not (Test-Path $state) -or -not (Test-Path $identity)) { throw 'Identity directory/file was not retained' }

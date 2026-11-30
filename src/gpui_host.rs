@@ -205,8 +205,8 @@ pub(crate) mod windows_host {
     };
     use windows_service::{
         service::{
-            Service, ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType,
-            ServiceState, ServiceType,
+            Service, ServiceAccess, ServiceErrorControl, ServiceExitCode, ServiceInfo,
+            ServiceStartType, ServiceState, ServiceType,
         },
         service_manager::{ServiceManager, ServiceManagerAccess},
     };
@@ -343,9 +343,23 @@ pub(crate) mod windows_host {
             Err(error) => return Err(error.into()),
         };
         verify_service(&service)?;
-        if service.query_status()?.current_state != ServiceState::Stopped {
-            service.stop()?;
+        let state = service.query_status()?.current_state;
+        if state != ServiceState::Stopped {
+            if state != ServiceState::StopPending {
+                if let Err(error) = service.stop() {
+                    if !matches!(
+                        service.query_status()?.current_state,
+                        ServiceState::Stopped | ServiceState::StopPending
+                    ) {
+                        return Err(error.into());
+                    }
+                }
+            }
             wait_state(&service, ServiceState::Stopped)?;
+            let exit_code = service.query_status()?.exit_code;
+            if exit_code != ServiceExitCode::NO_ERROR {
+                bail!("XSCC Host stopped with a shutdown error: {exit_code:?}");
+            }
         }
         service.delete()?;
         Ok(())

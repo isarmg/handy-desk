@@ -1,4 +1,4 @@
-use hbb_common::{anyhow::Context, bail, ResultType};
+use hbb_common::{anyhow::Context, bail, log, ResultType};
 use std::{
     ffi::c_void,
     io, mem,
@@ -8,7 +8,7 @@ use std::{
 use windows::{
     core::{PCWSTR, PWSTR},
     Win32::{
-        Foundation::HANDLE,
+        Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
         Security::{
             DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TokenPrimary,
             TokenSessionId, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY,
@@ -22,7 +22,8 @@ use windows::{
                 WTSSessionInfoEx, WTSUserName, WTSINFOEXW, WTS_INFO_CLASS,
             },
             Threading::{
-                CreateProcessAsUserW, GetCurrentProcess, OpenProcessToken,
+                CreateProcessAsUserW, GetCurrentProcess, OpenProcessToken, TerminateProcess,
+                WaitForSingleObject,
                 CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, PROCESS_INFORMATION,
                 STARTF_USESHOWWINDOW, STARTUPINFOW,
             },
@@ -280,4 +281,29 @@ pub(super) fn launch(
     let process_handle = owned(process.hProcess);
     let _thread = owned(process.hThread)?;
     Ok(process_handle?)
+}
+
+pub(super) fn finish_host_process(process: OwnedHandle) -> ResultType<()> {
+    let handle = raw(&process);
+    let wait = |milliseconds| -> ResultType<bool> {
+        match unsafe { WaitForSingleObject(handle, milliseconds) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_FAILED => Err(io::Error::last_os_error().into()),
+            status => bail!("Unexpected XSCC host process wait result: {}", status.0),
+        }
+    };
+    if wait(12_000)? {
+        return Ok(());
+    }
+    log::warn!("XSCC host did not exit after the shutdown request. Terminating the owned process.");
+    if let Err(error) = unsafe { TerminateProcess(handle, 1) } {
+        if !wait(0)? {
+            return Err(error.into());
+        }
+    }
+    if !wait(5_000)? {
+        bail!("Timed out waiting for the owned XSCC host process to exit");
+    }
+    Ok(())
 }

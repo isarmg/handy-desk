@@ -573,6 +573,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
 
     // Register system service event handler
     let status_handle = service_control_handler::register(crate::get_app_name(), event_handler)?;
+    let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
 
     let next_status = ServiceStatus {
         // Should match the one from system service registry
@@ -596,7 +597,6 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
     let mut session_id = get_current_session_id(is_share_rdp());
     log::info!("session id {}", session_id);
     let mut server_process = launch_server(session_id, true).await.ok();
-    let mut incoming = ipc::new_listener(crate::POSTFIX_SERVICE).await?;
     let mut stored_usid = None;
     loop {
         let sids: Vec<_> = get_available_sessions(false)
@@ -606,8 +606,12 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         if !sids.contains(&session_id) || !is_share_rdp() {
             let current_active_session = get_current_session_id(is_share_rdp());
             if session_id != current_active_session {
+                if let Err(error) = stop_owned_server(&mut server_process).await {
+                    log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                    break;
+                }
                 session_id = current_active_session;
-                server_process = launch_server(session_id, true).await.ok();
+                server_process = launch_server(session_id, false).await.ok();
             }
         }
         let res = timeout(super::SERVICE_INTERVAL, incoming.next()).await;
@@ -641,9 +645,15 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                                             session_id,
                                             usid
                                         );
+                                        if let Err(error) =
+                                            stop_owned_server(&mut server_process).await
+                                        {
+                                            log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                                            break;
+                                        }
                                         session_id = usid;
                                         stored_usid = Some(session_id);
-                                        server_process = launch_server(session_id, true).await.ok();
+                                        server_process = launch_server(session_id, false).await.ok();
                                     }
                                 }
                             }
@@ -658,12 +668,14 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                 if active_session == u32::MAX {
                     continue;
                 }
-                let mut close_sent = false;
-                if active_session != session_id && stored_usid != Some(session_id) {
+                let changed_session = active_session != session_id && stored_usid != Some(session_id);
+                if changed_session {
                     log::info!("session changed from {} to {}", session_id, active_session);
+                    if let Err(error) = stop_owned_server(&mut server_process).await {
+                        log::error!("Could not release the XSCC host for a desktop change: {error:#}");
+                        break;
+                    }
                     session_id = active_session;
-                    send_close_async("").await.ok();
-                    close_sent = true;
                 }
                 let needs_server = server_process.as_ref().is_none_or(|process| {
                     let mut exit_code: DWORD = 0;
@@ -673,7 +685,7 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
                 });
                 if needs_server {
                     drop(server_process.take());
-                    match launch_server(session_id, !close_sent).await {
+                    match launch_server(session_id, !changed_session).await {
                         Ok(process) => server_process = Some(process),
                         Err(error) => hbb_common::throttled_log!(
                             Duration::from_secs(5),
@@ -686,21 +698,45 @@ async fn run_service(_arguments: Vec<OsString>) -> ResultType<()> {
         }
     }
 
-    if server_process.is_some() {
-        send_close_async("").await.ok();
-    }
-    drop(server_process);
+    let pending = status_handle.set_service_status(ServiceStatus {
+        service_type: SERVICE_TYPE,
+        current_state: ServiceState::StopPending,
+        controls_accepted: ServiceControlAccept::empty(),
+        exit_code: ServiceExitCode::Win32(0),
+        checkpoint: 1,
+        wait_hint: Duration::from_secs(20),
+        process_id: None,
+    });
+    let shutdown = stop_owned_server(&mut server_process).await;
+    let shutdown = pending.map_err(Into::into).and(shutdown);
 
     status_handle.set_service_status(ServiceStatus {
         service_type: SERVICE_TYPE,
         current_state: ServiceState::Stopped,
         controls_accepted: ServiceControlAccept::empty(),
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code: ServiceExitCode::Win32(if shutdown.is_ok() {
+            0
+        } else {
+            ERROR_EXCEPTION_IN_SERVICE
+        }),
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,
     })?;
 
+    shutdown
+}
+
+async fn stop_owned_server(server_process: &mut Option<OwnedHandle>) -> ResultType<()> {
+    let Some(process) = server_process.as_ref() else {
+        return Ok(());
+    };
+    let wait_handle = process.try_clone()?;
+    if let Err(error) = send_close_async("").await {
+        log::warn!("Could not send the XSCC host shutdown request: {error:#}");
+    }
+    tokio::task::spawn_blocking(move || sessions::finish_host_process(wait_handle)).await??;
+    server_process.take();
     Ok(())
 }
 
