@@ -45,6 +45,25 @@ def simulator_metadata(info):
     return info
 
 
+def wait_for_installed_app(udid, bundle_id, executable, timeout=20):
+    # An install returning success can precede app registration in the simulator.
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            container = Path(run('xcrun', 'simctl', 'get_app_container', udid, bundle_id, 'app',
+                                 timeout=min(3, remaining)))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            last_error = error
+        else:
+            if (container.is_absolute() and container.suffix == '.app'
+                    and (container / executable).is_file()):
+                return
+            last_error = ValueError('The reported app container has no installed executable')
+        time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+    raise TimeoutError('Simulator did not report the installed app registration before launch') from last_error
+
+
 def launch_app(udid, bundle_id, phase, output, report):
     def launch(prefix, retry=False):
         args = ['xcrun', 'simctl', 'launch']
@@ -101,6 +120,7 @@ def smoke(binary, output, text_input_binary=None):
         run('xcrun', 'simctl', 'boot', udid)
         run('xcrun', 'simctl', 'bootstatus', udid, '-b', timeout=600)
         run('xcrun', 'simctl', 'install', udid, str(app), timeout=120)
+        wait_for_installed_app(udid, info['CFBundleIdentifier'], info['CFBundleExecutable'])
         for phase in ('first-launch', 'relaunch'):
             launch, log_prefix = launch_app(udid, info['CFBundleIdentifier'], phase, output, report)
             pid = int(launch.rsplit(':', 1)[1].strip())

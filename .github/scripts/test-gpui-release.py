@@ -105,6 +105,39 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         release.collect('isarmg/xscc', sha, '0.1.0-beta.4', Path(temporary) / 'release')
 
+    def test_android_native_jobs_match_recorded_exact_api_labels(self):
+        workflow = 'gpui-android-smoke.yml'
+        sha = 'a' * 40
+        records = self.native_jobs(workflow, sha)
+        smoke, management = records['jobs']
+        # Recorded independently from the successful Actions jobs on a0bc769.
+        smoke['name'] = 'android (smoke, Smoke, experiments/gpui-android-smoke, xscc_gpui_android_smoke, org.xscc.gpui.smo...'
+        management['name'] = 'android (management, Management, apps/mobile, xscc_gpui_android_management, org.sarmg.xscc.gpui.p...'
+        run = {'id': 17}
+        with mock.patch.object(release, 'api', return_value=records) as api:
+            self.assertEqual(release.verify_native_jobs('isarmg/xscc', workflow, run, sha),
+                             [smoke['id'], management['id']])
+        api.assert_called_once_with('repos/isarmg/xscc/actions/runs/17/jobs',
+                                    filter='latest', per_page=100)
+
+        for condition in ('shorter-label', 'foreign-source', 'skipped-signature', 'missing-platform-job'):
+            with self.subTest(condition=condition):
+                invalid = copy.deepcopy(records)
+                job = invalid['jobs'][1]
+                if condition == 'shorter-label':
+                    job['name'] = 'android (management, Management, apps/mobile, xscc_gpui_android_management...'
+                elif condition == 'foreign-source':
+                    job['head_sha'] = 'b' * 40
+                elif condition == 'skipped-signature':
+                    step = next(step for step in job['steps']
+                                if step['name'] == 'Prepare stable management-preview signature')
+                    step['conclusion'] = 'skipped'
+                else:
+                    invalid['jobs'].pop()
+                    invalid['total_count'] -= 1
+                with mock.patch.object(release, 'api', return_value=invalid), self.assertRaises(ValueError):
+                    release.verify_native_jobs('isarmg/xscc', workflow, run, sha)
+
     def test_required_validation_names_match_current_native_producers(self):
         workflows = Path(__file__).resolve().parents[1] / 'workflows'
         for workflow in release.expected_artifacts('0.1.0-beta.2', 'a' * 40):
