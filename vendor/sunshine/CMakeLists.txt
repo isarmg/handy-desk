@@ -6,8 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 # todo - set this conditionally
 
 project(Sunshine VERSION 2026.914.233613
-        DESCRIPTION "Self-hosted game stream host for Moonlight"
-        HOMEPAGE_URL "https://app.lizardbyte.dev/Sunshine")
+        DESCRIPTION "XSCC native streaming host")
 
 # Minimum separately installed Virtual HID Driver version supported by this build.
 set(LIBVIRTUALHID_MINIMUM_VERSION "2026.914.1218.10")
@@ -20,15 +19,7 @@ if(NOT DEFINED CMAKE_CUDA_STANDARD)
     set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 endif()
 
-set(PROJECT_LICENSE "GPL-3.0-only")
-
 set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
-
-set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Moonlight")  # must be <= 35 characters
-
-set(PROJECT_LONG_DESCRIPTION "Offering low latency, cloud gaming server capabilities with support for AMD, Intel, \
-and Nvidia GPUs for hardware encoding. Software encoding is also available. You can connect to Sunshine from any \
-Moonlight client on a variety of devices.")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     message(STATUS "Setting build type to 'Release' as none was specified.")
@@ -53,14 +44,6 @@ include(${CMAKE_MODULE_PATH}/prep/options.cmake)
 
 # initial prep
 include(${CMAKE_MODULE_PATH}/prep/init.cmake)
-
-# configure special package files, such as sunshine.desktop, Flatpak manifest, Portfile , etc.
-include(${CMAKE_MODULE_PATH}/prep/special_package_configuration.cmake)
-
-# Exit early if END_BUILD is ON, i.e. when only generating package manifests
-if(${END_BUILD})
-    return()
-endif()
 
 # project constants
 include(${CMAKE_MODULE_PATH}/prep/constants.cmake)

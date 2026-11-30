@@ -17,6 +17,10 @@
 #ifdef __APPLE__
   #include <mach-o/dyld.h>
 #endif
+#ifndef _WIN32
+  #include <sys/stat.h>
+  #include <unistd.h>
+#endif
 #ifdef __linux__
   #include "platform/linux/graphics.h"
 
@@ -41,11 +45,11 @@
 #include "logging.h"
 #include "main.h"
 #include "nvhttp.h"
+#include "platform/common.h"
 #include "rtsp.h"
 #include "video.h"
 
 #ifdef __linux__
-  #include "platform/common.h"
   #include "platform/linux/misc.h"
 #endif
 
@@ -74,26 +78,6 @@ void on_signal(int sig, FN &&fn) {
 
   std::signal(sig, on_signal_forwarder);
 }
-
-/**
- * @brief Cmd to func.
- */
-std::map<std::string_view, std::function<int(const char *name, int argc, char **argv)>> cmd_to_func {
-  {"creds"sv, [](const char *name, int argc, char **argv) {
-     return args::creds(name, argc, argv);
-   }},
-  {"help"sv, [](const char *name, int argc, char **argv) {
-     return args::help(name);
-   }},
-  {"version"sv, [](const char *name, int argc, char **argv) {
-     return args::version();
-   }},
-#ifdef _WIN32
-  {"restore-nvprefs-undo"sv, [](const char *name, int argc, char **argv) {
-     return args::restore_nvprefs_undo();
-   }},
-#endif
-};
 
 #ifdef _WIN32
 /**
@@ -148,6 +132,28 @@ WINAPI BOOL ConsoleCtrlHandler(DWORD type) {
  * @return Process or platform callback exit code.
  */
 int main(int argc, char *argv[]) {
+  if (argc == 2 && argv[1] == "--version"sv) {
+    std::cout << PROJECT_NAME << " version: " << PROJECT_VERSION << " commit: " << PROJECT_VERSION_COMMIT << '\n';
+    return 0;
+  }
+  if (argc != 2 || argv[1] != "--xscc-managed"sv) {
+    std::cerr << "Start the streaming host from XSCC.\n";
+    return 2;
+  }
+#ifdef _WIN32
+  const auto *profile_path = _wgetenv(L"XSCC_SUNSHINE_PROFILE");
+  const bool owner_pipe = GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE;
+#else
+  const auto *profile_path = std::getenv("XSCC_SUNSHINE_PROFILE");
+  struct stat input_status {};
+  const bool owner_pipe = fstat(STDIN_FILENO, &input_status) == 0 && S_ISFIFO(input_status.st_mode);
+#endif
+  if (!profile_path || !*profile_path || !owner_pipe) {
+    std::cerr << "Missing the XSCC streaming profile or owner pipe.\n";
+    return 2;
+  }
+  const std::filesystem::path profile {profile_path};
+
 #ifdef __linux__
   const bool privileged_execution = getauxval(AT_SECURE) != 0 || platf::has_elevated_privileges(true);
   if (privileged_execution && !platf::sanitize_process_environment()) {
@@ -213,12 +219,12 @@ int main(int argc, char *argv[]) {
   std::locale::global(std::locale(std::locale(), new std::codecvt_utf8<wchar_t>));
 #pragma GCC diagnostic pop
 
-  mail::man = std::make_shared<safe::mail_raw_t>();
-
-  // parse config file
-  if (config::parse(argc, argv)) {
-    return 0;
+  if (!config::initialize_managed(profile)) {
+    std::cerr << "Invalid XSCC streaming profile.\n";
+    return 2;
   }
+
+  mail::man = std::make_shared<safe::mail_raw_t>();
 
   auto log_deinit_guard = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
   if (!log_deinit_guard) {
@@ -233,24 +239,9 @@ int main(int argc, char *argv[]) {
   // Log publisher metadata
   log_publisher_data();
 
-  // Log modified_config_settings
-  config::log_config_settings(config::modified_config_settings, false);
-  config::modified_config_settings.clear();
-
-  if (!config::sunshine.cmd.name.empty()) {
-    auto fn = cmd_to_func.find(config::sunshine.cmd.name);
-    if (fn == std::end(cmd_to_func)) {
-      BOOST_LOG(fatal) << "Unknown command: "sv << config::sunshine.cmd.name;
-
-      BOOST_LOG(info) << "Possible commands:"sv;
-      for (auto &[key, _] : cmd_to_func) {
-        BOOST_LOG(info) << '\t' << key;
-      }
-
-      return 7;
-    }
-
-    return fn->second(argv[0], config::sunshine.cmd.argc, config::sunshine.cmd.argv);
+  if (http::init()) {
+    BOOST_LOG(fatal) << "XSCC streaming credentials could not be loaded"sv;
+    return 1;
   }
 
 #ifdef _WIN32
@@ -260,7 +251,7 @@ int main(int argc, char *argv[]) {
   // Adding guard here first as it also performs recovery after crash,
   // otherwise people could theoretically end up without display output.
   // It also should be destroyed before forced shutdown to expedite the cleanup.
-  auto display_device_deinit_guard = display_device::init(platf::appdata() / "display_device.state", config::video);
+  auto display_device_deinit_guard = display_device::init(profile / "display_device.state", config::video);
   if (!display_device_deinit_guard) {
     BOOST_LOG(error) << "Display device session failed to initialize"sv;
   }
@@ -357,13 +348,11 @@ int main(int argc, char *argv[]) {
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);
-  if (std::getenv("XSCC_SUNSHINE_LIFELINE")) {
-    // The native owner keeps this pipe open only while it owns the host process.
-    std::thread([shutdown_event]() {
-      while (std::getchar() != EOF) {}
-      shutdown_event->raise(true);
-    }).detach();
-  }
+  // The native owner keeps this pipe open only while it owns the host process.
+  std::thread([shutdown_event]() {
+    while (std::getchar() != EOF) {}
+    shutdown_event->raise(true);
+  }).detach();
   on_signal(SIGINT, [&force_shutdown, &display_device_deinit_guard, shutdown_event]() {
     BOOST_LOG(info) << "Interrupt handler called"sv;
 
@@ -419,16 +408,6 @@ int main(int argc, char *argv[]) {
     BOOST_LOG(error) << "Video failed to find working encoder"sv;
   }
 
-  if (http::init()) {
-    BOOST_LOG(fatal) << "HTTP interface failed to initialize"sv;
-
-#ifdef _WIN32
-    std::this_thread::sleep_for(10s);
-#endif
-
-    return -1;
-  }
-
   // FIXME: Temporary workaround: Simple-Web_server needs to be updated or replaced
   if (shutdown_event->peek()) {
     return lifetime::desired_exit_code;
@@ -440,10 +419,8 @@ int main(int argc, char *argv[]) {
   std::jthread rtspThread {rtsp_stream::start};
 
 #ifdef _WIN32
-  // If we're using the default port and GameStream is enabled, warn the user
-  if (config::sunshine.port == 47989 && is_gamestream_enabled()) {
-    BOOST_LOG(fatal) << "GameStream is still enabled in GeForce Experience! This *will* cause streaming problems with Sunshine!"sv;
-    BOOST_LOG(fatal) << "Disable GameStream on the SHIELD tab in GeForce Experience or change the port in the Sunshine configuration."sv;
+  if (is_gamestream_enabled()) {
+    BOOST_LOG(warning) << "NVIDIA GameStream is enabled and can conflict with XSCC streaming ports."sv;
   }
 #endif
 

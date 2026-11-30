@@ -7,6 +7,7 @@
 // standard includes
 #include <bitset>
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +38,7 @@ namespace config {
   inline constexpr std::string_view GAMEPAD_DRIVER_VIRTUALHID = "virtualhid";  ///< Allow only Virtual HID Driver for Windows gamepads.
   inline constexpr std::string_view GAMEPAD_DRIVER_VIGEMBUS = "vigembus";  ///< Allow only ViGEmBus for Windows gamepads.
 
+#ifdef SUNSHINE_TESTS
   // track modified config options
   inline std::unordered_map<std::string, std::string> modified_config_settings;  ///< Configuration keys changed during the current parse.
 
@@ -55,6 +57,7 @@ namespace config {
    * @param save Whether modified configuration values should be written back to disk.
    */
   void log_config_settings(const std::unordered_map<std::string, std::string> &vars, bool save);
+#endif
 
   /**
    * @brief Video encoder, capture, and color settings loaded from configuration.
@@ -321,23 +324,12 @@ namespace config {
    */
   struct sunshine_t {
     int min_log_level;  ///< Minimum severity level written to the configured log sink.
-    std::bitset<flag::FLAG_SIZE> flags;  ///< Runtime flags parsed from command-line options.
-    std::string credentials_file;  ///< Path to the stored pairing credentials file.
+    std::bitset<flag::FLAG_SIZE> flags;  ///< Internal runtime and test flags.
+    std::string credentials_file;  ///< Path to credentials provisioned by XSCC.
 
     std::string username;  ///< Username for the local XSCC admin account.
     std::string password;  ///< Password hash or secret for the local XSCC admin account.
     std::string salt;  ///< Salt used when hashing the local admin password.
-
-    std::string config_file;  ///< Path to the active Sunshine configuration file.
-
-    /**
-     * @brief Command-line options parsed before configuration loading.
-     */
-    struct cmd_t {
-      std::string name;  ///< Executable name from the command line.
-      int argc;  ///< Number of command-line arguments.
-      char **argv;  ///< Command-line argument vector.
-    } cmd;  ///< Command line used to launch the application.
 
     std::uint16_t port;  ///< TCP port used by Sunshine services.
     std::string address_family;  ///< Address family requested for listening sockets.
@@ -355,6 +347,9 @@ namespace config {
   extern input_t input;
   extern sunshine_t sunshine;
 
+  /// Load the fixed streaming configuration under the XSCC-managed profile.
+  bool initialize_managed(const std::filesystem::path &profile);
+
 #ifdef SUNSHINE_TESTS
   /**
    * @brief Parse and apply serialized configuration text for unit tests.
@@ -365,38 +360,10 @@ namespace config {
 #endif
 
   /**
-   * @brief Parse serialized text into the corresponding runtime representation.
-   *
-   * @param argc Number of command-line arguments.
-   * @param argv Command-line argument vector.
-   * @return 0 on success; nonzero when command-line or configuration parsing fails.
-   */
-  int parse(int argc, char *argv[]);
-  /**
-   * @brief Parse Sunshine configuration text into key-value entries.
-   *
-   * @param file_content Raw configuration file contents to parse.
-   * @return Parsed configuration key-value entries.
-   */
-  std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
-
-  /**
-   * @brief Persist a configuration option when the active file does not already define it.
-   *
-   * Existing text and comments are retained because the new setting is appended rather
-   * than serializing the complete configuration again.
-   *
-   * @param name Configuration option name.
-   * @param value Configuration option value.
-   * @return True when the option was appended successfully; otherwise, false.
-   */
-  bool persist_config_option_if_missing(std::string_view name, std::string_view value);
-
-  /**
-   * @brief Select all available gamepad drivers when a licensed user has not made a choice.
+   * @brief Select all available gamepad drivers when the machine has an active license.
    *
    * @param virtualhid_licensed Whether Virtual HID Driver has an active machine license.
-   * @return True when the `all` preference was persisted and applied; otherwise, false.
+   * @return True when driver selection changed.
    */
   bool select_all_gamepad_drivers_if_licensed(bool virtualhid_licensed);
 }  // namespace config

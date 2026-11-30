@@ -1,6 +1,6 @@
 /**
  * @file src/nvhttp.h
- * @brief Declarations for the nvhttp (GameStream) server.
+ * @brief Declarations for the XSCC stream launch server.
  */
 // macros
 #pragma once
@@ -9,15 +9,11 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
-#include <mutex>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 // lib includes
 #include <nlohmann/json.hpp>
-#include <Simple-Web-Server/server_https.hpp>
 
 // local includes
 #include "crypto.h"
@@ -27,26 +23,9 @@ namespace rtsp_stream {
 }
 
 /**
- * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
+ * @brief Contains all the functions and variables related to the XSCC stream launch server.
  */
 namespace nvhttp {
-
-  /**
-   * @brief The protocol version.
-   * @details The version of the GameStream protocol we are mocking.
-   * @note The negative 4th number indicates to Moonlight that this is Sunshine.
-   */
-  constexpr auto VERSION = "7.1.431.-1";
-
-  /**
-   * @brief The GFE version we are replicating.
-   */
-  constexpr auto GFE_VERSION = "3.23.0.74";
-
-  /**
-   * @brief The HTTP port, as a difference from the config port.
-   */
-  constexpr auto PORT_HTTP = 0;
 
   /**
    * @brief The HTTPS port, as a difference from the config port.
@@ -66,30 +45,8 @@ namespace nvhttp {
    */
   void start();
 
-  /// Load persisted client authorization before starting either HTTP listener.
+  /// Load persisted client authorization before starting the stream listener.
   void initialize_client_state();
-
-  /**
-   * @brief Simple-Web-Server HTTPS backend configured for Sunshine certificate handling.
-   */
-  class SunshineHTTPS: public SimpleWeb::HTTPS {
-  public:
-    /**
-     * @brief Construct an HTTPS connection using Sunshine's TLS context.
-     *
-     * @param io_context Boost.Asio context used for network operations.
-     * @param ctx TLS context configured with Sunshine's certificate and key.
-     */
-    SunshineHTTPS(boost::asio::io_context &io_context, boost::asio::ssl::context &ctx):
-        SimpleWeb::HTTPS(io_context, ctx) {
-    }
-
-    virtual ~SunshineHTTPS() {
-      // Gracefully shutdown the TLS connection
-      SimpleWeb::error_code ec;
-      shutdown(ec);
-    }
-  };
 
   enum class client_registration_status_e {
     invalid,

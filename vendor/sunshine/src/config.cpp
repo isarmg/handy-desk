@@ -6,23 +6,23 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <iostream>
-#include <thread>
 #include <unordered_map>
 #include <utility>
 
+#ifndef _WIN32
+  #include <sys/stat.h>
+  #include <unistd.h>
+#endif
+
 // lib includes
 #include <boost/asio.hpp>
-#include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
 // local includes
 #include "config.h"
-#include "entry_handler.h"
-#include "file_handler.h"
 #include "logging.h"
 #include "nvhttp.h"
 #include "platform/common.h"
@@ -50,10 +50,6 @@
 
 namespace fs = std::filesystem;
 using namespace std::literals;
-
-constexpr auto CA_DIR = "credentials";  ///< Subdirectory under app data that stores Sunshine credentials.
-const std::string PRIVATE_KEY_FILE = std::string(CA_DIR) + "/cakey.pem";  ///< Relative path to the persisted private key PEM file.
-const std::string CERTIFICATE_FILE = std::string(CA_DIR) + "/cacert.pem";  ///< Relative path to the persisted certificate PEM file.
 
 namespace config {
 
@@ -793,7 +789,7 @@ namespace config {
   };
 
   /**
-   * @brief Default audio configuration values used before file and CLI overrides.
+   * @brief Default audio configuration values.
    */
   audio_t audio {
     {},  // audio_sink
@@ -803,7 +799,7 @@ namespace config {
   };
 
   /**
-   * @brief Default stream configuration values used before file and CLI overrides.
+   * @brief Default stream configuration values.
    */
   stream_t stream {
     10s,  // ping_timeout
@@ -816,20 +812,20 @@ namespace config {
   };
 
   /**
-   * @brief Default NVHTTP server configuration values used before file and CLI overrides.
+   * @brief Default NVHTTP server configuration values.
    */
   nvhttp_t nvhttp {
 
-    PRIVATE_KEY_FILE,
-    CERTIFICATE_FILE,
+    {},  // private key
+    {},  // certificate
 
     platf::get_host_name(),  // sunshine_name,
-    "sunshine_state.json"s,  // file_state
+    {},  // client registry
     {},  // external_ip
   };
 
   /**
-   * @brief Default input configuration values used before file and CLI overrides.
+   * @brief Default input configuration values.
    */
   input_t input {
     {
@@ -861,7 +857,7 @@ namespace config {
   };
 
   /**
-   * @brief Default top-level Sunshine configuration values used before file and CLI overrides.
+   * @brief Default top-level streaming configuration.
    */
   sunshine_t sunshine {
     2,  // min_log_level
@@ -870,15 +866,51 @@ namespace config {
     {},  // Username
     {},  // Password
     {},  // Password Salt
-    platf::appdata().string() + "/sunshine.conf",  // config file
-    {},  // cmd args
     47989,  // Base port number
-    "ipv4",  // Address family
+    "both",  // Address family
     {},  // Bind address
-    platf::appdata().string() + "/sunshine.log",  // log file
+    {},  // log file
     {"https://127.0.0.1", "https://localhost", "https://[::1]"},  // loopback CSRF origins
   };
 
+  bool initialize_managed(const fs::path &profile) {
+    std::error_code error;
+    if (!profile.is_absolute() || !fs::is_directory(fs::symlink_status(profile, error))) {
+      return false;
+    }
+#ifndef _WIN32
+    struct stat owner {};
+    if (lstat(profile.c_str(), &owner) != 0 || !S_ISDIR(owner.st_mode) ||
+        owner.st_uid != geteuid() || (owner.st_mode & 0777) != 0700) {
+      return false;
+    }
+#endif
+    nvhttp.pkey = (profile / "host-key.pem").string();
+    nvhttp.cert = (profile / "host-cert.pem").string();
+    nvhttp.file_state = (profile / "clients.json").string();
+    sunshine.credentials_file = (profile / "admin.json").string();
+    sunshine.log_file = (profile / "sunshine.log").string();
+    sunshine.csrf_allowed_origins = {
+      "https://127.0.0.1",
+      "https://localhost",
+      "https://[::1]",
+      "https://127.0.0.1:47990",
+      "https://localhost:47990",
+      "https://[::1]:47990",
+    };
+    return true;
+  }
+
+  bool select_all_gamepad_drivers_if_licensed(const bool virtualhid_licensed) {
+    if (!virtualhid_licensed || !input.gamepad_driver.empty()) {
+      return false;
+    }
+
+    input.gamepad_driver = GAMEPAD_DRIVER_ALL;
+    return true;
+  }
+
+#ifdef SUNSHINE_TESTS
   /**
    * @brief Return whether a character terminates a configuration line.
    *
@@ -1029,34 +1061,6 @@ namespace config {
     }
 
     return vars;
-  }
-
-  bool persist_config_option_if_missing(const std::string_view name, const std::string_view value) {
-    auto file_content = file_handler::read_file(sunshine.config_file.c_str());
-    if (parse_config(file_content).contains(std::string {name})) {
-      return false;
-    }
-
-    if (!file_content.empty() && file_content.back() != '\n') {
-      file_content += '\n';
-    }
-    file_content += std::format("{} = {}\n", name, value);
-    if (file_handler::write_file(sunshine.config_file.c_str(), file_content) != 0) {
-      BOOST_LOG(warning) << "Failed to persist automatically selected config option '"sv << name << "'"sv;
-      return false;
-    }
-
-    BOOST_LOG(info) << "Automatically selected config option '"sv << name << "' = "sv << value;
-    return true;
-  }
-
-  bool select_all_gamepad_drivers_if_licensed(const bool virtualhid_licensed) {
-    if (!virtualhid_licensed || !input.gamepad_driver.empty() || !persist_config_option_if_missing("gamepad_driver", GAMEPAD_DRIVER_ALL)) {
-      return false;
-    }
-
-    input.gamepad_driver = GAMEPAD_DRIVER_ALL;
-    return true;
   }
 
   /**
@@ -1783,7 +1787,6 @@ namespace config {
     }
   }
 
-#ifdef SUNSHINE_TESTS
   /**
    * @brief Parse and apply serialized configuration text for unit tests.
    *
@@ -1794,90 +1797,4 @@ namespace config {
   }
 #endif
 
-  /**
-   * @brief Parse serialized text into the corresponding runtime representation.
-   */
-  int parse(int argc, char *argv[]) {
-    std::unordered_map<std::string, std::string> cmd_vars;
-
-    for (auto x = 1; x < argc; ++x) {
-      auto line = argv[x];
-
-      if (line == "--help"sv) {
-        logging::print_help(*argv);
-        return 1;
-      } else if (*line == '-') {
-        if (*(line + 1) == '-') {
-          sunshine.cmd.name = line + 2;
-          sunshine.cmd.argc = argc - x - 1;
-          sunshine.cmd.argv = argv + x + 1;
-
-          break;
-        }
-        if (apply_flags(line + 1)) {
-          logging::print_help(*argv);
-          return -1;
-        }
-      } else {
-        auto line_end = line + strlen(line);
-
-        auto pos = std::find(line, line_end, '=');
-        if (pos == line_end) {
-          sunshine.config_file = line;
-        } else {
-          TUPLE_EL(var, 1, parse_option(line, line_end));
-          if (!var) {
-            logging::print_help(*argv);
-            return -1;
-          }
-
-          TUPLE_EL_REF(name, 0, *var);
-
-          auto it = cmd_vars.find(name);
-          if (it != std::end(cmd_vars)) {
-            cmd_vars.erase(it);
-          }
-
-          cmd_vars.emplace(std::move(*var));
-        }
-      }
-    }
-
-    bool config_loaded = false;
-    try {
-      // Create appdata folder if it does not exist
-      file_handler::make_directory(platf::appdata().string());
-
-      // Create empty config file if it does not exist
-      if (!fs::exists(sunshine.config_file)) {
-        std::ofstream {sunshine.config_file};
-      }
-
-      // Read config file
-      auto vars = parse_config(file_handler::read_file(sunshine.config_file.c_str()));
-
-      for (auto &[name, value] : cmd_vars) {
-        vars.insert_or_assign(std::move(name), std::move(value));
-      }
-
-      // Apply the config. Note: This will try to create any paths
-      // referenced in the config, so we may receive exceptions if
-      // the path is incorrect or inaccessible.
-      apply_config(std::move(vars));
-      config_loaded = true;
-    } catch (const std::filesystem::filesystem_error &err) {
-      BOOST_LOG(fatal) << "Failed to apply config: "sv << err.what();
-    } catch (const boost::filesystem::filesystem_error &err) {
-      BOOST_LOG(fatal) << "Failed to apply config: "sv << err.what();
-    }
-
-    if (!config_loaded) {
-#ifdef _WIN32
-      std::this_thread::sleep_for(10s);
-#endif
-      return -1;
-    }
-
-    return 0;
-  }
 }  // namespace config

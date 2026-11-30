@@ -1,12 +1,12 @@
 //! Launch the pinned Sunshine desktop after XSCC authorizes and provisions the peer.
 
 use crate::PinnedLeaf;
-use reqwest::{Client, RequestBuilder, StatusCode, redirect, retry};
+use reqwest::{Client, RequestBuilder, StatusCode, header, redirect, retry};
 use ring::rand::{SecureRandom, SystemRandom};
-use roxmltree::{Document, Node, ParsingOptions};
 use rustls::{
     ClientConfig, crypto::ring as tls_provider, pki_types::CertificateDer, pki_types::PrivateKeyDer,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     ffi::CString,
     net::{IpAddr, SocketAddr},
@@ -14,11 +14,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const MAX_XML_BYTES: usize = 16 * 1024;
-const DESKTOP_APP_ID: &str = "1";
+const MAX_RESPONSE_BYTES: usize = 16 * 1024;
 const H264_CODEC_MODE: i32 = 1;
 
 #[derive(Debug, thiserror::Error)]
@@ -31,11 +29,9 @@ pub enum Error {
     Request(#[source] reqwest::Error),
     #[error("Sunshine returned HTTP {0}")]
     HttpStatus(StatusCode),
-    #[error("Sunshine returned GameStream status {0}")]
-    StreamStatus(u16),
-    #[error("Sunshine returned an oversized GameStream response")]
+    #[error("Sunshine returned an oversized launch response")]
     ResponseSize,
-    #[error("Sunshine returned an invalid GameStream response")]
+    #[error("Sunshine returned an invalid launch response")]
     Response,
     #[error("Sunshine did not offer H.264")]
     Codec,
@@ -47,7 +43,6 @@ pub enum Error {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        // GameStream sends the session encryption key in the launch query.
         Self::Request(error.without_url())
     }
 }
@@ -56,7 +51,6 @@ pub struct StreamControl {
     client: Client,
     https: SocketAddr,
     rtsp: SocketAddr,
-    controller: String,
 }
 
 #[derive(Clone, Copy)]
@@ -76,13 +70,30 @@ pub struct PreparedStream {
     pub input_iv: [u8; 16],
 }
 
+#[derive(Serialize)]
+struct LaunchRequest<'a> {
+    width: u16,
+    height: u16,
+    fps: u16,
+    key_hex: &'a str,
+    key_id: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaunchResponse {
+    app_version: String,
+    gfe_version: String,
+    rtsp_url: String,
+    codec_modes: i32,
+}
+
 impl StreamControl {
     /// Endpoints and host leaf must come from the authenticated XSCC control session.
     /// The caller provisions the controller leaf and keeps the current XSCC lease.
     pub fn new(
         https: SocketAddr,
         rtsp_port: NonZeroU16,
-        controller_id: Uuid,
         host_leaf: CertificateDer<'static>,
         controller_leaf: CertificateDer<'static>,
         controller_key: PrivateKeyDer<'static>,
@@ -91,7 +102,6 @@ impl StreamControl {
             || https.ip().is_unspecified()
             || https.ip().is_multicast()
             || matches!(https, SocketAddr::V6(address) if address.scope_id() != 0)
-            || controller_id.is_nil()
         {
             return Err(Error::Endpoint);
         }
@@ -115,7 +125,6 @@ impl StreamControl {
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(retry::never())
-            // Sunshine closes each GameStream XML response without a Connection header.
             .pool_max_idle_per_host(0)
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(10))
@@ -124,23 +133,11 @@ impl StreamControl {
             client,
             https,
             rtsp: SocketAddr::new(https.ip(), rtsp_port.get()),
-            controller: controller_id.simple().to_string(),
         })
     }
 
-    /// Start a desktop stream directly, without discovery or GameStream pairing.
+    /// Prepare a desktop stream over the XSCC control endpoint.
     pub async fn launch(&self, mode: VideoMode) -> Result<PreparedStream, Error> {
-        let info = response_xml(self.get("serverinfo")).await?;
-        let document = parse_xml(&info)?;
-        let root = success_root(&document)?;
-        let app_version = version(field(root, "appversion")?, true)?;
-        let gfe_version = version(field(root, "GfeVersion")?, false)?;
-        let server_codec_modes = field(root, "ServerCodecModeSupport")?
-            .parse::<NonZeroI32>()
-            .ok()
-            .filter(|value| value.get() > 0 && value.get() & H264_CODEC_MODE != 0)
-            .ok_or(Error::Codec)?;
-
         let rng = SystemRandom::new();
         let mut input_key = Zeroizing::new([0; 16]);
         let mut iv_prefix = [0; 4];
@@ -148,40 +145,31 @@ impl StreamControl {
         rng.fill(&mut iv_prefix).map_err(|_| Error::Random)?;
         let mut input_iv = [0; 16];
         input_iv[..4].copy_from_slice(&iv_prefix);
-        let key_id = i32::from_be_bytes(iv_prefix).to_string();
-        let mode = format!("{}x{}x{}", mode.width, mode.height, mode.fps);
         let key_hex = Zeroizing::new(hex_key(&input_key));
-        let response = response_xml(self.get("launch").query(&[
-            ("appid", DESKTOP_APP_ID),
-            ("mode", &mode),
-            ("rikey", key_hex.as_str()),
-            ("rikeyid", key_id.as_str()),
-            ("localAudioPlayMode", "0"),
-            // The pinned Moonlight core advertises encrypted RTSP as corever=1.
-            ("corever", "1"),
-        ]))
-        .await?;
-        let document = parse_xml(&response)?;
-        let root = success_root(&document)?;
-        if field(root, "gamesession")? != "1" {
-            return Err(Error::Response);
-        }
-        let rtsp_url = encrypted_rtsp(field(root, "sessionUrl0")?, self.rtsp)?;
+        let request = self
+            .client
+            .post(format!("https://{}/xscc/stream", self.https))
+            .header(header::CONNECTION, "close")
+            .json(&LaunchRequest {
+                width: mode.width.get(),
+                height: mode.height.get(),
+                fps: mode.fps.get(),
+                key_hex: key_hex.as_str(),
+                key_id: i32::from_be_bytes(iv_prefix),
+            });
+        drop(key_hex);
+        let response = launch_response(request).await?;
         Ok(PreparedStream {
             host: self.rtsp.ip(),
-            app_version,
-            gfe_version,
-            rtsp_url,
-            server_codec_modes,
+            app_version: version(&response.app_version, true)?,
+            gfe_version: version(&response.gfe_version, false)?,
+            rtsp_url: encrypted_rtsp(&response.rtsp_url, self.rtsp)?,
+            server_codec_modes: NonZeroI32::new(response.codec_modes)
+                .filter(|value| value.get() > 0 && value.get() & H264_CODEC_MODE != 0)
+                .ok_or(Error::Codec)?,
             input_key,
             input_iv,
         })
-    }
-
-    fn get(&self, path: &str) -> RequestBuilder {
-        self.client
-            .get(format!("https://{}/{path}", self.https))
-            .query(&[("uniqueid", &self.controller)])
     }
 }
 
@@ -197,59 +185,25 @@ fn hex_key(key: &[u8; 16]) -> String {
         .collect()
 }
 
-async fn response_xml(request: RequestBuilder) -> Result<String, Error> {
+async fn launch_response(request: RequestBuilder) -> Result<LaunchResponse, Error> {
     let mut response = request.send().await?;
     if !response.status().is_success() {
         return Err(Error::HttpStatus(response.status()));
     }
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_XML_BYTES as u64)
+        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
     {
         return Err(Error::ResponseSize);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        if chunk.len() > MAX_XML_BYTES - body.len() {
+        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
             return Err(Error::ResponseSize);
         }
         body.extend_from_slice(&chunk);
     }
-    String::from_utf8(body).map_err(|_| Error::Response)
-}
-
-fn parse_xml(value: &str) -> Result<Document<'_>, Error> {
-    Document::parse_with_options(
-        value,
-        ParsingOptions {
-            nodes_limit: 128,
-            ..ParsingOptions::default()
-        },
-    )
-    .map_err(|_| Error::Response)
-}
-
-fn success_root<'a, 'input>(document: &'a Document<'input>) -> Result<Node<'a, 'input>, Error> {
-    let root = document.root_element();
-    if !root.has_tag_name("root") {
-        return Err(Error::Response);
-    }
-    let status = root
-        .attribute("status_code")
-        .and_then(|value| value.parse::<u16>().ok())
-        .ok_or(Error::Response)?;
-    if status != 200 {
-        return Err(Error::StreamStatus(status));
-    }
-    Ok(root)
-}
-
-fn field<'a>(root: Node<'a, '_>, name: &str) -> Result<&'a str, Error> {
-    let mut fields = root.children().filter(|node| node.has_tag_name(name));
-    match (fields.next(), fields.next()) {
-        (Some(node), None) if node.children().count() == 1 => node.text().ok_or(Error::Response),
-        _ => Err(Error::Response),
-    }
+    serde_json::from_slice(&body).map_err(|_| Error::Response)
 }
 
 fn version(value: &str, sunshine: bool) -> Result<CString, Error> {
@@ -289,17 +243,19 @@ mod tests {
         RootCertStore, ServerConfig, pki_types::PrivatePkcs8KeyDer, server::WebPkiClientVerifier,
     };
     use tokio::{
-        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
         task::JoinHandle,
     };
     use tokio_rustls::TlsAcceptor;
 
-    const SERVER_INFO: &str = "<root status_code=\"200\"><appversion>7.1.431.-1</appversion>\
-        <GfeVersion>3.23.0.74</GfeVersion><ServerCodecModeSupport>1</ServerCodecModeSupport></root>";
     const RTSP: &str = "rtspenc://127.0.0.1:48010";
-    const LAUNCH_RESPONSE: &str = "<root status_code=\"200\"><gamesession>1</gamesession>\
-        <sessionUrl0>rtspenc://127.0.0.1:48010</sessionUrl0></root>";
+    const LAUNCH_RESPONSE: &str = r#"{
+        "app_version":"7.1.431.-1",
+        "gfe_version":"3.23.0.74",
+        "rtsp_url":"rtspenc://127.0.0.1:48010",
+        "codec_modes":1
+    }"#;
 
     fn mode() -> VideoMode {
         VideoMode {
@@ -309,7 +265,10 @@ mod tests {
         }
     }
 
-    async fn fixture(truncated: bool) -> (StreamControl, JoinHandle<Vec<reqwest::Url>>) {
+    async fn fixture(
+        status: &'static str,
+        truncated: bool,
+    ) -> (StreamControl, JoinHandle<serde_json::Value>) {
         let host = generate_simple_self_signed(vec!["host.example.test".into()]).unwrap();
         let controller =
             generate_simple_self_signed(vec!["controller.example.test".into()]).unwrap();
@@ -337,78 +296,95 @@ mod tests {
         let client = StreamControl::new(
             https,
             NonZeroU16::new(48010).unwrap(),
-            Uuid::from_u128(7),
             host_leaf,
             controller_leaf.clone(),
             PrivatePkcs8KeyDer::from(controller.key_pair.serialize_der()).into(),
         )
         .unwrap();
         let task = tokio::spawn(async move {
-            let mut requests = Vec::new();
-            for (index, body) in [SERVER_INFO, LAUNCH_RESPONSE].into_iter().enumerate() {
-                let (connection, _) = listener.accept().await.unwrap();
-                let tls = acceptor.accept(connection).await.unwrap();
-                assert_eq!(
-                    tls.get_ref().1.peer_certificates().unwrap(),
-                    std::slice::from_ref(&controller_leaf)
-                );
-                let mut stream = BufReader::new(tls);
-                let mut line = String::new();
-                stream.read_line(&mut line).await.unwrap();
-                let requested = line.split_ascii_whitespace().nth(1).unwrap();
-                requests.push(reqwest::Url::parse(&format!("https://{https}{requested}")).unwrap());
-                loop {
-                    line.clear();
-                    let size = stream.read_line(&mut line).await.unwrap();
-                    if size == 0 || line == "\r\n" {
-                        break;
+            let (connection, _) = listener.accept().await.unwrap();
+            let tls = acceptor.accept(connection).await.unwrap();
+            assert_eq!(
+                tls.get_ref().1.peer_certificates().unwrap(),
+                std::slice::from_ref(&controller_leaf)
+            );
+            let mut stream = BufReader::new(tls);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "POST /xscc/stream HTTP/1.1\r\n");
+            let mut length = None;
+            let mut content_type = None;
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    } else if name.eq_ignore_ascii_case("content-type") {
+                        content_type = Some(value.trim().to_owned());
                     }
                 }
-                let length = body.len() + usize::from(truncated && index == 1);
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}"
-                );
-                stream.write_all(response.as_bytes()).await.unwrap();
-                stream.shutdown().await.unwrap();
             }
-            requests
+            assert_eq!(content_type.as_deref(), Some("application/json"));
+            let mut request = vec![0; length.unwrap()];
+            stream.read_exact(&mut request).await.unwrap();
+            let length = LAUNCH_RESPONSE.len() + usize::from(truncated);
+            let response = format!(
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\n\
+                Content-Length: {length}\r\n\r\n{LAUNCH_RESPONSE}"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            stream.shutdown().await.unwrap();
+            serde_json::from_slice(&request).unwrap()
         });
         (client, task)
     }
 
     #[tokio::test]
     async fn launches_over_mtls_with_matching_fresh_media_keys() {
-        let (client, requests) = fixture(false).await;
+        let (client, request) = fixture("200 OK", false).await;
         let prepared = client.launch(mode()).await.unwrap();
-        let requests = requests.await.unwrap();
-        assert_eq!(requests[0].path(), "/serverinfo");
-        assert_eq!(requests[1].path(), "/launch");
-        let query = requests[1]
-            .query_pairs()
-            .collect::<std::collections::HashMap<_, _>>();
-        assert_eq!(query["appid"], "1");
-        assert_eq!(query["mode"], "1280x720x60");
-        assert_eq!(query["corever"], "1");
-        assert_eq!(query["rikey"], hex_key(&prepared.input_key));
-        let key_id = query["rikeyid"].parse::<i32>().unwrap();
-        assert_eq!(&prepared.input_iv[..4], &key_id.to_be_bytes());
+        let request = request.await.unwrap();
+        assert_eq!(
+            request,
+            serde_json::json!({
+                "width": 1280,
+                "height": 720,
+                "fps": 60,
+                "key_hex": hex_key(&prepared.input_key),
+                "key_id": i32::from_be_bytes(prepared.input_iv[..4].try_into().unwrap()),
+            })
+        );
         assert_eq!(&prepared.input_iv[4..], &[0; 12]);
         assert_eq!(prepared.app_version.to_str().unwrap(), "7.1.431.-1");
         assert_eq!(prepared.rtsp_url.to_str().unwrap(), RTSP);
     }
 
     #[tokio::test]
-    async fn launch_body_read_failure_omits_the_secret_url() {
-        let (client, requests) = fixture(true).await;
+    async fn launch_body_read_failure_omits_the_url() {
+        let (client, request) = fixture("200 OK", true).await;
         let result = client.launch(mode()).await;
         assert!(
             matches!(result, Err(Error::Request(ref error)) if error.is_decode() && error.url().is_none())
         );
-        requests.await.unwrap();
+        request.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_revoked_lease_cannot_prepare_a_stream() {
+        let (client, request) = fixture("401 Unauthorized", false).await;
+        assert!(matches!(
+            client.launch(mode()).await,
+            Err(Error::HttpStatus(StatusCode::UNAUTHORIZED))
+        ));
+        request.await.unwrap();
     }
 
     #[test]
-    fn rejects_wrong_or_plaintext_rtsp_authorities_and_ambiguous_xml_fields() {
+    fn rejects_wrong_or_plaintext_rtsp_authorities_and_ambiguous_json_fields() {
         let expected = "127.0.0.1:48010".parse().unwrap();
         for wrong in [
             "rtsp://127.0.0.1:48010",
@@ -422,11 +398,9 @@ mod tests {
                 Err(Error::RtspEndpoint)
             ));
         }
-        let ambiguous = parse_xml("<root status_code=\"200\"><gamesession>1</gamesession><gamesession>0</gamesession></root>").unwrap();
-        assert!(matches!(
-            field(success_root(&ambiguous).unwrap(), "gamesession"),
-            Err(Error::Response)
-        ));
-        assert!(parse_xml("<!DOCTYPE root [<!ENTITY x '1'>]><root>&x;</root>").is_err());
+        let ambiguous =
+            LAUNCH_RESPONSE.replace("\"codec_modes\":1", "\"codec_modes\":1,\"codec_modes\":2");
+        assert!(serde_json::from_str::<LaunchResponse>(&ambiguous).is_err());
+        assert!(serde_json::from_str::<LaunchResponse>("<root/>").is_err());
     }
 }

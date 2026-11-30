@@ -2,9 +2,6 @@
 
 add_compile_definitions(SUNSHINE_PLATFORM="macos")
 
-set(SUNSHINE_ASSETS_DIR "${CMAKE_PROJECT_NAME}.app/Contents/Resources/assets")
-set(SUNSHINE_ASSETS_DIR_DEF "../Resources/assets")
-
 set(MACOS_LINK_DIRECTORIES
         /opt/homebrew/lib
         /opt/local/lib

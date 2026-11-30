@@ -7,10 +7,7 @@
 #include <thread>
 
 // local includes
-#include "config.h"
 #include "entry_handler.h"
-#include "globals.h"
-#include "httpcommon.h"
 #include "logging.h"
 
 #ifdef _WIN32
@@ -18,38 +15,6 @@
 #endif
 
 using namespace std::literals;
-
-namespace args {
-  int creds(const char *name, int argc, char *argv[]) {
-    if (argc < 2 || argv[0] == "help"sv || argv[1] == "help"sv) {
-      help(name);
-    }
-
-    http::save_user_creds(config::sunshine.credentials_file, argv[0], argv[1]);
-
-    return 0;
-  }
-
-  int help(const char *name) {
-    logging::print_help(name);
-    return 0;
-  }
-
-  int version() {
-    // version was already logged at startup
-    return 0;
-  }
-
-#ifdef _WIN32
-  int restore_nvprefs_undo() {
-    if (nvprefs_instance.load()) {
-      nvprefs_instance.restore_from_and_delete_undo_file_if_exists();
-      nvprefs_instance.unload();
-    }
-    return 0;
-  }
-#endif
-}  // namespace args
 
 namespace lifetime {
   char **argv;  ///< Command-line argument vector.

@@ -117,9 +117,9 @@ impl Running {
             .context("Sunshine has no binary directory")?;
         let mut command = tokio::process::Command::new(executable);
         command
+            .arg("--xscc-managed")
             .current_dir(executable_dir)
             .env("XSCC_SUNSHINE_PROFILE", profile.directory.path())
-            .env("XSCC_SUNSHINE_LIFELINE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -258,12 +258,6 @@ impl Profile {
             "salt": salt,
         }))?;
         directory.write("admin.json", &admin, false)?;
-        let config = format!(
-            "port = {BASE_PORT}\naddress_family = both\ncert = host-cert.pem\n\
-             pkey = host-key.pem\nfile_state = clients.json\n\
-             credentials_file = admin.json\nlog_path = sunshine.log\n"
-        );
-        directory.write("sunshine.conf", config.as_bytes(), false)?;
         Ok(Self {
             directory,
             owner_lock,

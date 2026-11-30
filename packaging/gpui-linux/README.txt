@@ -9,7 +9,8 @@ application, or run ./launch.sh --host. Sign in with your account in each role
 you use. Keep host mode open for the foreground session. The embedded Sunshine
 process uses your logged-in desktop session. Approve screen sharing if your
 desktop portal asks. The included sunshine/60-sunshine.rules documents the
-input-device access required for remote keyboard and pointer input.
+input-device access required for remote keyboard and pointer input. The
+sunshine/60-sunshine.conf example loads the uhid module for virtual gamepads.
 
 Runtime prerequisites include a compatible Wayland compositor, the session D-Bus,
 xdg-desktop-portal with your compositor's RemoteDesktop/ScreenCast backend,

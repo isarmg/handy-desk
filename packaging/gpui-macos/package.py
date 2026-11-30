@@ -78,7 +78,8 @@ def package(binary, output, version):
     sunshine = Path(staged_sunshine) / "Sunshine.app"
     if not all(path.is_file() for path in (sunshine / "Contents/MacOS/Sunshine",
                                            sunshine / "Contents/Info.plist",
-                                           sunshine / "Contents/Resources/assets/desktop.png")):
+                                           sunshine / "Contents/Resources/sunshine.icns",
+                                           sunshine / "Contents/Resources/SUNSHINE-LICENSE.txt")):
         raise ValueError("Incomplete nested Sunshine application")
     def run(*args):
         return subprocess.check_output(args, text=True)

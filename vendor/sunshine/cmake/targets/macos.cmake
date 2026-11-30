@@ -9,13 +9,5 @@ set_target_properties(sunshine PROPERTIES
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 
-# Populate bundle resources in the build tree for local runs.
-set(_bundle_resources_dir "$<TARGET_FILE_DIR:sunshine>/../Resources")
-add_custom_command(TARGET sunshine POST_BUILD
-        COMMENT "Copying bundle resources to build tree"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_bundle_resources_dir}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_BINARY_DIR}/assets" "${_bundle_resources_dir}/assets"
-        VERBATIM)
-
 # Tell linker to dynamically load these symbols at runtime, in case they're unavailable:
 target_link_options(sunshine PRIVATE -Wl,-U,_CGPreflightScreenCaptureAccess -Wl,-U,_CGRequestScreenCaptureAccess)

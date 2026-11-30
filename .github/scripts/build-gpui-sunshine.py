@@ -50,13 +50,14 @@ def stage(build, output, platform, runtime=None):
         else:
             executable = 'sunshine.exe' if platform == 'windows-amd64' else 'sunshine'
             shutil.copy2(build / executable, staged / executable)
-            shutil.copytree(build / 'assets', staged / 'assets')
+            shutil.copytree(build / 'assets/shaders', staged / 'assets/shaders')
             copy_licenses(staged)
             if platform == 'windows-amd64':
                 # OpenSSL loads zlib dynamically even with static libcrypto.
                 shutil.copy2(runtime / 'zlib1.dll', staged / 'zlib1.dll')
             else:
-                shutil.copy2(SOURCE / 'src_assets/linux/misc/60-sunshine.rules', staged)
+                for filename in ('60-sunshine.rules', '60-sunshine.conf'):
+                    shutil.copy2(SOURCE / 'src_assets/linux/misc' / filename, staged)
         staged.rename(output)
 
 
@@ -82,8 +83,6 @@ def main():
             '-DSUNSHINE_PUBLISHER_ISSUE_URL=https://github.com/isarmg/xscc/issues',
             f'-DFFMPEG_PREPARED_BINARIES={ffmpeg.as_posix()}',
         ]
-        if args.platform == 'linux-x86_64':
-            config.append('-DSUNSHINE_ASSETS_DIR_DEF=assets')
         run('cmake', '-S', SOURCE.as_posix(), '-B', build.as_posix(), '-G', 'Ninja',
             *config, *args.cmake_arg)
         run('cmake', '--build', build.as_posix(), '--target', 'sunshine',

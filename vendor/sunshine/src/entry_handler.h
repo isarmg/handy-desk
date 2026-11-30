@@ -14,60 +14,6 @@
 #include "thread_safe.h"
 
 /**
- * @brief Functions for handling command line arguments.
- */
-namespace args {
-  /**
-   * @brief Reset the user credentials.
-   * @param name The name of the program.
-   * @param argc The number of arguments.
-   * @param argv The arguments.
-   * @examples
-   * creds("sunshine", 2, {"new_username", "new_password"});
-   * @examples_end
-   *
-   * @return Process exit code from updating the stored credentials.
-   */
-  int creds(const char *name, int argc, char *argv[]);
-
-  /**
-   * @brief Print help to stdout, then exit.
-   * @param name The name of the program.
-   * @examples
-   * help("sunshine");
-   * @examples_end
-   *
-   * @return Process exit code after printing command usage.
-   */
-  int help(const char *name);
-
-  /**
-   * @brief Print the version to stdout, then exit.
-   * @examples
-   * version();
-   * @examples_end
-   *
-   * @return Process exit code after printing the Sunshine version.
-   */
-  int version();
-
-#ifdef _WIN32
-  /**
-   * @brief Restore global NVIDIA control panel settings.
-   * If Sunshine was improperly terminated, this function restores
-   * the global NVIDIA control panel settings to the undo file left
-   * by Sunshine. This function is typically called by the uninstaller.
-   * @examples
-   * restore_nvprefs_undo();
-   * @examples_end
-   *
-   * @return Process exit code from restoring NVIDIA profile preferences.
-   */
-  int restore_nvprefs_undo();
-#endif
-}  // namespace args
-
-/**
  * @brief Functions for handling the lifetime of Sunshine.
  */
 namespace lifetime {

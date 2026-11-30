@@ -11,9 +11,6 @@ option(BUILD_TESTS "Build tests" OFF)
 
 option(BUILD_WERROR "Enable -Werror flag." OFF)
 
-# if this option is set, the build will exit after configuring special package configuration files
-option(SUNSHINE_CONFIGURE_ONLY "Configure special files only, then exit." OFF)
-
 option(SUNSHINE_SYSTEM_VULKAN_HEADERS "Use system installation of vulkan-headers rather than the submodule." OFF)
 option(SUNSHINE_SYSTEM_WAYLAND_PROTOCOLS "Use system installation of wayland-protocols rather than the submodule." OFF)
 

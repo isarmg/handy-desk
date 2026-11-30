@@ -1,6 +1,6 @@
 /**
  * @file src/nvhttp.cpp
- * @brief Definitions for the nvhttp (GameStream) server.
+ * @brief Definitions for the XSCC stream launch server.
  */
 // macros
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
@@ -8,10 +8,14 @@
 // standard includes
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -23,15 +27,13 @@
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
-#include <boost/property_tree/xml_parser.hpp>
 #include <openssl/pem.h>
-#include <Simple-Web-Server/server_http.hpp>
+#include <Simple-Web-Server/server_https.hpp>
 
 // local includes
 #include "config.h"
 #include "display_device.h"
 #include "globals.h"
-#include "httpcommon.h"
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
@@ -45,12 +47,17 @@ using namespace std::literals;
 
 namespace nvhttp {
 
-  static constexpr std::string_view EMPTY_PROPERTY_TREE_ERROR_MSG = "Property tree is empty. Probably, control flow got interrupted by an unexpected C++ exception. This is a bug in Sunshine. Moonlight-qt will report Malformed XML (missing root element)."sv;
-
   namespace fs = std::filesystem;
   namespace pt = boost::property_tree;
 
+  // The negative fourth version component selects Sunshine features in Moonlight.
+  constexpr auto APP_VERSION = "7.1.431.-1";
+  constexpr auto GFE_VERSION = "3.23.0.74";
   constexpr auto desktop_app_id = 1;
+  constexpr auto stereo_surround_flags = (3 << 16) | 2;
+  // The embedded client uses H.264. NVENC supports dimensions up to 4096 for H.264.
+  constexpr std::int64_t max_h264_dimension = 4096;
+  constexpr std::int64_t max_stream_fps = 120;
 
   crypto::cert_chain_t cert_chain;  ///< Enabled paired-client certificates accepted by Sunshine's GameStream HTTPS server.
 
@@ -63,6 +70,28 @@ namespace nvhttp {
     static std::mutex mutex;
     return mutex;
   }
+
+  /**
+   * @brief Simple-Web-Server HTTPS backend configured for Sunshine certificate handling.
+   */
+  class SunshineHTTPS: public SimpleWeb::HTTPS {
+  public:
+    /**
+     * @brief Construct an HTTPS connection using Sunshine's TLS context.
+     *
+     * @param io_context Boost.Asio context used for network operations.
+     * @param ctx TLS context configured with Sunshine's certificate and key.
+     */
+    SunshineHTTPS(boost::asio::io_context &io_context, boost::asio::ssl::context &ctx):
+        SimpleWeb::HTTPS(io_context, ctx) {
+    }
+
+    virtual ~SunshineHTTPS() {
+      // Gracefully shutdown the TLS connection
+      SimpleWeb::error_code ec;
+      shutdown(ec);
+    }
+  };
 
   /**
    * @brief HTTPS server backend that adds Sunshine's client-certificate verification.
@@ -86,7 +115,7 @@ namespace nvhttp {
     }
 
     std::function<int(SSL *)> verify;  ///< Callback that validates a client's TLS certificate after handshake.
-    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> on_verify_failed;  ///< Handler used to reject GameStream requests when client verification fails.
+    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> on_verify_failed;  ///< Handler used to reject requests when client verification fails.
 
   protected:
     boost::asio::ssl::context context;  ///< TLS server context configured with Sunshine's certificate and protocol policy.
@@ -153,15 +182,6 @@ namespace nvhttp {
   };
 
   /**
-   * @brief HTTPS server type used for GameStream endpoints requiring TLS.
-   */
-  using https_server_t = SunshineHTTPSServer;
-  /**
-   * @brief Plain HTTP server type used for GameStream endpoints without TLS.
-   */
-  using http_server_t = SimpleWeb::Server<SimpleWeb::HTTP>;
-
-  /**
    * @brief Certificate entry associated with a client name and UUID.
    */
   struct named_cert_t {
@@ -191,46 +211,13 @@ namespace nvhttp {
   std::atomic<uint32_t> session_id_counter;  ///< Monotonic counter used to allocate GameStream session IDs.
 
   /**
-   * @brief Case-insensitive map used for HTTP headers and query parameters.
-   */
-  using args_t = SimpleWeb::CaseInsensitiveMultimap;
-  /**
-   * @brief Shared HTTPS response object passed to GameStream handlers.
+   * @brief Shared HTTPS response object passed to stream launch handlers.
    */
   using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Response>;
   /**
-   * @brief Shared HTTPS request object received by GameStream handlers.
+   * @brief Shared HTTPS request object received by stream launch handlers.
    */
   using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SunshineHTTPS>::Request>;
-  /**
-   * @brief Shared HTTP response object passed to redirect and discovery handlers.
-   */
-  using resp_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Response>;
-  /**
-   * @brief Shared HTTP request object received by redirect and discovery handlers.
-   */
-  using req_http_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTP>::Request>;
-
-  /**
-   * @brief Read a named query argument from the HTTP request map.
-   *
-   * @param args Parsed query-string argument map.
-   * @param name Query parameter name to read.
-   * @param default_value Value returned when the parameter is absent.
-   * @return Query parameter value, default value, or an empty string.
-   */
-  std::string get_arg(const args_t &args, const char *name, const char *default_value = nullptr) {
-    auto it = args.find(name);
-    if (it == std::end(args)) {
-      if (default_value != nullptr) {
-        return std::string(default_value);
-      }
-
-      throw std::out_of_range(name);
-    }
-    return it->second;
-  }
-
   /**
    * @brief Persist the current state to its backing store.
    */
@@ -253,7 +240,6 @@ namespace nvhttp {
         pt::read_json(state.string(), root);
       }
       root.erase("root");
-      root.put("root.uniqueid", http::unique_id);
 
       pt::ptree clients;
       for (const auto &entry : client_root.named_devices) {
@@ -511,12 +497,10 @@ namespace nvhttp {
 
       const auto root = tree.get_child_optional("root");
       if (!root) {
-        http::unique_id = uuid_util::uuid_t::generate().string();
         client_registry_valid = true;
         return;
       }
 
-      http::unique_id = root->get<std::string>("uniqueid");
       client_t registry;
       if (const auto rows = root->get_child_optional("named_devices")) {
         if (!rows->data().empty()) {
@@ -590,127 +574,108 @@ namespace nvhttp {
     }
   }
 
-  /**
-   * @brief Create launch session.
-   *
-   * @param host_audio Host audio.
-   * @param args Arguments forwarded to the callable or parser.
-   * @param client Verified request peer and the authorization for its pairing.
-   * @return Constructed launch session object.
-   */
-  std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(bool host_audio, const args_t &args, stream_client_t client) {
-    auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
+  struct stream_request_t {
+    std::uint16_t width;
+    std::uint16_t height;
+    std::uint16_t fps;
+    std::string key_hex;
+    std::int32_t key_id;
+  };
 
-    launch_session->id = ++session_id_counter;
-
-    auto rikey = util::from_hex_vec(get_arg(args, "rikey"), true);
-    std::copy(rikey.cbegin(), rikey.cend(), std::back_inserter(launch_session->gcm_key));
-
-    launch_session->host_audio = host_audio;
-    std::stringstream mode = std::stringstream(get_arg(args, "mode", "0x0x0"));
-    // Split mode by the char "x", to populate width/height/fps
-    int x = 0;
-    std::string segment;
-    while (std::getline(mode, segment, 'x')) {
-      if (x == 0) {
-        launch_session->width = atoi(segment.c_str());
+  std::optional<std::int64_t> parse_integer(const nlohmann::json &value) {
+    if (value.is_number_unsigned()) {
+      const auto number = value.get<std::uint64_t>();
+      if (number > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return {};
       }
-      if (x == 1) {
-        launch_session->height = atoi(segment.c_str());
-      }
-      if (x == 2) {
-        launch_session->fps = atoi(segment.c_str());
-      }
-      x++;
+      return static_cast<std::int64_t>(number);
     }
-    launch_session->unique_id = (get_arg(args, "uniqueid", "unknown"));
-    launch_session->appid = (int) util::from_view(get_arg(args, "appid", "unknown"));
-    launch_session->enable_sops = util::from_view(get_arg(args, "sops", "0"));
-    launch_session->surround_info = (int) util::from_view(get_arg(args, "surroundAudioInfo", "196610"));
-    launch_session->surround_params = (get_arg(args, "surroundParams", ""));
-    launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
-    launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
-    launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+    if (value.is_number_integer()) {
+      return value.get<std::int64_t>();
+    }
+    return {};
+  }
 
-    // Encrypted RTSP is enabled with client reported corever >= 1
-    auto corever = util::from_view(get_arg(args, "corever", "0"));
-    if (corever >= 1) {
-      launch_session->rtsp_cipher = crypto::cipher::gcm_t {
-        launch_session->gcm_key,
-        false
+  std::optional<stream_request_t> parse_stream_request(const req_https_t &request) {
+    const auto [first, end] = request->header.equal_range("Content-Type");
+    if (first == end || std::next(first) != end ||
+        !SimpleWeb::case_insensitive_equal(first->second, "application/json")) {
+      return {};
+    }
+    try {
+      const auto body = nlohmann::json::parse(request->content);
+      if (!body.is_object() || body.size() != 5) {
+        return {};
+      }
+      const auto width = parse_integer(body.at("width"));
+      const auto height = parse_integer(body.at("height"));
+      const auto fps = parse_integer(body.at("fps"));
+      const auto key_id = parse_integer(body.at("key_id"));
+      const auto valid_dimension = [](std::optional<std::int64_t> value) {
+        return value && *value > 0 && *value <= max_h264_dimension && *value % 2 == 0;
       };
-      launch_session->rtsp_iv_counter = 0;
+      if (!valid_dimension(width) || !valid_dimension(height) || !fps || *fps <= 0 || *fps > max_stream_fps ||
+          !key_id || *key_id < std::numeric_limits<std::int32_t>::min() ||
+          *key_id > std::numeric_limits<std::int32_t>::max()) {
+        return {};
+      }
+      auto key_hex = body.at("key_hex").get<std::string>();
+      if (key_hex.size() != 32 || !std::ranges::all_of(key_hex, [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+          })) {
+        return {};
+      }
+      return stream_request_t {
+        static_cast<std::uint16_t>(*width),
+        static_cast<std::uint16_t>(*height),
+        static_cast<std::uint16_t>(*fps),
+        std::move(key_hex),
+        static_cast<std::int32_t>(*key_id),
+      };
+    } catch (const nlohmann::json::exception &) {
+      return {};
     }
-    launch_session->rtsp_url_scheme = launch_session->rtsp_cipher ? "rtspenc://"s : "rtsp://"s;
-    launch_session->client_cert = std::move(client.certificate);
-    launch_session->client_name = std::move(client.name);
-    launch_session->client_authorization = std::move(client.authorization);
-
-    // Generate the unique identifiers for this connection that we will send later during RTSP handshake
-    unsigned char raw_payload[8];
-    RAND_bytes(raw_payload, sizeof(raw_payload));
-    launch_session->av_ping_payload = util::hex_vec(raw_payload);
-    RAND_bytes((unsigned char *) &launch_session->control_connect_data, sizeof(launch_session->control_connect_data));
-
-    launch_session->iv.resize(16);
-    uint32_t prepend_iv = util::endian::big<uint32_t>((int) util::from_view(get_arg(args, "rikeyid")));
-    auto prepend_iv_p = (uint8_t *) &prepend_iv;
-    std::copy(prepend_iv_p, prepend_iv_p + sizeof(prepend_iv), std::begin(launch_session->iv));
-    return launch_session;
   }
 
-  template<class T>
-  struct tunnel;
+  std::shared_ptr<rtsp_stream::launch_session_t> make_launch_session(const stream_request_t &request, stream_client_t client) {
+    auto launch = std::make_shared<rtsp_stream::launch_session_t>();
+    launch->id = ++session_id_counter;
+    launch->width = request.width;
+    launch->height = request.height;
+    launch->fps = request.fps;
+    launch->appid = desktop_app_id;
+    launch->surround_info = stereo_surround_flags;
 
-  /**
-   * @brief HTTPS tunnel session used for encrypted client requests.
-   */
-  template<>
-  struct tunnel<SunshineHTTPS> {
-    static auto constexpr to_string = "HTTPS"sv;  ///< To string.
-  };
+    const auto key = util::from_hex_vec(request.key_hex, true);
+    std::copy(key.cbegin(), key.cend(), std::back_inserter(launch->gcm_key));
+    // The embedded Moonlight core negotiates encrypted RTSP.
+    launch->rtsp_cipher = crypto::cipher::gcm_t {launch->gcm_key, false};
+    launch->rtsp_url_scheme = "rtspenc://";
+    launch->client_cert = std::move(client.certificate);
+    launch->client_name = std::move(client.name);
+    launch->client_authorization = std::move(client.authorization);
 
-  /**
-   * @brief Plain HTTP server wrapper used for non-TLS endpoints.
-   */
-  template<>
-  struct tunnel<SimpleWeb::HTTP> {
-    static auto constexpr to_string = "NONE"sv;  ///< To string.
-  };
+    unsigned char ping_payload[8];
+    if (RAND_bytes(ping_payload, sizeof(ping_payload)) != 1 ||
+        RAND_bytes(reinterpret_cast<unsigned char *>(&launch->control_connect_data), sizeof(launch->control_connect_data)) != 1) {
+      return {};
+    }
+    launch->av_ping_payload = util::hex_vec(ping_payload);
 
-  /**
-   * @brief Write req details to the log.
-   *
-   * @param request HTTP request data from the client.
-   */
-  template<class T>
-  void print_req(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-    BOOST_LOG(debug) << "GameStream "sv << tunnel<T>::to_string << ' ' << request->method << ' ' << request->path;
+    launch->iv.resize(16);
+    const auto iv_prefix = util::endian::big<std::uint32_t>(static_cast<std::uint32_t>(request.key_id));
+    const auto bytes = reinterpret_cast<const std::uint8_t *>(&iv_prefix);
+    std::copy_n(bytes, sizeof(iv_prefix), launch->iv.begin());
+    return launch;
   }
 
-  /**
-   * @brief Return a GameStream HTTP not-found response.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  template<class T>
-  void not_found(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-    print_req<T>(request);
-
-    pt::ptree tree;
-    tree.put("root.<xmlattr>.status_code", 404);
-
-    std::ostringstream data;
-
-    pt::write_xml(data, tree);
-    response->write(data.str());
-
-    *response
-      << "HTTP/1.1 404 NOT FOUND\r\n"
-      << data.str();
-
+  void send_json(const resp_https_t &response, SimpleWeb::StatusCode status, const nlohmann::json &body) {
     response->close_connection_after_response = true;
+    response->write(status, body.dump(), {{"Content-Type", "application/json"}});
+  }
+
+  void send_error(const resp_https_t &response, SimpleWeb::StatusCode status, std::string_view message) {
+    send_json(response, status, {{"error", message}});
   }
 
   /**
@@ -751,82 +716,6 @@ namespace nvhttp {
     return codec_mode_flags;
   }
 
-  /**
-   * @brief Build the GameStream server-info response.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  template<class T>
-  void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
-    print_req<T>(request);
-
-    int pair_status = 0;
-    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-      auto args = request->parse_query_string();
-      auto clientID = args.find("uniqueid"s);
-
-      if (clientID != std::end(args)) {
-        pair_status = 1;
-      }
-    }
-
-    auto local_endpoint = request->local_endpoint();
-
-    pt::ptree tree;
-
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put("root.hostname", config::nvhttp.sunshine_name);
-
-    tree.put("root.appversion", VERSION);
-    tree.put("root.GfeVersion", GFE_VERSION);
-    tree.put("root.uniqueid", http::unique_id);
-    tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
-    tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
-    tree.put("root.MaxLumaPixelsHEVC", video::active_hevc_mode > 1 ? "1869449984" : "0");
-
-    // Only include the MAC address for requests sent from paired clients over HTTPS.
-    // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
-    if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-      tree.put("root.mac", platf::get_mac_address(net::addr_to_normalized_string(local_endpoint.address())));
-    } else {
-      tree.put("root.mac", "00:00:00:00:00:00");
-    }
-
-    // Moonlight clients track LAN IPv6 addresses separately from LocalIP which is expected to
-    // always be an IPv4 address. If we return that same IPv6 address here, it will clobber the
-    // stored LAN IPv4 address. To avoid this, we need to return an IPv4 address in this field
-    // when we get a request over IPv6.
-    //
-    // HACK: We should return the IPv4 address of local interface here, but we don't currently
-    // have that implemented. For now, we will emulate the behavior of GFE+GS-IPv6-Forwarder,
-    // which returns 127.0.0.1 as LocalIP for IPv6 connections. Moonlight clients with IPv6
-    // support know to ignore this bogus address.
-    if (local_endpoint.address().is_v6() && !local_endpoint.address().to_v6().is_v4_mapped()) {
-      tree.put("root.LocalIP", "127.0.0.1");
-    } else {
-      tree.put("root.LocalIP", net::addr_to_normalized_string(local_endpoint.address()));
-    }
-
-    const uint32_t codec_mode_flags = get_codec_mode_flags();
-    tree.put("root.ServerCodecModeSupport", codec_mode_flags);
-
-    if (!config::nvhttp.external_ip.empty()) {
-      tree.put("root.ExternalIP", config::nvhttp.external_ip);
-    }
-
-    const auto current_appid = rtsp_stream::has_sessions() ? desktop_app_id : 0;
-    tree.put("root.PairStatus", pair_status);
-    tree.put("root.currentgame", current_appid);
-    tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
-
-    std::ostringstream data;
-
-    pt::write_xml(data, tree);
-    response->write(data.str());
-    response->close_connection_after_response = true;
-  }
-
   nlohmann::json get_all_clients() {
     nlohmann::json named_cert_nodes = nlohmann::json::array();
     std::lock_guard lock {client_auth_mutex()};
@@ -846,408 +735,97 @@ namespace nvhttp {
     return named_cert_nodes;
   }
 
-  /**
-   * @brief Build the GameStream application list response.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  void applist(resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    pt::ptree tree;
-
-    auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-    });
-
-    auto &apps = tree.add_child("root", pt::ptree {});
-
-    apps.put("<xmlattr>.status_code", 200);
-
-    pt::ptree app;
-    app.put("IsHdrSupported"s, video::active_hevc_mode >= 3 ? 1 : 0);
-    app.put("AppTitle"s, "Desktop");
-    app.put("ID", desktop_app_id);
-    apps.push_back(std::make_pair("App", std::move(app)));
-  }
-
-  /**
-   * @brief Launch the requested application for a GameStream session.
-   *
-   * @param host_audio Host audio.
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  void launch(bool &host_audio, resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    pt::ptree tree;
-    bool revert_display_configuration {false};
-    auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-
-      if (revert_display_configuration) {
-        display_device::revert_configuration();
-      }
-    });
-
+  void launch_stream(resp_https_t response, req_https_t request) {
+    using SimpleWeb::StatusCode;
     auto client = verified_stream_client(request);
     if (!client || !client->authorized()) {
-      tree.put("root.gamesession", 0);
-      tree.put("root.<xmlattr>.status_code", 401);
+      send_error(response, StatusCode::client_error_unauthorized, "An active XSCC stream lease is required");
       return;
     }
-    if (rtsp_stream::has_pending_session()) {
-      tree.put("root.gamesession", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
+    const auto stream_request = parse_stream_request(request);
+    if (!stream_request) {
+      send_error(response, StatusCode::client_error_bad_request, "Invalid stream request");
       return;
     }
-
-    auto args = request->parse_query_string();
-    if (
-      args.find("rikey"s) == std::end(args) ||
-      args.find("rikeyid"s) == std::end(args) ||
-      args.find("localAudioPlayMode"s) == std::end(args) ||
-      args.find("appid"s) == std::end(args)
-    ) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
-
+    if (rtsp_stream::session_count() != 0 || rtsp_stream::has_sessions()) {
+      send_error(response, StatusCode::client_error_conflict, "A desktop stream is already pending or active");
       return;
     }
 
-    if (get_arg(args, "appid") != std::to_string(desktop_app_id)) {
-      tree.put("root.gamesession", 0);
-      tree.put("root.<xmlattr>.status_code", 404);
+    auto launch = make_launch_session(*stream_request, std::move(*client));
+    if (!launch) {
+      send_error(response, StatusCode::server_error_service_unavailable, "Unable to prepare the stream");
       return;
     }
-
-    if (rtsp_stream::has_sessions()) {
-      tree.put("root.gamesession", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "A desktop session is already running");
-      return;
-    }
-
-    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
-    auto launch_session = make_launch_session(host_audio, args, std::move(*client));
-
-    if (rtsp_stream::session_count() == 0) {
-      // The display should be restored in case something fails as there are no other sessions.
-      revert_display_configuration = true;
-
-      // We want to prepare display only if there are no active sessions at
-      // the moment. This should be done before probing encoders as it could
-      // change the active displays.
-      display_device::configure_display(config::video, *launch_session);
-
-      // Probe encoders again before streaming to ensure our chosen
-      // encoder matches the active GPU (which could have changed
-      // due to hotplugging, driver crash, primary monitor change,
-      // or any number of other factors).
-      if (video::probe_encoders()) {
-        tree.put("root.<xmlattr>.status_code", 503);
-        tree.put("root.<xmlattr>.status_message", "Failed to initialize video capture/encoding. Is a display connected and turned on?");
-        tree.put("root.gamesession", 0);
-
-        return;
-      }
-    }
-
-    auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
-    if (!launch_session->rtsp_cipher && encryption_mode == config::ENCRYPTION_MODE_MANDATORY) {
-      BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
-
-      tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "Encryption is mandatory for this host but unsupported by the client");
-      tree.put("root.gamesession", 0);
-
-      return;
-    }
-
-    if (!rtsp_stream::launch_session_raise(launch_session)) {
-      tree.put("root.gamesession", 0);
-      tree.put("root.<xmlattr>.status_code", launch_session->authorized() ? 503 : 401);
-      return;
-    }
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        launch_session->rtsp_url_scheme,
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
-    tree.put("root.gamesession", 1);
-
-    // Stream was started successfully, we will revert the config when the app or session terminates
-    revert_display_configuration = false;
-  }
-
-  /**
-   * @brief Resume an existing GameStream session.
-   *
-   * @param host_audio Host audio.
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  void resume(bool &host_audio, resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    pt::ptree tree;
-    auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-    });
-
-    auto client = verified_stream_client(request);
-    if (!client || !client->authorized()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 401);
-      return;
-    }
-    if (rtsp_stream::has_pending_session()) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 503);
-      return;
-    }
-
-    auto args = request->parse_query_string();
-    if (
-      args.find("rikey"s) == std::end(args) ||
-      args.find("rikeyid"s) == std::end(args)
-    ) {
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Missing a required resume parameter");
-
-      return;
-    }
-
-    // Newer Moonlight clients send localAudioPlayMode on /resume too,
-    // so we should use it if it's present in the args and there are
-    // no active sessions we could be interfering with.
-    const bool no_active_sessions {rtsp_stream::session_count() == 0};
-    if (no_active_sessions && args.find("localAudioPlayMode"s) != std::end(args)) {
-      host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
-    }
-    const auto launch_session = make_launch_session(host_audio, args, std::move(*client));
-
-    if (no_active_sessions) {
-      // We want to prepare display only if there are no active sessions at
-      // the moment. This should be done before probing encoders as it could
-      // change the active displays.
-      display_device::configure_display(config::video, *launch_session);
-
-      // Probe encoders again before streaming to ensure our chosen
-      // encoder matches the active GPU (which could have changed
-      // due to hotplugging, driver crash, primary monitor change,
-      // or any number of other factors).
-      if (video::probe_encoders()) {
-        tree.put("root.resume", 0);
-        tree.put("root.<xmlattr>.status_code", 503);
-        tree.put("root.<xmlattr>.status_message", "Failed to initialize video capture/encoding. Is a display connected and turned on?");
-
-        return;
-      }
-    }
-
-    auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
-    if (!launch_session->rtsp_cipher && encryption_mode == config::ENCRYPTION_MODE_MANDATORY) {
-      BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
-
-      tree.put("root.<xmlattr>.status_code", 403);
-      tree.put("root.<xmlattr>.status_message", "Encryption is mandatory for this host but unsupported by the client");
-      tree.put("root.gamesession", 0);
-
-      return;
-    }
-
-    if (!rtsp_stream::launch_session_raise(launch_session)) {
-      if (no_active_sessions) {
-        display_device::revert_configuration();
-      }
-      tree.put("root.resume", 0);
-      tree.put("root.<xmlattr>.status_code", launch_session->authorized() ? 503 : 401);
-      return;
-    }
-    tree.put("root.<xmlattr>.status_code", 200);
-    tree.put(
-      "root.sessionUrl0",
-      std::format(
-        "{}{}:{}",
-        launch_session->rtsp_url_scheme,
-        net::addr_to_url_escaped_string(request->local_endpoint().address()),
-        static_cast<int>(net::map_port(rtsp_stream::RTSP_SETUP_PORT))
-      )
-    );
-    tree.put("root.resume", 1);
-  }
-
-  /**
-   * @brief Cancel streams owned by the authenticated caller.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  void cancel(resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    pt::ptree tree;
-    auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-    });
-
-    const auto client = verified_stream_client(request);
-    if (!client) {
-      tree.put("root.cancel", 0);
-      tree.put("root.<xmlattr>.status_code", 401);
-      return;
-    }
-
-    const auto stopped = rtsp_stream::terminate_sessions_by_cert(client->certificate);
-    if (stopped && !rtsp_stream::has_sessions()) {
+    auto restore_display = util::fail_guard([]() {
       display_device::revert_configuration();
-    }
-
-    tree.put("root.cancel", 1);
-    tree.put("root.<xmlattr>.status_code", 200);
-  }
-
-  /**
-   * @brief Return an application asset requested by the client.
-   *
-   * @param response HTTP response object to populate.
-   * @param request HTTP request data from the client.
-   */
-  void appasset(resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
-
-    auto args = request->parse_query_string();
-    if (get_arg(args, "appid", "") != std::to_string(desktop_app_id)) {
-      response->write(SimpleWeb::StatusCode::client_error_not_found);
-      response->close_connection_after_response = true;
+    });
+    display_device::configure_display(config::video, *launch);
+    if (video::probe_encoders()) {
+      send_error(response, StatusCode::server_error_service_unavailable, "Unable to initialize desktop capture or encoding");
       return;
     }
 
-    std::ifstream in(SUNSHINE_ASSETS_DIR "/desktop.png", std::ios::binary);
-    SimpleWeb::CaseInsensitiveMultimap headers;
-    headers.emplace("Content-Type", "image/png");
-    response->write(SimpleWeb::StatusCode::success_ok, in, headers);
-    response->close_connection_after_response = true;
+    const auto rtsp_url = std::format(
+      "{}{}:{}",
+      launch->rtsp_url_scheme,
+      net::addr_to_url_escaped_string(request->local_endpoint().address()),
+      net::map_port(rtsp_stream::RTSP_SETUP_PORT)
+    );
+    if (!rtsp_stream::launch_session_raise(launch)) {
+      if (!launch->authorized()) {
+        send_error(response, StatusCode::client_error_unauthorized, "The XSCC stream lease expired");
+      } else {
+        send_error(response, StatusCode::server_error_service_unavailable, "Unable to queue the stream");
+      }
+      return;
+    }
+    restore_display.disable();
+    send_json(response, StatusCode::success_ok, {
+      {"app_version", APP_VERSION},
+      {"gfe_version", GFE_VERSION},
+      {"rtsp_url", rtsp_url},
+      {"codec_modes", get_codec_mode_flags()},
+    });
   }
 
   void start() {
     platf::set_thread_name("nvhttp");
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
+    const auto port = net::map_port(PORT_HTTPS);
 
-    auto port_http = net::map_port(PORT_HTTP);
-    auto port_https = net::map_port(PORT_HTTPS);
-    auto address_family = net::af_from_enum_string(config::sunshine.address_family);
-
-    // resume doesn't always get the parameter "localAudioPlayMode"
-    // launch will store it in host_audio
-    bool host_audio {};
-
-    https_server_t https_server {config::nvhttp.cert, config::nvhttp.pkey};
-    http_server_t http_server;
-
-    // Verify certificates after establishing connection
-    https_server.verify = [](SSL *ssl) {
+    SunshineHTTPSServer server {config::nvhttp.cert, config::nvhttp.pkey};
+    server.verify = [](SSL *ssl) {
       return verified_stream_client(ssl).has_value();
     };
-
-    https_server.on_verify_failed = [](resp_https_t resp, req_https_t req) {
-      pt::ptree tree;
-      auto g = util::fail_guard([&]() {
-        std::ostringstream data;
-
-        pt::write_xml(data, tree);
-        resp->write(data.str());
-        resp->close_connection_after_response = true;
-      });
-
-      tree.put("root.<xmlattr>.status_code"s, 401);
-      tree.put("root.<xmlattr>.query"s, req->path);
-      tree.put("root.<xmlattr>.status_message"s, "The client is not authorized. Certificate verification failed."s);
+    server.on_verify_failed = [](resp_https_t response, req_https_t) {
+      send_error(response, SimpleWeb::StatusCode::client_error_unauthorized, "The device certificate is not authorized");
     };
+    for (const auto method : {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}) {
+      server.default_resource[method] = [](resp_https_t response, req_https_t) {
+        send_error(response, SimpleWeb::StatusCode::client_error_not_found, "Unknown stream endpoint");
+      };
+    }
+    server.resource["^/xscc/stream$"]["POST"] = launch_stream;
+    server.config.max_request_streambuf_size = 4096;
+    server.config.reuse_address = true;
+    server.config.address = net::get_bind_address(net::af_from_enum_string(config::sunshine.address_family));
+    server.config.port = port;
 
-    https_server.default_resource["GET"] = not_found<SunshineHTTPS>;
-    https_server.resource["^/serverinfo$"]["GET"] = serverinfo<SunshineHTTPS>;
-    https_server.resource["^/applist$"]["GET"] = applist;
-    https_server.resource["^/appasset$"]["GET"] = appasset;
-    https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
-      launch(host_audio, resp, req);
-    };
-    https_server.resource["^/resume$"]["GET"] = [&host_audio](auto resp, auto req) {
-      resume(host_audio, resp, req);
-    };
-    https_server.resource["^/cancel$"]["GET"] = cancel;
-
-    https_server.config.reuse_address = true;
-    https_server.config.address = net::get_bind_address(address_family);
-    https_server.config.port = port_https;
-
-    http_server.default_resource["GET"] = not_found<SimpleWeb::HTTP>;
-    http_server.resource["^/serverinfo$"]["GET"] = serverinfo<SimpleWeb::HTTP>;
-    http_server.config.reuse_address = true;
-    http_server.config.address = net::get_bind_address(address_family);
-    http_server.config.port = port_http;
-
-    auto accept_and_run = [&](auto *http_server) {
+    std::jthread https {[&]() {
       try {
-        std::string name = "nvhttp::" + std::to_string(http_server->config.port);
-        platf::set_thread_name(name);
-        http_server->start();
-      } catch (boost::system::system_error &err) {
-        // It's possible the exception gets thrown after calling http_server->stop() from a different thread
-        if (shutdown_event->peek()) {
-          return;
+        platf::set_thread_name("xscc-stream");
+        server.start();
+      } catch (const boost::system::system_error &error) {
+        if (!shutdown_event->peek()) {
+          BOOST_LOG(fatal) << "Couldn't start the XSCC stream listener on port "sv << port << ": "sv << error.what();
+          shutdown_event->raise(true);
         }
-
-        BOOST_LOG(fatal) << "Couldn't start http server on ports ["sv << port_https << ", "sv << port_https << "]: "sv << err.what();
-        shutdown_event->raise(true);
-        return;
       }
-    };
-    std::jthread ssl {accept_and_run, &https_server};
-    std::jthread tcp {accept_and_run, &http_server};
-
-    // Wait for any event
+    }};
     shutdown_event->view();
-
-    https_server.stop();
-    http_server.stop();
-
-    ssl.join();
-    tcp.join();
+    server.stop();
+    https.join();
   }
 
 #ifdef SUNSHINE_TESTS

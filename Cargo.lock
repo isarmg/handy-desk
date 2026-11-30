@@ -9037,7 +9037,6 @@ dependencies = [
  "rcgen",
  "reqwest",
  "ring",
- "roxmltree 0.20.0",
  "rustls",
  "serde",
  "serde_json",

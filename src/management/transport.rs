@@ -423,7 +423,6 @@ async fn prepare_sunshine(
     let control = StreamControl::new(
         SocketAddr::new(peer.ip().to_canonical(), https_port),
         NonZeroU16::new(rtsp_port).context("Invalid Sunshine RTSP port")?,
-        permit.controller.installation_id,
         pin,
         identity.certificate_der(),
         identity.private_key_der(),

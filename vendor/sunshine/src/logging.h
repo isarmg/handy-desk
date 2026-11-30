@@ -137,15 +137,6 @@ namespace logging {
   void log_flush();
 
   /**
-   * @brief Print help to stdout.
-   * @param name The name of the program.
-   * @examples
-   * print_help("sunshine");
-   * @examples_end
-   */
-  void print_help(const char *name);
-
-  /**
    * @brief A helper class for tracking and logging numerical values across a period of time
    * @examples
    * min_max_avg_periodic_logger<int> logger(debug, "Test time value", "ms", 5s);

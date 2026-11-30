@@ -58,8 +58,6 @@ endif()
 if(WIN32)
     include(${CMAKE_MODULE_PATH}/compile_definitions/windows.cmake)
 elseif(UNIX)
-    include(${CMAKE_MODULE_PATH}/compile_definitions/unix.cmake)
-
     if(APPLE)
         include(${CMAKE_MODULE_PATH}/compile_definitions/macos.cmake)
     else()
