@@ -1640,27 +1640,7 @@ impl ExfatFs {
 
     /// Write a file to the filesystem (root directory, no overwrite)
     pub fn write_file(&mut self, name: &str, data: &[u8]) -> Result<()> {
-        let was_dirty = self.begin_write_transaction()?;
-        let result = (|| {
-            // Validate filename
-            if name.is_empty() || name.len() > 255 {
-                return Err(VentoyError::FilesystemError(
-                    "Invalid filename length".to_string(),
-                ));
-            }
-
-            // Check if file already exists
-            if self.find_file_entry(name)?.is_some() {
-                return Err(VentoyError::FilesystemError(format!(
-                    "File '{}' already exists",
-                    name
-                )));
-            }
-
-            let mut root = self.root_directory();
-            self.write_file_data_and_entry(&mut root, name, data)
-        })();
-        self.finish_write_transaction(was_dirty, result)
+        self.write_file_overwrite(name, data, false)
     }
 
     /// Write a file to the filesystem with overwrite option
@@ -2676,6 +2656,22 @@ mod tests {
             root_chain.len()
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn root_write_requires_explicit_overwrite() -> Result<()> {
+        let (image, layout) = format_test_image(64 * 1024 * 1024);
+        let mut fs = ExfatFs::open(image.path(), &layout)?;
+        fs.write_file("note.txt", b"old")?;
+        let error = fs.write_file("note.txt", b"new").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Filesystem error: File 'note.txt' already exists"
+        );
+        assert_eq!(fs.read_file("note.txt")?, b"old");
+        fs.write_file_overwrite("note.txt", b"new", true)?;
+        assert_eq!(fs.read_file("note.txt")?, b"new");
         Ok(())
     }
 
