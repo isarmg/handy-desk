@@ -53,7 +53,7 @@ printf '%s\n' "$modifier_tests"
 grep -Eq '^test result: ok\. 3 passed; 0 failed;' <<< "$modifier_tests" || { echo 'Modifier ownership regressions did not run all three tests' >&2; exit 1; }
 decode_tests=$(cargo test --locked -p hardware-video-codecs --lib --target "$target" ffmpeg_ram:: -- --nocapture 2>&1) || { printf '%s\n' "$decode_tests"; exit 1; }
 printf '%s\n' "$decode_tests"
-grep -Eq '^test result: ok\. 7 passed; 0 failed;' <<< "$decode_tests" || { echo 'Native RAM codec tests did not run all seven tests' >&2; exit 1; }
+grep -Eq '^test result: ok\. 8 passed; 0 failed;' <<< "$decode_tests" || { echo 'Native RAM codec tests did not run all eight tests' >&2; exit 1; }
 mux_test=$(cargo test --locked -p hardware-video-codecs --lib --target "$target" mux::tests::writes_and_finalizes_an_mp4_only_once 2>&1) || { printf '%s\n' "$mux_test"; exit 1; }
 printf '%s\n' "$mux_test"
 grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$mux_test" || { echo 'Native MP4 mux test did not run' >&2; exit 1; }

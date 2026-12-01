@@ -235,8 +235,8 @@ jobs:
           $decodeTests = & cargo test --locked -p hardware-video-codecs --lib --target x86_64-pc-windows-msvc ffmpeg_ram:: -- --nocapture 2>&1
           $decodeExit = $LASTEXITCODE
           $decodeTests | Write-Output
-          if ($decodeExit -ne 0 -or ($decodeTests | Out-String) -notmatch '(?m)^test result: ok\. 7 passed; 0 failed;') {
-            throw 'Native RAM codec regression tests failed or did not run all seven tests'
+          if ($decodeExit -ne 0 -or ($decodeTests | Out-String) -notmatch '(?m)^test result: ok\. 8 passed; 0 failed;') {
+            throw 'Native RAM codec regression tests failed or did not run all eight tests'
           }
           $muxTest = & cargo test --locked -p hardware-video-codecs --lib --target x86_64-pc-windows-msvc mux::tests::writes_and_finalizes_an_mp4_only_once 2>&1
           $muxExit = $LASTEXITCODE
