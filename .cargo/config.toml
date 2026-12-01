@@ -1,5 +1,6 @@
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-Ctarget-feature=+crt-static"]
+# Resolve WaitOnAddress through the Windows SDK before older windows import archives.
+rustflags = ["-Ctarget-feature=+crt-static", "-l", "dylib=synchronization"]
 [target.i686-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-args=/NODEFAULTLIB:MSVCRT"]
 [target.aarch64-pc-windows-msvc]

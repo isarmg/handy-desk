@@ -62,6 +62,12 @@ jobs:
         with:
           toolchain: 1.100.0
           components: rustfmt,clippy
+      - name: Select pinned libsodium with the release CRT
+        if: runner.os == 'Windows'
+        run: ./.github/scripts/select-windows-libsodium.ps1
+      - name: Test the Windows virtual display protocol
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p base --lib --target x86_64-pc-windows-msvc session_protocol::virtual_display::tests::virtual_configuration_preserves_precision_and_rejects_driver_overflows -- --exact
       - run: cargo fmt -p device-management -p native-management -p session-model -p session-transport -- --check
       - run: cargo clippy --locked --no-deps -p device-management -p native-management -p session-model -p session-transport --all-targets -- -D warnings
       - id: management-tests
