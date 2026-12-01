@@ -39,7 +39,7 @@ android {
         management {
             dimension 'client'
             applicationId 'org.sarmg.handydesk.preview'
-            versionCode 40027
+            versionCode 40100
             versionName System.getenv('PACKAGE_VERSION') ?: '4.0.0-beta.27'
             buildConfigField 'String', 'NATIVE_LIBRARY', '"android_client"'
             manifestPlaceholders = [nativeLibrary: 'android_client', appLabel: 'Handy Desk 控制端预览']

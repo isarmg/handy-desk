@@ -1,6 +1,6 @@
-use device_management::protocol::{validate_revision, Binding, SessionKey};
+use device_management::protocol::{Binding, SessionKey, validate_revision};
 use hmac::{Hmac, KeyInit, Mac};
-use rand::{rngs::SysRng, TryRng};
+use rand::{TryRng, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
