@@ -31,9 +31,23 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManagementAction {
+    SignIn,
+    Resume,
+    Unbind,
+    SetAddresses,
+}
+
+impl ManagementAction {
+    fn replaces_address_draft(self) -> bool {
+        matches!(self, Self::SignIn | Self::Unbind | Self::SetAddresses)
+    }
+}
+
 enum Reply {
     Status(u64, Result<Status, String>),
-    Action(bool, Result<Status, String>),
+    Action(ManagementAction, Result<Status, String>),
     VirtualDisplay(Result<virtual_display_controls::form::State, String>),
 }
 
@@ -105,22 +119,21 @@ impl ManagementPanel {
         }
         self.action_pending = true;
         self.action_revision = self.action_revision.wrapping_add(1);
-        let enrollment = matches!(&request, Command::SignIn { .. });
+        let (action, notice) = match &request {
+            Command::SignIn { .. } => (ManagementAction::SignIn, "正在登录…"),
+            Command::Resume => (ManagementAction::Resume, "正在重新连接服务端…"),
+            Command::Unbind => (ManagementAction::Unbind, "正在退出登录…"),
+            Command::SetAddresses { .. } => (ManagementAction::SetAddresses, "正在保存访问地址…"),
+        };
         self.confirm_unbind = false;
-        self.notice = match &request {
-            Command::SignIn { .. } => "正在登录…",
-            Command::Resume => "正在重新连接服务端…",
-            Command::Unbind => "正在退出登录…",
-            Command::SetAddresses { .. } => "正在保存访问地址…",
-        }
-        .into();
+        self.notice = notice.into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.runtime.spawn(async move {
             let result = gpui_management::execute(request)
                 .await
                 .map_err(|error| error.to_string());
-            let _ = sender.send(Reply::Action(enrollment, result));
+            let _ = sender.send(Reply::Action(action, result));
             wake.notify_one();
         });
     }
@@ -357,15 +370,18 @@ impl ManagementPanel {
                         }
                     }
                 }
-                Reply::Action(enrollment, result) => {
+                Reply::Action(action, result) => {
                     changed = true;
                     self.action_pending = false;
+                    let enrollment = action == ManagementAction::SignIn;
                     match result {
                         Ok(status) => {
                             if enrollment || !status.configured || status.binding.is_some() {
                                 self.enrollment_failed = false;
                             }
-                            self.populate_address_fields(&status, window, cx);
+                            if action.replaces_address_draft() {
+                                self.populate_address_fields(&status, window, cx);
+                            }
                             if enrollment {
                                 self.show_login = false;
                             }
@@ -1897,6 +1913,16 @@ mod tests {
         assert!(super::binding_panel_open(true, Some(false), false, false));
         assert!(super::binding_panel_open(true, Some(false), true, true));
         assert!(!super::binding_panel_open(false, Some(true), true, true));
+    }
+
+    #[test]
+    fn reconnect_preserves_the_host_address_draft() {
+        use super::ManagementAction::{Resume, SetAddresses, SignIn, Unbind};
+
+        assert!(!Resume.replaces_address_draft());
+        for action in [SignIn, SetAddresses, Unbind] {
+            assert!(action.replaces_address_draft());
+        }
     }
 
     #[test]
