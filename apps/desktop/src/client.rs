@@ -956,9 +956,10 @@ impl Render for ManagementPanel {
                     && self.status.is_some(),
                 |root| root.child(self.render_binding(palette, cx)),
             )
-            .when(self.host && self.initialized, |root| {
-                root.child(self.render_addresses(palette, cx))
-            })
+            .when(
+                self.host && self.initialized && self.status.is_some(),
+                |root| root.child(self.render_addresses(palette, cx)),
+            )
             .when(configured && !self.host, |root| {
                 root.child(self.render_direct_address(can_connect, palette, cx))
             })
