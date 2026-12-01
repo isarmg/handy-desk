@@ -245,7 +245,11 @@ impl ManagementPanel {
                     .update(cx, |field, cx| field.clear(window, cx));
                 self.connect(id, Some(address), window, cx);
             }
-            Err(error) => self.notice = format!("地址直连未开始：{error}"),
+            Err(error) => {
+                self.video
+                    .update(cx, RemoteVideo::clear_disconnected_notice);
+                self.notice = format!("地址直连未开始：{error}");
+            }
         }
         cx.notify();
     }

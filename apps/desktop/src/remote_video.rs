@@ -210,6 +210,13 @@ impl RemoteVideo {
         cx.notify();
     }
 
+    pub fn clear_disconnected_notice(&mut self, cx: &mut Context<Self>) {
+        if self.connection_task.is_none() && self.session.is_none() && !self.notice.is_empty() {
+            self.notice.clear();
+            self.publish(cx);
+        }
+    }
+
     pub fn switch_monitor(&mut self, index: usize, cx: &mut Context<Self>) {
         if !self.connected
             || self.switching_monitor
