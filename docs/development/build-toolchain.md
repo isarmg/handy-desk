@@ -9,7 +9,7 @@
 - Apple platforms: Xcode **26** or newer, with deployment target **26.0**.
 - Android: JDK **27**, Gradle **9.8.1**, AGP **9.4.0**, NDK **r30 / 30.0.16248370**, cargo-ndk **4.1.2**. The [Android setup](../../packaging/gpui-android/README.md) stages the pinned AGP and lint artifacts outside the checkout. The GPUI package uses GameActivity and the native Rust library.
 
-Android GPUI builds target Java bytecode 17 and minimum API 29. The dedicated native workflow validates the actual APK, JNI interfaces, input privacy checks and 16 KB alignment.
+Android GPUI builds target Java bytecode 17 and minimum API 35. The dedicated native workflow validates the actual APK, JNI interfaces, input privacy checks and 16 KB alignment.
 
 Keep the Rust version in the toolchain file, root manifest and GPUI workflows synchronized. GPUI applications call the Rust core directly; Flutter/Dart SDKs and generated Flutter bridges are outside the product build path.
 
@@ -30,7 +30,7 @@ Applications run natively on physical devices. CI uses containers to build packa
 - Linux x86_64, Wayland. Standard Portal/PipeWire and the optional unattended DRM variant share the same architecture.
 - macOS 26, Apple Silicon.
 - iOS 26 and iPadOS 26, ARM64 devices, client only. Debug simulator builds use the separate `aarch64-apple-ios-sim` library.
-- Android ARM64, API 29 or newer, client only.
+- Android ARM64, Android 15 (API 35) or newer, client only.
 
 Browser clients and other architectures are not build targets. CPU/GPU suitability is determined by the capture, codec and rendering path, not hardware release dates.
 

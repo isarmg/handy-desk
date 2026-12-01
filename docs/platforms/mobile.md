@@ -1,6 +1,6 @@
 # GPUI mobile native application
 
-Android ARM64 (API 29+) and iOS / iPadOS 26 ARM64 use the same
+Android 15+ ARM64 (API 35+) and iOS / iPadOS 26 ARM64 use the same
 [`gpui-mobile-management`](../../apps/mobile/README.md)
 product UI workspace. The `mobile-management,mobile-session` build includes
 authorized screen sessions, touch, software-keyboard commits and opt-in remote

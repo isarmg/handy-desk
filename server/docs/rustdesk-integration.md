@@ -4,7 +4,7 @@
 
 原生会话在加密握手后验证安装身份。关系撤销、解绑、管理连接断开或租约失效会结束不再授权的连接。输入 IP 或域名时仍需选择或匹配获授权设备。
 
-控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26/iPadOS 26 arm64、Android arm64（API 29 起）。被控端支持前三个桌面平台；移动端不启用被控监听或地址上报。客户端与服务端配套升级，移动端在注册前与管理 Hello 时分别检查实例角色。
+控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26/iPadOS 26 arm64、Android arm64（API 35 起）。被控端支持前三个桌面平台；移动端不启用被控监听或地址上报。客户端与服务端配套升级，移动端在注册前与管理 Hello 时分别检查实例角色。
 
 开发和构建验证见 [原生应用开发](../../docs/development/README.md)。音视频、输入、重连、前后台切换、睡眠恢复和系统权限需要在目标设备上验收。流程见 [验收要求](../../docs/testing/readiness.md)。
 

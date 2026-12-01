@@ -51,4 +51,4 @@ native client 暴露 `ManagerConnection::access_policy()` watch 接收器。宿�
 
 ## 平台与角色
 
-控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26 arm64 和 Android arm64（API 29 起）。被控功能支持前三个桌面平台。客户端报告实际平台，服务端拒绝移动端进入被控管理通道。
+控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26 arm64 和 Android arm64（API 35 起）。被控功能支持前三个桌面平台。客户端报告实际平台，服务端拒绝移动端进入被控管理通道。

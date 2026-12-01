@@ -39,6 +39,6 @@ Handy Desk 使用新的应用标识和安装位置，不覆盖旧安装。先保
 
 [文档首页](docs/README.md) 提供目录职责、安装、开发和验收入口。设备账号和会话边界见 [系统架构](docs/architecture/overview.md)。
 
-支持 Windows 11 x86_64、Linux x86_64 Wayland、macOS 26 Apple Silicon、iOS / iPadOS 26 ARM64，以及 Android ARM64 API 29 起。硬件能力按实际捕获、codec 和渲染后端探测。
+支持 Windows 11 x86_64、Linux x86_64 Wayland、macOS 26 Apple Silicon、iOS / iPadOS 26 ARM64，以及 Android 15（API 35）及以上的 ARM64 设备。硬件能力按实际捕获、codec 和渲染后端探测。
 
 RustDesk 来源许可证见 [LICENCE](LICENCE)，管理库许可证见 [LICENSE-APACHE](crates/management/LICENSE-APACHE)。应用和依赖的原始修订见 [源码来源](docs/development/source-provenance.md)。
