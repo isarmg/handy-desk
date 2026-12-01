@@ -58,6 +58,11 @@ foreach ($exe in $executables) {
             Where-Object { $_ -match '^[a-z0-9_.-]{1,128}\.dll$' } | Sort-Object -Unique)
         if ($LASTEXITCODE -eq 0 -and $imports.Count -gt 0) {
             Write-Output "PE imports for $($exe.Name): $($imports -join ', ')"
+            if ($imports -contains 'vertdll.dll') {
+                $enclaveImports = @(& $dumpbin /NOLOGO /IMPORTS:vertdll.dll $exe.FullName 2>$null |
+                    ForEach-Object { if ($_ -match '^\s+[0-9a-f]+\s+([a-z_][a-z0-9_]+)\s*$') { $Matches[1] } })
+                Write-Output "vertdll.dll symbols for $($exe.Name): $($enclaveImports -join ', ')"
+            }
         } else {
             Write-Output "No PE imports reported for $($exe.Name)."
         }

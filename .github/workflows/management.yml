@@ -64,7 +64,9 @@ jobs:
           components: rustfmt,clippy
       - name: Select pinned libsodium with the release CRT
         if: runner.os == 'Windows'
-        run: ./.github/scripts/select-windows-libsodium.ps1
+        run: |
+          ./.github/scripts/select-windows-libsodium.ps1
+          'CARGO_BUILD_TARGET=x86_64-pc-windows-msvc' | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test the Windows virtual display protocol
         if: runner.os == 'Windows'
         run: cargo test --locked -p base --lib --target x86_64-pc-windows-msvc session_protocol::virtual_display::tests::virtual_configuration_preserves_precision_and_rejects_driver_overflows -- --exact
@@ -77,7 +79,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         shell: pwsh
-        run: .\.github\scripts\windows-test-diagnostics.ps1 -DebugDir target\debug -Package session-transport
+        run: .\.github\scripts\windows-test-diagnostics.ps1 -DebugDir target\x86_64-pc-windows-msvc\debug -Package session-transport
       - name: Print test names after a Windows failure
         if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.management-tests.conclusion == 'failure' }}
         timeout-minutes: 5
