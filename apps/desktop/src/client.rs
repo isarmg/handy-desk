@@ -840,12 +840,17 @@ impl Render for ManagementPanel {
             .as_ref()
             .map(|status| status.peers.as_slice())
             .unwrap_or_default();
-        let correct_role = self.status.as_ref().is_some_and(|status| {
-            matches!(
-                (&status.role, self.host),
-                (Some(InstanceRole::Controlled), true) | (Some(InstanceRole::Controller), false)
-            )
-        });
+        let role_matches = self
+            .status
+            .as_ref()
+            .and_then(|status| status.role)
+            .map(|role| {
+                matches!(
+                    (role, self.host),
+                    (InstanceRole::Controlled, true) | (InstanceRole::Controller, false)
+                )
+            });
+        let correct_role = role_matches == Some(true);
         let current_peers = self.status_error.is_none()
             && self
                 .status
@@ -899,21 +904,13 @@ impl Render for ManagementPanel {
                         ),
                 )
             })
-            .when(
-                configured
-                    && self
-                        .status
-                        .as_ref()
-                        .is_some_and(|status| status.role.is_some())
-                    && !correct_role,
-                |root| {
-                    root.child(
-                        ui::card(palette)
-                            .text_color(rgb(palette.danger))
-                            .child("当前设备的角色与登录方式不匹配。请退出后重新登录。"),
-                    )
-                },
-            )
+            .when(configured && role_matches == Some(false), |root| {
+                root.child(
+                    ui::card(palette)
+                        .text_color(rgb(palette.danger))
+                        .child("当前设备的角色与登录方式不匹配。请退出后重新登录。"),
+                )
+            })
             .when(
                 configured && !self.video_state.has_session && self.show_login,
                 |root| {
@@ -985,18 +982,8 @@ impl Render for ManagementPanel {
                     ),
             )
             .when(peers.is_empty(), |root| {
-                let (title, description) = if !configured {
-                    ("登录后查看设备", "获准连接的设备会显示在这里。")
-                } else if !correct_role {
-                    ("需要检查设备角色", "请确认当前设备以正确的角色登录。")
-                } else if !current_peers {
-                    ("等待设备状态同步", "连接管理端后即可获取最新授权列表。")
-                } else {
-                    (
-                        "暂无授权设备",
-                        "同账号在线设备及其他账号共享的设备会显示在这里。",
-                    )
-                };
+                let (title, description) =
+                    empty_device_list_message(configured, role_matches, current_peers);
                 root.child(
                     ui::card(palette)
                         .items_center()
@@ -1829,6 +1816,25 @@ fn management_actions_enabled(initialized: bool, action_pending: bool) -> bool {
     initialized && !action_pending
 }
 
+fn empty_device_list_message(
+    configured: bool,
+    role_matches: Option<bool>,
+    current_peers: bool,
+) -> (&'static str, &'static str) {
+    if !configured {
+        ("登录后查看设备", "获准连接的设备会显示在这里。")
+    } else if role_matches == Some(false) {
+        ("需要检查设备角色", "请确认当前设备以正确的角色登录。")
+    } else if !current_peers {
+        ("等待设备状态同步", "连接管理端后即可获取最新授权列表。")
+    } else {
+        (
+            "暂无授权设备",
+            "同账号在线设备及其他账号共享的设备会显示在这里。",
+        )
+    }
+}
+
 fn management_status(configured: bool, phase: &str) -> &'static str {
     if !configured {
         return "尚未登录";
@@ -1930,6 +1936,21 @@ mod tests {
         assert!(management_actions_enabled(true, false));
         assert!(!management_actions_enabled(true, true));
         assert!(!management_actions_enabled(false, false));
+    }
+
+    #[test]
+    fn fresh_login_waits_for_role_before_reporting_a_mismatch() {
+        for (configured, role_matches, current_peers, title) in [
+            (false, None, false, "登录后查看设备"),
+            (true, None, false, "等待设备状态同步"),
+            (true, Some(false), true, "需要检查设备角色"),
+            (true, Some(true), true, "暂无授权设备"),
+        ] {
+            assert_eq!(
+                super::empty_device_list_message(configured, role_matches, current_peers).0,
+                title,
+            );
+        }
     }
 
     #[test]
