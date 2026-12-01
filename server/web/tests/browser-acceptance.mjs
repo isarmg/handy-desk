@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { stat } from 'node:fs/promises';
 import { chromium, expect, firefox } from '@playwright/test';
 import { preview } from 'vite';
 
@@ -225,6 +226,9 @@ async function adminScenario(page, url) {
   await expect(loginCard).toBeVisible();
   assert.equal(session, null);
 }
+
+const font = await stat(new URL('../dist/fonts/MapleMonoWeb-Regular.woff2', import.meta.url));
+assert.ok(font.size <= 64 * 1024, 'Maple Web font must be at most 64 KiB');
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
 try {

@@ -71,9 +71,13 @@ pub fn initialize(host: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn initialize_viewer() -> Result<(), String> {
+pub async fn initialize_viewer() -> Result<(), String> {
     prepare(false, false)?;
     initialize_logger("gpui-viewer");
+    #[cfg(all(target_os = "linux", feature = "hwcodec"))]
+    if let Err(error) = crate::ipc::load_controller_hwcodec_config().await {
+        hbb_common::log::debug!("Hardware codec config unavailable in viewer: {error}");
+    }
     Ok(())
 }
 

@@ -64,14 +64,55 @@ impl DecodeOutput {
         }
     }
 
+    fn copy_frame(&mut self, source: DecodedPlanes<'_>, key: bool) -> Result<(), i32> {
+        let format = source.format;
+        let planes = [Some(source.y), Some(source.u), source.v];
+        let mut frame = self.reusable.pop().unwrap_or_else(|| DecodeFrame {
+            pixfmt: format,
+            width: source.width as i32,
+            height: source.height as i32,
+            data: Vec::new(),
+            linesize: Vec::new(),
+            key,
+        });
+        frame.pixfmt = format;
+        frame.width = source.width as i32;
+        frame.height = source.height as i32;
+        frame.key = key;
+        frame
+            .data
+            .resize_with(planes.iter().flatten().count(), Vec::new);
+        frame.linesize.clear();
+
+        for (plane, data) in planes.into_iter().flatten().zip(&mut frame.data) {
+            frame.linesize.push(plane.copy_with_stride(data)?);
+        }
+
+        self.frames.push(frame);
+        Ok(())
+    }
+}
+
+/// Visible YUV planes borrowed only for the duration of a decoder callback.
+pub struct DecodedPlanes<'a> {
+    format: AVPixelFormat,
+    pub width: usize,
+    pub height: usize,
+    pub y: DecodedPlane<'a>,
+    pub u: DecodedPlane<'a>,
+    /// Absent when `u` already contains interleaved NV12 chroma.
+    pub v: Option<DecodedPlane<'a>>,
+}
+
+impl<'a> DecodedPlanes<'a> {
     // The source must be a live FFmpeg video frame with referenced planes.
-    unsafe fn copy_frame(&mut self, source: &native::AVFrame, key: bool) -> Result<(), i32> {
-        let (format, planes) = match source.format {
+    unsafe fn from_frame(source: &'a native::AVFrame) -> Result<Self, i32> {
+        let format = match source.format {
             format if format == AVPixelFormat::AV_PIX_FMT_YUV420P as i32 => {
-                (AVPixelFormat::AV_PIX_FMT_YUV420P, 3)
+                AVPixelFormat::AV_PIX_FMT_YUV420P
             }
             format if format == AVPixelFormat::AV_PIX_FMT_NV12 as i32 => {
-                (AVPixelFormat::AV_PIX_FMT_NV12, 2)
+                AVPixelFormat::AV_PIX_FMT_NV12
             }
             format => {
                 log::trace!("Unsupported decoded pixel format {format}");
@@ -84,82 +125,102 @@ impl DecodeOutput {
             return Err(DECODE_ERROR);
         }
 
-        let mut frame = self.reusable.pop().unwrap_or_else(|| DecodeFrame {
-            pixfmt: format,
-            width: source.width,
-            height: source.height,
-            data: Vec::new(),
-            linesize: Vec::new(),
-            key,
-        });
-        frame.pixfmt = format;
-        frame.width = source.width;
-        frame.height = source.height;
-        frame.key = key;
-        frame.data.resize_with(planes, Vec::new);
-        frame.linesize.clear();
-
-        for (plane, data) in frame.data.iter_mut().enumerate() {
-            let (bytes, rows) = if plane == 0 {
-                (width, height)
-            } else if format == AVPixelFormat::AV_PIX_FMT_NV12 {
-                (width.div_ceil(2) * 2, height.div_ceil(2))
+        let chroma_width = width.div_ceil(2);
+        let chroma_height = height.div_ceil(2);
+        let (u, v) = unsafe {
+            if format == AVPixelFormat::AV_PIX_FMT_NV12 {
+                (
+                    DecodedPlane::new(source, 1, chroma_width * 2, chroma_height)?,
+                    None,
+                )
             } else {
-                (width.div_ceil(2), height.div_ceil(2))
-            };
-            frame
-                .linesize
-                .push(copy_plane(source, plane, bytes, rows, data)?);
-        }
-
-        self.frames.push(frame);
-        Ok(())
+                (
+                    DecodedPlane::new(source, 1, chroma_width, chroma_height)?,
+                    Some(DecodedPlane::new(source, 2, chroma_width, chroma_height)?),
+                )
+            }
+        };
+        Ok(Self {
+            format,
+            width,
+            height,
+            y: unsafe { DecodedPlane::new(source, 0, width, height)? },
+            u,
+            v,
+        })
     }
 }
 
-unsafe fn copy_plane(
-    frame: &native::AVFrame,
-    plane: usize,
+pub struct DecodedPlane<'a> {
+    frame: &'a native::AVFrame,
+    index: usize,
     row_bytes: usize,
     rows: usize,
-    output: &mut Vec<u8>,
-) -> Result<i32, i32> {
-    let src = frame.data[plane];
-    let step = frame.linesize[plane];
-    let stride = step.checked_abs().ok_or(DECODE_ERROR)? as usize;
-    let buffer = unsafe { native::av_frame_get_plane_buffer(frame, plane as i32).as_ref() }
-        .ok_or(DECODE_ERROR)?;
-    if src.is_null() || buffer.data.is_null() || stride < row_bytes {
-        return Err(DECODE_ERROR);
+    stride: usize,
+}
+
+impl<'a> DecodedPlane<'a> {
+    unsafe fn new(
+        frame: &'a native::AVFrame,
+        index: usize,
+        row_bytes: usize,
+        rows: usize,
+    ) -> Result<Self, i32> {
+        let src = frame.data[index];
+        let step = frame.linesize[index];
+        let stride = step.checked_abs().ok_or(DECODE_ERROR)? as usize;
+        let buffer = unsafe { native::av_frame_get_plane_buffer(frame, index as i32).as_ref() }
+            .ok_or(DECODE_ERROR)?;
+        if src.is_null() || buffer.data.is_null() || stride < row_bytes {
+            return Err(DECODE_ERROR);
+        }
+
+        let offset = (src as usize)
+            .checked_sub(buffer.data as usize)
+            .ok_or(DECODE_ERROR)?;
+        let span = (rows - 1).checked_mul(stride).ok_or(DECODE_ERROR)?;
+        let last_row = if step < 0 {
+            offset.checked_sub(span).ok_or(DECODE_ERROR)?;
+            offset
+        } else {
+            offset.checked_add(span).ok_or(DECODE_ERROR)?
+        };
+        if span > isize::MAX as usize
+            || last_row.checked_add(row_bytes).ok_or(DECODE_ERROR)? > buffer.size
+        {
+            return Err(DECODE_ERROR);
+        }
+        Ok(Self {
+            frame,
+            index,
+            row_bytes,
+            rows,
+            stride,
+        })
     }
 
-    let offset = (src as usize)
-        .checked_sub(buffer.data as usize)
-        .ok_or(DECODE_ERROR)?;
-    let span = (rows - 1).checked_mul(stride).ok_or(DECODE_ERROR)?;
-    let last_row = if step < 0 {
-        offset.checked_sub(span).ok_or(DECODE_ERROR)?;
-        offset
-    } else {
-        offset.checked_add(span).ok_or(DECODE_ERROR)?
-    };
-    if last_row.checked_add(row_bytes).ok_or(DECODE_ERROR)? > buffer.size {
-        return Err(DECODE_ERROR);
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = &'a [u8]> {
+        let src = self.frame.data[self.index];
+        let step = self.frame.linesize[self.index] as isize;
+        let row_bytes = self.row_bytes;
+        // FFmpeg may leave stride padding uninitialized. Borrow only the visible rows.
+        (0..self.rows).map(move |row| unsafe {
+            slice::from_raw_parts(src.offset(row as isize * step), row_bytes)
+        })
     }
 
-    let length = rows.checked_mul(stride).ok_or(DECODE_ERROR)?;
-    output
-        .try_reserve(length.saturating_sub(output.len()))
-        .map_err(|_| DECODE_ERROR)?;
-    output.resize(length, 0);
-    for (row, destination) in output.chunks_exact_mut(stride).enumerate() {
-        // Only visible bytes are initialized by the decoder. Keep the negotiated stride in Rust.
-        let source =
-            unsafe { slice::from_raw_parts(src.offset(row as isize * step as isize), row_bytes) };
-        destination[..row_bytes].copy_from_slice(source);
-        destination[row_bytes..].fill(0);
+    fn copy_with_stride(&self, output: &mut Vec<u8>) -> Result<i32, i32> {
+        let length = self.rows.checked_mul(self.stride).ok_or(DECODE_ERROR)?;
+        output
+            .try_reserve(length.saturating_sub(output.len()))
+            .map_err(|_| DECODE_ERROR)?;
+        output.resize(length, 0);
+        for (source, destination) in self.rows().zip(output.chunks_exact_mut(self.stride)) {
+            destination[..self.row_bytes].copy_from_slice(source);
+            destination[self.row_bytes..].fill(0);
+        }
+        Ok(self.stride as i32)
     }
-    Ok(stride as i32)
 }
 
 struct NativeDecoder {
@@ -234,7 +295,11 @@ impl NativeDecoder {
         }
     }
 
-    fn decode(&mut self, input: &[u8], output: &mut DecodeOutput) -> Result<(), i32> {
+    fn decode(
+        &mut self,
+        input: &[u8],
+        mut output: impl FnMut(DecodedPlanes<'_>, bool) -> Result<(), i32>,
+    ) -> Result<(), i32> {
         let size = i32::try_from(input.len()).map_err(|_| DECODE_ERROR)?;
         if size == 0 {
             return Err(DECODE_ERROR);
@@ -245,13 +310,16 @@ impl NativeDecoder {
             check(native::av_new_packet(self.packet, size))?;
             ptr::copy_nonoverlapping(input.as_ptr(), (*self.packet).data, input.len());
         }
-        let sent = self.send(output);
+        let sent = self.send(&mut output);
         unsafe { native::av_packet_unref(self.packet) };
         sent?;
-        self.drain(output).map(|_| ())
+        self.drain(&mut output).map(|_| ())
     }
 
-    fn send(&mut self, output: &mut DecodeOutput) -> Result<(), i32> {
+    fn send(
+        &mut self,
+        output: &mut impl FnMut(DecodedPlanes<'_>, bool) -> Result<(), i32>,
+    ) -> Result<(), i32> {
         let mut result = unsafe { native::avcodec_send_packet(self.codec, self.packet) };
         if result == AGAIN && self.drain(output)? {
             result = unsafe { native::avcodec_send_packet(self.codec, self.packet) };
@@ -259,7 +327,10 @@ impl NativeDecoder {
         check(result)
     }
 
-    fn drain(&mut self, output: &mut DecodeOutput) -> Result<bool, i32> {
+    fn drain(
+        &mut self,
+        output: &mut impl FnMut(DecodedPlanes<'_>, bool) -> Result<(), i32>,
+    ) -> Result<bool, i32> {
         let mut received = false;
         loop {
             let result = unsafe { native::avcodec_receive_frame(self.codec, self.picture) };
@@ -281,7 +352,10 @@ impl NativeDecoder {
                     check(native::av_hwframe_transfer_data(self.transferred, frame, 0))?;
                     &*self.transferred
                 };
-                output.copy_frame(source, frame.flags & native::AV_FRAME_FLAG_KEY as i32 != 0)?;
+                output(
+                    DecodedPlanes::from_frame(source)?,
+                    frame.flags & native::AV_FRAME_FLAG_KEY as i32 != 0,
+                )?;
             }
         }
     }
@@ -336,20 +410,44 @@ impl Decoder {
     }
 
     pub fn decode(&mut self, packet: &[u8]) -> Result<&mut Vec<DecodeFrame>, i32> {
-        self.output.begin_packet();
-        let context = self.native.codec.cast();
-        if self.native.hevc {
+        let output = &mut self.output;
+        output.begin_packet();
+        Self::decode_each(&mut self.native, &self.ctx.name, packet, |frame, key| {
+            output.copy_frame(frame, key)
+        })?;
+        Ok(&mut output.frames)
+    }
+
+    /// Visit decoded YUV pixels before FFmpeg reuses the underlying frame.
+    #[cfg(target_os = "linux")]
+    pub fn visit_frames(
+        &mut self,
+        packet: &[u8],
+        mut consume: impl FnMut(DecodedPlanes<'_>) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        Self::decode_each(&mut self.native, &self.ctx.name, packet, |frame, _| {
+            consume(frame)
+        })
+    }
+
+    fn decode_each(
+        native: &mut NativeDecoder,
+        name: &str,
+        packet: &[u8],
+        output: impl FnMut(DecodedPlanes<'_>, bool) -> Result<(), i32>,
+    ) -> Result<(), i32> {
+        let context = native.codec.cast();
+        if native.hevc {
             hwcodec_watch_hevc_references(context);
         }
-        let result = self.native.decode(packet, &mut self.output);
-        if self.native.hevc && hwcodec_take_hevc_reference_error(context) {
+        let result = native.decode(packet, output);
+        if native.hevc && hwcodec_take_hevc_reference_error(context) {
             return Err(HwcodecErrno::HWCODEC_ERR_HEVC_COULD_NOT_FIND_POC as i32);
         }
         result.map_err(|error| {
-            log::trace!("{} decode failed: {error}", self.ctx.name);
+            log::trace!("{name} decode failed: {error}");
             DECODE_ERROR
-        })?;
-        Ok(&mut self.output.frames)
+        })
     }
 
     pub fn available_decoders() -> Vec<CodecInfo> {
@@ -550,7 +648,7 @@ mod decode_output_tests {
                 let stride = frame.linesize[plane] as usize;
                 ptr::write_bytes(frame.data[plane], value + (plane != 0) as u8, stride * rows);
             }
-            let result = output.copy_frame(frame, false);
+            let result = output.copy_frame(DecodedPlanes::from_frame(frame).unwrap(), false);
             native::av_frame_free(&mut raw);
             result.unwrap();
         }
@@ -573,6 +671,34 @@ mod decode_output_tests {
                 assert!(row[..32].iter().all(|value| *value == 20 + index as u8));
                 assert!(row[32..].iter().all(|value| *value == 0));
             }
+        }
+    }
+
+    #[test]
+    fn borrowed_planes_support_negative_stride_and_reject_out_of_bounds_rows() {
+        unsafe {
+            let mut raw = native::av_frame_alloc();
+            let frame = raw.as_mut().expect("test frame");
+            frame.format = AVPixelFormat::AV_PIX_FMT_NV12 as i32;
+            frame.width = 3;
+            frame.height = 3;
+            assert_eq!(native::av_frame_get_buffer(raw, 64), 0);
+
+            let first_row = frame.data[0];
+            let stride = frame.linesize[0];
+            for row in 0..3 {
+                ptr::write_bytes(first_row.add(row * stride as usize), row as u8 + 1, 3);
+            }
+            frame.linesize[0] = -stride;
+            assert!(DecodedPlanes::from_frame(frame).is_err());
+
+            frame.data[0] = first_row.add(2 * stride as usize);
+            let decoded = DecodedPlanes::from_frame(frame).unwrap();
+            assert_eq!(
+                decoded.y.rows().collect::<Vec<_>>(),
+                [&[3; 3], &[2; 3], &[1; 3]]
+            );
+            native::av_frame_free(&mut raw);
         }
     }
 

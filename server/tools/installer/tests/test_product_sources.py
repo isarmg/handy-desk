@@ -175,7 +175,7 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
             record_outputs()
             self.assertEqual(frontend_receipt.generate(source, stage, metadata, binary), [])
 
-            names = ('MapleMonoFull-Regular.woff2', 'OFL.txt', 'provenance.json')
+            names = (frontend_receipt.MAPLE_FONT, 'OFL.txt', 'provenance.json')
             for name in names:
                 contents = (fonts / name).read_bytes()
                 (public / name).write_bytes(contents)
@@ -201,7 +201,7 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
                                          revision, 'x86_64-unknown-linux-gnu', build_input_root=source)
             self.assertIn(component['ref'], {item['bom-ref'] for item in json.loads(sbom.read_text())['components']})
 
-            (dist / 'fonts' / 'MapleMonoFull-Regular.woff2').write_bytes(b'replaced font')
+            (dist / 'fonts' / frontend_receipt.MAPLE_FONT).write_bytes(b'replaced font')
             record_outputs()
             with self.assertRaisesRegex(ValueError, 'differs from the reviewed font source'):
                 frontend_receipt.generate(source, stage, metadata, binary)
@@ -217,6 +217,7 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
             ('app.js', {'rust': {}}, 'Rust runtime receipt has no actual WASM output'),
             ('app.wasm', {}, 'compiled WASM has no actual Rust runtime graph receipt'),
             ('inter.woff2', {}, 'outside the reviewed Maple Regular asset'),
+            ('fonts/MapleMonoFull-Regular.woff2', {}, 'outside the reviewed Maple Regular asset'),
             ('fonts/MapleMonoFull-Bold.woff2', {}, 'outside the reviewed Maple Regular asset'),
         ):
             with self.subTest(asset=asset, extra=extra), tempfile.TemporaryDirectory() as temporary:

@@ -1,5 +1,6 @@
 use super::{
     moonlight_session, parse_direct_address, Handler, Mailbox, SessionEvent, SessionHandle,
+    TargetFps,
 };
 use crate::{
     client::io_loop::{ManagedConnection, Remote},
@@ -12,7 +13,7 @@ use crate::{
 use device_management::protocol::HostAddress;
 use hbb_common::{anyhow::anyhow, rendezvous_proto::ConnType, stream::Stream, tokio, ResultType};
 use std::{
-    num::NonZeroU16,
+    num::{NonZeroU16, NonZeroU32},
     sync::{atomic::Ordering, Arc, RwLock},
     time::Duration,
 };
@@ -24,23 +25,50 @@ enum Backend {
         launch: PreparedStream,
         keepalive: Stream,
         permit: SessionPermit,
-        mode: VideoMode,
+        profile: StreamProfile,
     },
 }
 
+/// A startup quality preset for Sunshine sessions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StreamProfile {
+    #[default]
+    Standard,
+    LowBandwidth,
+}
+
+impl StreamProfile {
+    fn target_fps(self) -> TargetFps {
+        match self {
+            Self::Standard => TargetFps::FPS_60,
+            Self::LowBandwidth => TargetFps::FPS_30,
+        }
+    }
+
+    pub(super) fn video_mode(self) -> VideoMode {
+        VideoMode {
+            width: NonZeroU16::new(1280).expect("invariant: preset width is positive"),
+            height: NonZeroU16::new(720).expect("invariant: preset height is positive"),
+            fps: NonZeroU16::new(self.target_fps().value() as u16)
+                .expect("invariant: preset FPS is positive"),
+        }
+    }
+
+    pub(super) fn bitrate_kbps(self) -> NonZeroU32 {
+        NonZeroU32::new(match self {
+            Self::Standard => 6_000,
+            Self::LowBandwidth => 2_500,
+        })
+        .expect("invariant: preset bitrate is positive")
+    }
+}
+
 pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, false, false, None).await
+    connect_viewer(device_id, None, None, StreamProfile::Standard).await
 }
 
 pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<SessionHandle> {
-    connect_mode(
-        device_id,
-        Some(parse_direct_address(endpoint)?),
-        false,
-        false,
-        None,
-    )
-    .await
+    connect_viewer(device_id, Some(endpoint), None, StreamProfile::Standard).await
 }
 
 pub async fn remote_outputs(device_id: &str, endpoint: Option<&str>) -> ResultType<Vec<String>> {
@@ -54,8 +82,18 @@ pub async fn connect_output(
     endpoint: Option<&str>,
     output: &str,
 ) -> ResultType<SessionHandle> {
+    connect_viewer(device_id, endpoint, Some(output), StreamProfile::Standard).await
+}
+
+/// Open an authorized session using the selected startup quality for Sunshine.
+pub async fn connect_viewer(
+    device_id: &str,
+    endpoint: Option<&str>,
+    output: Option<&str>,
+    profile: StreamProfile,
+) -> ResultType<SessionHandle> {
     let address = endpoint.map(parse_direct_address).transpose()?;
-    connect_mode(device_id, address, false, false, Some(output)).await
+    connect_mode(device_id, address, false, false, output, profile).await
 }
 
 #[cfg(all(
@@ -63,7 +101,7 @@ pub async fn connect_output(
     feature = "gpui-mobile-session"
 ))]
 pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, false, None).await
+    connect_mode(device_id, None, true, false, None, StreamProfile::Standard).await
 }
 
 #[cfg(all(
@@ -71,7 +109,7 @@ pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
     feature = "gpui-mobile-session"
 ))]
 pub async fn connect_interactive(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, true, None).await
+    connect_mode(device_id, None, true, true, None, StreamProfile::Standard).await
 }
 
 #[cfg(all(
@@ -89,6 +127,7 @@ pub async fn connect_direct_mobile(
         interactive,
         interactive,
         None,
+        StreamProfile::Standard,
     )
     .await
 }
@@ -99,13 +138,9 @@ async fn connect_mode(
     touch_enabled: bool,
     keyboard_enabled: bool,
     output: Option<&str>,
+    profile: StreamProfile,
 ) -> ResultType<SessionHandle> {
     let device_id = uuid::Uuid::parse_str(device_id)?;
-    let mode = VideoMode {
-        width: NonZeroU16::new(1280).expect("invariant: default width is positive"),
-        height: NonZeroU16::new(720).expect("invariant: default height is positive"),
-        fps: NonZeroU16::new(60).expect("invariant: default FPS is positive"),
-    };
     let open = |target| async move {
         let backend = match target {
             ManagedTarget::OneKvm {
@@ -121,7 +156,7 @@ async fn connect_mode(
                 launch,
                 keepalive,
                 permit,
-                mode,
+                profile,
             },
         };
         let sunshine = matches!(backend, Backend::Sunshine { .. });
@@ -136,7 +171,14 @@ async fn connect_mode(
         }
         Ok(handle)
     };
-    transport::open_sunshine_target(device_id, direct_address, mode, output, open).await
+    transport::open_sunshine_target(
+        device_id,
+        direct_address,
+        profile.video_mode(),
+        output,
+        open,
+    )
+    .await
 }
 
 async fn wait_for_video(
@@ -187,7 +229,10 @@ fn start_session(
     _keyboard_enabled: bool,
 ) -> (SessionHandle, tokio::task::JoinHandle<()>) {
     let handler = Handler(Arc::new(Mailbox {
-        moonlight: matches!(backend, Backend::Sunshine { .. }),
+        moonlight: match &backend {
+            Backend::Sunshine { profile, .. } => Some(profile.target_fps()),
+            Backend::OneKvm(_) => None,
+        },
         ..Default::default()
     }));
     handler.0.virtual_requests.lock().unwrap().runtime = Some(tokio::runtime::Handle::current());
@@ -247,10 +292,11 @@ fn start_session(
                 launch,
                 keepalive,
                 permit,
-                mode,
+                profile,
             } => {
                 if let Err(error) =
-                    moonlight_session::run(running, receiver, launch, keepalive, permit, mode).await
+                    moonlight_session::run(running, receiver, launch, keepalive, permit, profile)
+                        .await
                 {
                     if !handler.0.closed.load(Ordering::Acquire) {
                         handler.event(SessionEvent::Error(format!("{error:#}")));
@@ -282,6 +328,22 @@ fn finish_session(mailbox: &Mailbox) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sunshine_presets_set_the_launch_format_and_requested_bitrate() {
+        assert_eq!(StreamProfile::default(), StreamProfile::Standard);
+        for (profile, expected_fps, expected_bitrate) in [
+            (StreamProfile::Standard, 60, 6_000),
+            (StreamProfile::LowBandwidth, 30, 2_500),
+        ] {
+            let mode = profile.video_mode();
+            assert_eq!(
+                (mode.width.get(), mode.height.get(), mode.fps.get()),
+                (1280, 720, expected_fps)
+            );
+            assert_eq!(profile.bitrate_kbps().get(), expected_bitrate);
+        }
+    }
 
     #[tokio::test]
     async fn worker_close_wakes_the_ui_with_the_disconnect_event() {

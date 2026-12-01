@@ -1557,23 +1557,32 @@ pub async fn notify_server_to_check_hwcodec() -> ResultType<()> {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn get_hwcodec_config_from_server() -> ResultType<()> {
+    load_hwcodec_config(|_| Ok(())).await
+}
+
+#[cfg(all(target_os = "linux", feature = "gpui-session", feature = "hwcodec"))]
+pub(crate) async fn load_controller_hwcodec_config() -> ResultType<()> {
+    load_hwcodec_config(verify_managed_owner).await
+}
+
+#[cfg(all(feature = "hwcodec", not(any(target_os = "android", target_os = "ios"))))]
+async fn load_hwcodec_config(
+    verify: impl FnOnce(&ConnectionTmpl<ConnClient>) -> ResultType<()>,
+) -> ResultType<()> {
     if !scrap::codec::enable_hwcodec_option() || scrap::hwcodec::HwCodecConfig::already_set() {
         return Ok(());
     }
     let mut c = connect(50, "").await?;
-    c.send(&Data::HwCodecConfig(None)).await?;
-    if let Some(Data::HwCodecConfig(v)) = c.next_timeout(50).await? {
-        match v {
-            Some(v) => {
-                scrap::hwcodec::HwCodecConfig::set(v);
-                return Ok(());
-            }
-            None => {
-                bail!("hwcodec config is none");
-            }
+    verify(&c)?;
+    timeout(50, c.send(&Data::HwCodecConfig(None))).await??;
+    match c.next_timeout(50).await? {
+        Some(Data::HwCodecConfig(Some(config))) => {
+            scrap::hwcodec::HwCodecConfig::set(config);
+            Ok(())
         }
+        Some(Data::HwCodecConfig(None)) => bail!("hwcodec config is none"),
+        _ => bail!("failed to get hwcodec config"),
     }
-    bail!("failed to get hwcodec config");
 }
 
 #[cfg(feature = "hwcodec")]

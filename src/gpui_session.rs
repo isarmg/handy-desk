@@ -9,7 +9,9 @@ use hbb_common::{bail, rendezvous_proto::ConnType, tokio, ResultType};
 #[cfg(all(target_os = "android", feature = "mediacodec"))]
 pub use scrap::{android::initialize_android_decoders, mediacodec::VideoSurface};
 mod connection;
-pub use connection::{connect, connect_direct, connect_output, remote_outputs};
+pub use connection::{
+    connect, connect_direct, connect_output, connect_viewer, remote_outputs, StreamProfile,
+};
 #[cfg(all(
     any(target_os = "ios", target_os = "android"),
     feature = "gpui-mobile-session"
@@ -312,7 +314,7 @@ pub enum SessionEvent {
 }
 
 struct Mailbox {
-    moonlight: bool,
+    moonlight: Option<TargetFps>,
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     platform: RwLock<String>,
     frame: ArrayQueue<Frame>,
@@ -334,7 +336,7 @@ struct Mailbox {
 impl Default for Mailbox {
     fn default() -> Self {
         Self {
-            moonlight: false,
+            moonlight: None,
             #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
             platform: RwLock::new(String::new()),
             // Hardware decoder output can arrive in pairs between two UI vsyncs.
@@ -442,7 +444,7 @@ impl SessionHandle {
         use crate::client::Interface as _;
 
         let mailbox = &self.session.ui_handler.0;
-        if mailbox.moonlight {
+        if mailbox.moonlight.is_some() {
             return;
         }
         let (previous, active_display) = {
@@ -554,19 +556,19 @@ impl SessionHandle {
             && !mailbox.closed.load(Ordering::Acquire)
             && mailbox.keyboard.load(Ordering::Acquire)
             && mailbox.monitors.read().unwrap().pending.is_none()
-            && (mailbox.moonlight || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows" | "Linux"))
+            && (mailbox.moonlight.is_some() || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows" | "Linux"))
     }
 
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     pub fn native_unicode_supported(&self) -> bool {
         let mailbox = &self.session.ui_handler.0;
-        mailbox.moonlight || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows")
+        mailbox.moonlight.is_some() || matches!(mailbox.platform.read().unwrap().as_str(), "Mac OS" | "Windows")
     }
 
     #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
     pub fn common_shortcuts_supported(&self) -> bool {
         self.keyboard_input_allowed()
-            && (self.session.ui_handler.0.moonlight || matches!(self.session.ui_handler.0.platform.read().unwrap().as_str(), "Windows" | "Linux"))
+            && (self.session.ui_handler.0.moonlight.is_some() || matches!(self.session.ui_handler.0.platform.read().unwrap().as_str(), "Windows" | "Linux"))
     }
 
     pub fn send_input(&self, input: InputCommand) -> ResultType<()> {
@@ -577,7 +579,7 @@ impl SessionHandle {
             let platform = mailbox.platform.read().unwrap();
             if !mobile_pointer_permitted(config.mobile_touch_enabled, &input)
                 && !mobile_keyboard_permitted(config.mobile_keyboard_enabled,
-                    if mailbox.moonlight { "Moonlight" } else { &platform }, &input) {
+                    if mailbox.moonlight.is_some() { "Moonlight" } else { &platform }, &input) {
                 bail!("Mobile input capability or target text support does not permit this command");
             }
         }
@@ -661,11 +663,7 @@ impl SessionHandle {
     }
     /// The startup target of a fixed-mode backend, not a measured playback rate.
     pub fn fixed_target_fps(&self) -> Option<TargetFps> {
-        self.session
-            .ui_handler
-            .0
-            .moonlight
-            .then_some(TargetFps::FPS_60)
+        self.session.ui_handler.0.moonlight
     }
 
     pub fn set_target_fps(&self, target: TargetFps) -> ResultType<()> {
@@ -675,7 +673,7 @@ impl SessionHandle {
         }
         if let Some(fixed) = self.fixed_target_fps() {
             if target != fixed {
-                bail!("This stream runs at 60 FPS");
+                bail!("This stream runs at {} FPS", fixed.value());
             }
             return Ok(());
         }
@@ -1781,31 +1779,36 @@ mod tests {
     }
     #[test]
     fn fixed_moonlight_target_does_not_enqueue_a_live_fps_request() {
-        let handle = SessionHandle {
-            session: Session {
-                ui_handler: Handler(Arc::new(Mailbox {
-                    moonlight: true,
+        for (fixed, different) in [
+            (TargetFps::FPS_60, TargetFps::FPS_30),
+            (TargetFps::FPS_30, TargetFps::FPS_60),
+        ] {
+            let handle = SessionHandle {
+                session: Session {
+                    ui_handler: Handler(Arc::new(Mailbox {
+                        moonlight: Some(fixed),
+                        ..Default::default()
+                    })),
                     ..Default::default()
-                })),
-                ..Default::default()
-            },
-        };
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        *handle.session.sender.write().unwrap() = Some(sender);
-        handle
-            .session
-            .ui_handler
-            .0
-            .connected
-            .store(true, Ordering::Release);
+                },
+            };
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            *handle.session.sender.write().unwrap() = Some(sender);
+            handle
+                .session
+                .ui_handler
+                .0
+                .connected
+                .store(true, Ordering::Release);
 
-        assert_eq!(handle.fixed_target_fps(), Some(TargetFps::FPS_60));
-        assert!(handle.set_target_fps(TargetFps::FPS_30).is_err());
-        handle.set_target_fps(TargetFps::FPS_60).unwrap();
-        assert!(matches!(
-            receiver.try_recv(),
-            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-        ));
+            assert_eq!(handle.fixed_target_fps(), Some(fixed));
+            assert!(handle.set_target_fps(different).is_err());
+            handle.set_target_fps(fixed).unwrap();
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ));
+        }
     }
     #[test]
     fn target_fps_requires_connected_session_and_sends_only_requested_option() {

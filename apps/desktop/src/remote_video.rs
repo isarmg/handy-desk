@@ -3,7 +3,7 @@ pub use media_controls::MediaRequest;
 
 use native_ui::remote_image;
 
-use crate::{input, presentation::VideoPresentation};
+use crate::{input, options::ViewerOptions, presentation::VideoPresentation};
 use base::message_proto::Message;
 use gpui::{
     App, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, FocusHandle, Focusable,
@@ -13,7 +13,7 @@ use gpui::{
 };
 use librustdesk::gpui_session::{
     self, CursorShape, CursorSnapshot, InputCommand, MediaControls, Monitor, SessionEvent,
-    SessionHandle, SessionQuality, TargetFps,
+    SessionHandle, SessionQuality, StreamProfile, TargetFps,
 };
 use std::{
     cell::Cell,
@@ -189,15 +189,8 @@ impl RemoteVideo {
         cx.emit(self.state());
     }
 
-    pub fn connect(
-        &mut self,
-        device_id: String,
-        endpoint: Option<String>,
-        output: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_connect(device_id, endpoint, output);
+    pub fn connect(&mut self, viewer: ViewerOptions, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_connect(viewer);
         self.focus.focus(window, cx);
         self.publish(cx);
         cx.notify();
@@ -232,12 +225,7 @@ impl RemoteVideo {
         cx.notify();
     }
 
-    fn start_connect(
-        &mut self,
-        device_id: String,
-        endpoint: Option<String>,
-        output: Option<String>,
-    ) {
+    fn start_connect(&mut self, viewer: ViewerOptions) {
         if self.connection_task.is_some() || self.session.is_some() {
             return;
         }
@@ -247,14 +235,19 @@ impl RemoteVideo {
         self.notice = "正在验证授权并连接…".into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
+        let profile = if viewer.low_bandwidth {
+            StreamProfile::LowBandwidth
+        } else {
+            StreamProfile::Standard
+        };
         self.connection_task = Some(self.runtime.spawn(async move {
-            let result = match (output.as_deref(), endpoint.as_deref()) {
-                (Some(output), endpoint) => {
-                    gpui_session::connect_output(&device_id, endpoint, output).await
-                }
-                (None, Some(endpoint)) => gpui_session::connect_direct(&device_id, endpoint).await,
-                (None, None) => gpui_session::connect(&device_id).await,
-            }
+            let result = gpui_session::connect_viewer(
+                &viewer.device_id.to_string(),
+                viewer.endpoint.as_deref(),
+                viewer.output.as_deref(),
+                profile,
+            )
+            .await
             .map_err(|error| error.to_string());
             if let Err(error) = sender.send(Reply::Connect(generation, result))
                 && let Reply::Connect(_, Ok(session)) = error.0

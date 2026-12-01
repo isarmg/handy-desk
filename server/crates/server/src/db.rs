@@ -327,11 +327,18 @@ async fn retire_operations_for_invalidation(
 ) -> AppResult<()> {
     // Credential invalidation fences delivery in the same write transaction that clears the
     // old credential. Pending work did not run; running work needs review.
+    let (start, end) = crate::operations::device_namespace_range(device_id);
+    // Each branch uses its own partial index and includes earlier installations.
     let operations: Vec<(String, String)> = sqlx::query_as(
         "SELECT operation_id,state FROM _common_operations \
-         WHERE target_key=? AND state IN ('pending','running') ORDER BY operation_id",
+         WHERE target_key=?1 AND namespace>=?2 AND namespace<?3 AND state='pending' \
+         UNION ALL SELECT operation_id,state FROM _common_operations \
+         WHERE target_key=?1 AND namespace>=?2 AND namespace<?3 AND state='running' \
+           AND state IN ('running','unknown') ORDER BY operation_id",
     )
     .bind(device_id)
+    .bind(start)
+    .bind(end)
     .fetch_all(&mut **tx)
     .await?;
     for (operation_id, from) in operations {

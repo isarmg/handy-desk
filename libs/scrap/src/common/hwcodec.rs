@@ -425,6 +425,32 @@ impl HwRamDecoder {
             Err(e) => Err(anyhow!(e)),
         }
     }
+
+    #[cfg(target_os = "linux")]
+    pub fn decode_nv12(&mut self, data: &[u8], image: &mut ImageRgb) -> ResultType<bool> {
+        if !matches!(image.fmt(), ImageFormat::NV12) {
+            bail!("H.264 output requires an NV12 image");
+        }
+        let mut produced = false;
+        self.decoder
+            .visit_frames(data, |frame| {
+                super::nv12::pack_yuv420_rows(
+                    frame.width,
+                    frame.height,
+                    frame.y.rows(),
+                    frame.u.rows(),
+                    frame.v.as_ref().map(|plane| plane.rows()),
+                    &mut image.raw,
+                )
+                .ok_or(HwcodecErrno::HWCODEC_ERR_COMMON as i32)?;
+                image.w = frame.width;
+                image.h = frame.height;
+                produced = true;
+                Ok(())
+            })
+            .map_err(|error| anyhow!("Failed to decode NV12 frame: {error}"))?;
+        Ok(produced)
+    }
 }
 
 pub struct HwRamDecoderImage<'a> {

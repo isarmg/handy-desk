@@ -15,10 +15,12 @@ use hbb_common::{
     anyhow::{Context, Error},
     bail,
     config::{self, CONNECT_TIMEOUT},
+    futures_util::{stream::FuturesUnordered, StreamExt},
     rendezvous_proto::ConnType,
     stream::Stream,
     tcp::FramedStream,
-    tokio, ResultType,
+    tokio::{self, time::Instant},
+    ResultType,
 };
 #[cfg(feature = "gpui-session")]
 use native_management::session::{is_valid_sunshine_output, MAX_SUNSHINE_OUTPUTS};
@@ -38,6 +40,7 @@ use sunshine_host::{
 };
 
 const SUNSHINE_CONTROL_LIMIT: usize = 32 * 1024;
+const ADDRESS_FALLBACK_DELAY: Duration = Duration::from_millis(250);
 
 #[cfg(feature = "gpui-session")]
 pub(crate) enum ManagedTarget {
@@ -155,10 +158,11 @@ pub(crate) async fn connect(
     Ok((stream, key, "TCP", Some(permit)))
 }
 
+// Check candidates in parallel when needed. Launch a stream only after a candidate has been chosen.
 async fn try_target_addresses<T, F, A>(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
-    setup: F,
+    inspect: F,
 ) -> ResultType<T>
 where
     F: Fn(AuthenticatedTarget) -> A + Clone,
@@ -166,7 +170,7 @@ where
 {
     retry_closed_handshake(|| {
         let direct_address = direct_address.clone();
-        let setup = setup.clone();
+        let inspect = inspect.clone();
         async move {
             let Target { permit, addresses } = serde_json::from_value(
                 rpc(Request::Target {
@@ -177,20 +181,21 @@ where
             )?;
             // A manual address changes the destination while keeping the authorized peer identity.
             let addresses = direct_address.map_or(addresses, |address| vec![address]);
-            let handshake_timeout = CONNECT_TIMEOUT / addresses.len().max(1) as u64;
-            let (_, target) = first_authorized_candidate(addresses, |address| {
-                let connect = hbb_common::timeout(
-                    handshake_timeout,
-                    connect_target(address.to_string(), permit.clone()),
-                );
-                let setup = setup.clone();
+            let deadline = Instant::now() + Duration::from_millis(CONNECT_TIMEOUT);
+            first_authorized_candidate(addresses, |address| {
+                let permit = permit.clone();
+                let inspect = inspect.clone();
                 async move {
-                    let target = connect.await.context("Managed host address timed out")??;
-                    setup(target).await
+                    let target = tokio::time::timeout_at(
+                        deadline,
+                        connect_target(address.to_string(), permit),
+                    )
+                    .await
+                    .context("Managed host address timed out")??;
+                    inspect(target).await
                 }
             })
-            .await?;
-            Ok(target)
+            .await
         }
     })
     .await
@@ -221,24 +226,44 @@ fn handshake_closed(error: &Error) -> bool {
 
 async fn first_authorized_candidate<T, A, F>(
     addresses: impl IntoIterator<Item = A>,
-    mut connect: impl FnMut(&A) -> F,
-) -> ResultType<(A, T)>
+    mut connect: impl FnMut(A) -> F,
+) -> ResultType<T>
 where
     F: Future<Output = ResultType<T>>,
 {
-    let mut last_error = None;
-    for address in addresses {
-        match connect(&address).await {
-            Ok(authorized) => return Ok((address, authorized)),
-            Err(error) => {
-                // A failed fallback must not hide an address awaiting the next policy refresh.
-                if handshake_closed(&error) || !last_error.as_ref().is_some_and(handshake_closed) {
-                    last_error = Some(error);
+    let mut addresses = addresses.into_iter().enumerate();
+    let mut next_address = addresses.next();
+    let mut pending = FuturesUnordered::new();
+    let mut next_attempt = Instant::now();
+    let mut failure = None;
+    while next_address.is_some() || !pending.is_empty() {
+        tokio::select! {
+            biased;
+            Some((index, result)) = pending.next(), if !pending.is_empty() => {
+                let error = match result {
+                    Ok(authorized) => return Ok(authorized),
+                    Err(error) => error,
+                };
+                // Keep EOF retry priority and advertised ordering even when attempts finish out of order.
+                let rank = (handshake_closed(&error), index);
+                if failure.as_ref().is_none_or(|(previous, _)| rank > *previous) {
+                    failure = Some((rank, error));
                 }
+                if pending.is_empty() {
+                    next_attempt = Instant::now();
+                }
+            }
+            _ = tokio::time::sleep_until(next_attempt), if next_address.is_some() => {
+                let (index, address) = next_address.take().expect("invariant: timer requires an address");
+                let attempt = connect(address);
+                pending.push(async move { (index, attempt.await) });
+                next_address = addresses.next();
+                next_attempt = Instant::now() + ADDRESS_FALLBACK_DELAY;
             }
         }
     }
-    Err(last_error
+    Err(failure
+        .map(|(_, error)| error)
         .unwrap_or_else(|| hbb_common::anyhow::anyhow!("No authorized host address is available")))
 }
 
@@ -349,7 +374,7 @@ pub(crate) async fn open_sunshine_target<T, F, A>(
     open: F,
 ) -> ResultType<T>
 where
-    F: Fn(ManagedTarget) -> A + Clone,
+    F: FnOnce(ManagedTarget) -> A,
     A: Future<Output = ResultType<T>>,
 {
     if config::is_incoming_only() {
@@ -358,19 +383,14 @@ where
     if output.is_some_and(|name| !is_valid_sunshine_output(name)) {
         bail!("Invalid Sunshine output name");
     }
-    try_target_addresses(id, direct_address, |target| {
-        let open = open.clone();
-        async move {
-            let target = tokio::time::timeout(
-                Duration::from_secs(24),
-                prepare_sunshine(target, mode, output),
-            )
-            .await
-            .context("Sunshine launch timed out")??;
-            open(target).await
-        }
-    })
+    let target = try_target_addresses(id, direct_address, |target| async { Ok(target) }).await?;
+    let target = tokio::time::timeout(
+        Duration::from_secs(24),
+        prepare_sunshine(target, mode, output),
+    )
     .await
+    .context("Sunshine launch timed out")??;
+    open(target).await
 }
 
 #[cfg(feature = "gpui-session")]
@@ -541,7 +561,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn candidates_are_tried_in_order_after_timeout_and_rejection() {
+    async fn staggered_candidates_skip_rejected_hosts_and_cancel_stalled_attempts() {
         use std::cell::Cell;
 
         struct Attempt<'a>(&'a Cell<bool>);
@@ -557,44 +577,56 @@ mod tests {
             "host.example.test:21119",
         ]
         .map(|endpoint| HostAddress::parse(endpoint, 21118).unwrap());
-        let connecting = Cell::new(false);
-        let attempts = Cell::new(0);
-        let connect = |address: &HostAddress| {
-            let connecting = &connecting;
-            let attempts = &attempts;
-            let index = addresses.iter().position(|item| item == address).unwrap();
+        let primary_pending = Cell::new(false);
+        let primary_started = Cell::new(None::<Instant>);
+        let connect = |address: HostAddress| {
+            let primary_pending = &primary_pending;
+            let primary_started = &primary_started;
+            let index = addresses.iter().position(|item| item == &address).unwrap();
+            if index == 0 {
+                primary_started.set(Some(Instant::now()));
+            }
             async move {
-                assert_eq!(attempts.replace(index + 1), index);
-                assert!(
-                    !connecting.replace(true),
-                    "previous address is still in progress"
-                );
-                let _attempt = Attempt(connecting);
                 match index {
-                    0 => Ok(tokio::time::timeout(
-                        Duration::from_millis(30),
-                        std::future::pending::<&str>(),
-                    )
-                    .await?),
-                    1 => bail!("Managed host proof required"),
-                    _ => Ok("authorized host"),
+                    0 => {
+                        primary_pending.set(true);
+                        let _attempt = Attempt(primary_pending);
+                        std::future::pending().await
+                    }
+                    1 => {
+                        assert!(primary_pending.get());
+                        assert!(primary_started.get().unwrap().elapsed() >= ADDRESS_FALLBACK_DELAY);
+                        bail!("Managed host proof required");
+                    }
+                    _ => Ok(address),
                 }
             }
         };
-        let (address, authorized) = tokio::time::timeout(
+        let authorized = tokio::time::timeout(
             Duration::from_secs(2),
             first_authorized_candidate(addresses.iter().cloned(), connect),
         )
         .await
         .expect("an unreachable first address must not delay a valid later host")
         .unwrap();
-        assert_eq!(address, addresses[2]);
+        assert_eq!(authorized, addresses[2]);
+        assert!(!primary_pending.get(), "losing connection was not dropped");
+    }
+
+    #[tokio::test]
+    async fn preferred_address_success_skips_other_dials() {
+        let authorized = first_authorized_candidate(0..2, |index| async move {
+            assert_eq!(index, 0);
+            Ok("authorized host")
+        })
+        .await
+        .unwrap();
         assert_eq!(authorized, "authorized host");
     }
 
     #[tokio::test]
     async fn immediately_rejected_address_does_not_delay_the_next_authorized_host() {
-        let connect = |&index: &i32| async move {
+        let connect = |index| async move {
             if index == 0 {
                 bail!("Managed host proof required");
             }
@@ -607,12 +639,12 @@ mod tests {
         .await
         .expect("an immediate refusal must advance without waiting for the timeout")
         .unwrap();
-        assert_eq!(authorized, (1, "authorized host"));
+        assert_eq!(authorized, "authorized host");
     }
 
     #[tokio::test]
     async fn rejected_candidates_cannot_become_a_managed_connection() {
-        let connect = |_: &i32| async {
+        let connect = |_: i32| async {
             ResultType::<()>::Err(hbb_common::anyhow::anyhow!("Managed host proof required"))
         };
         assert_eq!(
@@ -630,7 +662,7 @@ mod tests {
         let connected = retry_closed_handshake(|| {
             rounds += 1;
             let round = rounds;
-            first_authorized_candidate([0, 1], move |&index| async move {
+            first_authorized_candidate([0, 1], move |index| async move {
                 match (index, round) {
                     (0, 1) => Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -644,7 +676,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(connected, (0, "primary address"));
+        assert_eq!(connected, "primary address");
         assert_eq!(rounds, 2);
     }
 

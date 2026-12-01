@@ -1,4 +1,4 @@
-use super::{moonlight_input, moonlight_video::H264FrameDecoder, Handler};
+use super::{moonlight_input, moonlight_video::H264FrameDecoder, Handler, StreamProfile};
 use crate::{
     client::{Data, QualityStatus},
     management::{self, transport, SessionPermit},
@@ -8,14 +8,13 @@ use base::message_proto::{message, misc, AudioFormat, AudioFrame, DisplayInfo, P
 use hbb_common::{anyhow::Context, bail, stream::Stream, tokio, ResultType};
 use std::{
     ffi::CString,
-    num::NonZeroU32,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
     time::{Duration, Instant},
 };
-use sunshine_host::stream_control::{PreparedStream, VideoMode};
+use sunshine_host::stream_control::PreparedStream;
 use tokio::{
     sync::mpsc::{error::TryRecvError, UnboundedReceiver},
     task::JoinHandle,
@@ -26,7 +25,6 @@ use moonlight_client::{
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(750);
 const ENGINE_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
-const BITRATE_KBPS: u32 = 6_000;
 const MAX_H264_ACCESS_UNIT: usize = 8 * 1024 * 1024;
 
 pub(super) async fn run(
@@ -35,13 +33,14 @@ pub(super) async fn run(
     prepared: PreparedStream,
     mut control: Stream,
     permit: SessionPermit,
-    mode: VideoMode,
+    profile: StreamProfile,
 ) -> ResultType<()> {
     let handler = session.ui_handler.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
-    let mut worker =
-        tokio::task::spawn_blocking(move || play(session, receiver, prepared, mode, &worker_stop));
+    let mut worker = tokio::task::spawn_blocking(move || {
+        play(session, receiver, prepared, profile, &worker_stop)
+    });
     let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut close_check = tokio::time::interval(Duration::from_millis(50));
@@ -104,10 +103,12 @@ fn play(
     session: Session<Handler>,
     mut receiver: UnboundedReceiver<Data>,
     prepared: PreparedStream,
-    mode: VideoMode,
+    profile: StreamProfile,
     stop: &AtomicBool,
 ) -> ResultType<()> {
     let handler = &session.ui_handler;
+    let mode = profile.video_mode();
+    let bitrate_kbps = profile.bitrate_kbps();
     let width = mode.width.get();
     let height = mode.height.get();
     let fps = mode.fps.get();
@@ -132,7 +133,7 @@ fn play(
             width: mode.width,
             height: mode.height,
             fps: mode.fps,
-            bitrate_kbps: NonZeroU32::new(BITRATE_KBPS).expect("invariant: bitrate is positive"),
+            bitrate_kbps,
         };
         match Connection::start(launch, options) {
             Err(StartError::EngineInUse) if Instant::now() < retry_until => {
@@ -210,10 +211,12 @@ fn play(
         if connection.is_terminated() {
             bail!("The Moonlight stream disconnected");
         }
+        let mut busy = false;
         for _ in 0..64 {
             match receiver.try_recv() {
                 Ok(Data::Close) | Err(TryRecvError::Disconnected) => return Ok(()),
                 Ok(Data::Message(message)) => {
+                    busy = true;
                     let result = match message.union {
                         Some(message::Union::KeyEvent(event)) => {
                             moonlight_input::key(&mut connection, &event)
@@ -239,60 +242,16 @@ fn play(
                         hbb_common::log::trace!("Moonlight input was not queued: {error}");
                     }
                 }
-                Ok(_) => {}
+                Ok(_) => busy = true,
                 Err(TryRecvError::Empty) => break,
             }
-        }
-
-        for _ in 0..8 {
-            let frame = match connection.poll_video(&mut video) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(_) => {
-                    // The bridge requested an IDR before discarding the access unit.
-                    needs_keyframe = true;
-                    continue;
-                }
-            };
-            if needs_keyframe && !frame.key_frame {
-                continue;
-            }
-            needs_keyframe = false;
-            received_bytes += frame.data.len() as u64;
-            handler.on_video_received(0, 1);
-            let now = Instant::now();
-            match decoder.decode(frame.data, began.elapsed().as_millis() as i64) {
-                Ok(true) => {
-                    decode_errors = 0;
-                    handler.on_video_decoded(0, now.elapsed());
-                    publish(&mut decoder, handler, &mut extent);
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    decode_errors += 1;
-                    if decode_errors >= 4 {
-                        return Err(error.context("Moonlight H.264 decoding failed"));
-                    }
-                    hbb_common::throttled_log!(
-                        Duration::from_secs(5),
-                        warn,
-                        "Moonlight decoder reset: {error}"
-                    );
-                    decoder = H264FrameDecoder::new(width, height, fps)?;
-                    connection.request_keyframe();
-                    needs_keyframe = true;
-                }
-            }
-        }
-        if decoder.poll()? {
-            decode_errors = 0;
-            publish(&mut decoder, handler, &mut extent);
         }
 
         for _ in 0..16 {
             let Some(packet) = connection.poll_audio(&mut opus)? else {
                 break;
             };
+            busy = true;
             if let (Some(audio), AudioPacket::Opus(packet)) = (&audio, packet) {
                 received_bytes += packet.len() as u64;
                 let frame = AudioFrame {
@@ -312,6 +271,48 @@ fn play(
             }
         }
 
+        // Return to input and audio after each video access unit, even with a video backlog.
+        let frame = connection.poll_video(&mut video);
+        busy |= !matches!(&frame, Ok(None));
+        match frame {
+            Ok(Some(frame)) if !needs_keyframe || frame.key_frame => {
+                needs_keyframe = false;
+                received_bytes += frame.data.len() as u64;
+                handler.on_video_received(0, 1);
+                let now = Instant::now();
+                match decoder.decode(frame.data, began.elapsed().as_millis() as i64) {
+                    Ok(true) => {
+                        decode_errors = 0;
+                        handler.on_video_decoded(0, now.elapsed());
+                        publish(&mut decoder, handler, &mut extent);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        decode_errors += 1;
+                        if decode_errors >= 4 {
+                            return Err(error.context("Moonlight H.264 decoding failed"));
+                        }
+                        hbb_common::throttled_log!(
+                            Duration::from_secs(5),
+                            warn,
+                            "Moonlight decoder reset: {error}"
+                        );
+                        decoder = H264FrameDecoder::new(width, height, fps)?;
+                        connection.request_keyframe();
+                        needs_keyframe = true;
+                    }
+                }
+            }
+            // The bridge requested an IDR before discarding the access unit.
+            Err(_) => needs_keyframe = true,
+            _ => {}
+        }
+        if decoder.poll()? {
+            busy = true;
+            decode_errors = 0;
+            publish(&mut decoder, handler, &mut extent);
+        }
+
         let elapsed = status_at.elapsed();
         if elapsed >= Duration::from_secs(1) {
             handler.update_quality_status(QualityStatus {
@@ -320,13 +321,15 @@ fn play(
                     received_bytes as f64 / 1024.0 / elapsed.as_secs_f64()
                 )),
                 codec_format: Some(scrap::CodecFormat::H264),
-                target_bitrate: Some(BITRATE_KBPS as i32),
+                target_bitrate: Some(bitrate_kbps.get() as i32),
                 ..Default::default()
             });
             status_at = Instant::now();
             received_bytes = 0;
         }
-        std::thread::sleep(Duration::from_millis(4));
+        if !busy {
+            std::thread::sleep(Duration::from_millis(4));
+        }
     }
     Ok(())
 }

@@ -125,16 +125,26 @@ async fn durable_read_is_idempotent_and_final_receipt_cannot_be_rewritten() {
 }
 #[tokio::test]
 async fn revoked_device_cannot_claim_or_authenticate() {
+    use OperationState::{Failed, Pending, Running, Unknown};
+
     let (_dir, manager, id, credential) = fixture().await;
-    manager
-        .enqueue(
-            "admin",
-            &id,
-            &Uuid::new_v4().to_string(),
-            Command::ReadDiagnostics {},
-        )
+    let previous = manager
+        .enqueue("admin", &id, "previous", Command::ReadDiagnostics {})
         .await
         .unwrap();
+    sqlx::query("UPDATE devices SET installation_id=? WHERE device_id=?")
+        .bind(Uuid::new_v4().to_string())
+        .bind(&id)
+        .execute(&manager.pool)
+        .await
+        .unwrap();
+    let current = manager
+        .enqueue("admin", &id, "current", Command::ReadDiagnostics {})
+        .await
+        .unwrap();
+    let running = manager.next(&id, "session").await.unwrap().unwrap();
+    assert_eq!(running.operation.operation_id, current.operation_id);
+
     db::revoke(&manager.pool, &id, "admin").await.unwrap();
     assert!(
         db::authenticate_device(&manager.pool, &credential)
@@ -142,6 +152,21 @@ async fn revoked_device_cannot_claim_or_authenticate() {
             .is_err()
     );
     assert!(manager.next(&id, "session").await.unwrap().is_none());
+
+    let events = manager.store.pending_audit_events(10).await.unwrap();
+    for (id, before, after) in [
+        (previous.operation_id, Pending, Failed),
+        (current.operation_id, Running, Unknown),
+    ] {
+        let retired = manager.store.get(&id).await.unwrap().unwrap().operation;
+        assert_eq!(retired.state, after);
+        assert_eq!(retired.error_code.as_deref(), Some("device_revoked"));
+        assert!(retired.lease_owner.is_none());
+        assert!(retired.lease_expiry_micros.is_none());
+        assert!(events.iter().any(|event| event.operation_id == id
+            && event.from_state == before.as_str()
+            && event.to_state == after.as_str()));
+    }
 }
 #[tokio::test]
 async fn authorization_rotation_clears_old_host_observations_and_credentials() {

@@ -30,7 +30,7 @@ cfg_if::cfg_if! {
             surface: Option<Surface>,
             #[cfg(not(target_os = "ios"))]
             image: ImageRgb,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))]
             scratch: Vec<u8>,
         }
 
@@ -68,7 +68,7 @@ cfg_if::cfg_if! {
                     surface: None,
                     #[cfg(not(target_os = "ios"))]
                     image: ImageRgb::new(layout, 1),
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))]
                     scratch: Vec::new(),
                 })
             }
@@ -78,7 +78,12 @@ cfg_if::cfg_if! {
                     return Ok(false);
                 }
 
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                #[cfg(target_os = "linux")]
+                {
+                    self.decoder.decode_nv12(annex_b, &mut self.image)
+                }
+
+                #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "linux")))]
                 {
                     let frames = self.decoder.decode(annex_b)?;
                     let Some(frame) = frames.last() else {
@@ -148,8 +153,11 @@ cfg_if::cfg_if! {
                 let mut decoder = H264FrameDecoder {
                     decoder: HwRamDecoder::new_software_h264().unwrap(),
                     image: ImageRgb::new(format, 1),
+                    #[cfg(not(target_os = "linux"))]
                     scratch: Vec::new(),
                 };
+                #[cfg(target_os = "linux")]
+                let mut reference = HwRamDecoder::new_software_h264().unwrap();
                 let handle = SessionHandle {
                     session: Default::default(),
                 };
@@ -163,6 +171,18 @@ cfg_if::cfg_if! {
                 for index in 0..2 {
                     assert!(decoder.decode(FIXTURE, index * 16).unwrap());
                     assert_eq!(decoder.extent(), Some((1280, 720)));
+                    #[cfg(target_os = "linux")]
+                    {
+                        let mut expected = ImageRgb::new(format, 1);
+                        reference
+                            .decode(FIXTURE)
+                            .unwrap()
+                            .last()
+                            .unwrap()
+                            .to_fmt(&mut expected, &mut Vec::new())
+                            .unwrap();
+                        assert_eq!(decoder.image.raw, expected.raw);
+                    }
                     decoder.publish(&handle.session.ui_handler, 0);
                     let frame = handle.take_frame(0).unwrap();
                     #[cfg(target_os = "linux")]

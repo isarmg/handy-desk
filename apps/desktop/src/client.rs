@@ -57,7 +57,12 @@ impl ManagementAction {
 
 enum Reply {
     ViewerClosed(session_window::ViewerKey, Result<(), String>),
-    Outputs(String, Option<String>, Result<Vec<String>, String>),
+    Outputs {
+        device_id: String,
+        endpoint: Option<String>,
+        low_bandwidth: bool,
+        result: Result<Vec<String>, String>,
+    },
     Status(u64, Result<Status, String>),
     Action(ManagementAction, Result<Status, String>),
     VirtualDisplay(Result<virtual_display_controls::form::State, String>),
@@ -98,6 +103,7 @@ struct ManagementPanel {
     video_state: VideoState,
     viewers: HashSet<session_window::ViewerKey>,
     output_query: Option<String>,
+    low_bandwidth: bool,
     bitrate: bitrate_controls::BitrateEditor,
     resolution: resolution_controls::ResolutionEditor,
     local_virtual_display: Option<virtual_display_controls::form::State>,
@@ -380,10 +386,17 @@ impl ManagementPanel {
                     }
                     changed = true;
                 }
-                Reply::Outputs(device_id, endpoint, result) => {
+                Reply::Outputs {
+                    device_id,
+                    endpoint,
+                    low_bandwidth,
+                    result,
+                } => {
                     self.output_query = None;
                     match result {
-                        Ok(outputs) => self.open_outputs(device_id, endpoint, outputs),
+                        Ok(outputs) => {
+                            self.open_outputs(device_id, endpoint, low_bandwidth, outputs)
+                        }
                         Err(error) => self.notice = format!("无法读取远程屏幕。{error}"),
                     }
                     changed = true;
@@ -1032,6 +1045,10 @@ impl Render for ManagementPanel {
                                 "我的设备"
                             }),
                     )
+                    .when(configured && !self.host, |row| {
+                        row.flex_wrap()
+                            .child(self.render_stream_profile(palette, cx))
+                    })
                     .child(
                         div()
                             .text_size(px(12.))
@@ -1689,7 +1706,9 @@ pub fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let viewer_mode = viewer.is_some();
     let initialization = if viewer_mode {
-        gpui_host::initialize_viewer().map_err(std::io::Error::other)?;
+        runtime
+            .block_on(gpui_host::initialize_viewer())
+            .map_err(std::io::Error::other)?;
         Ok(())
     } else {
         gpui_host::initialize(host)
@@ -1859,6 +1878,7 @@ pub fn run(
                         video_state,
                         viewers: HashSet::new(),
                         output_query: None,
+                        low_bandwidth: false,
                         bitrate: bitrate_controls::BitrateEditor::new(cx),
                         resolution: resolution_controls::ResolutionEditor::new(cx),
                         local_virtual_display: None,
@@ -1874,13 +1894,7 @@ pub fn run(
                 });
                 if let Some(viewer) = viewer {
                     video.update(cx, |video, cx| {
-                        video.connect(
-                            viewer.device_id.to_string(),
-                            viewer.endpoint,
-                            viewer.output,
-                            window,
-                            cx,
-                        );
+                        video.connect(viewer, window, cx);
                     });
                 }
                 cx.new(|cx| Client {

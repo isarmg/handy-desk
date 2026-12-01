@@ -454,7 +454,7 @@ fn namespace(device_id: &str, installation_id: &Uuid, resource: &str) -> String 
 }
 // Startup validates every task's exact namespace against its canonical binding.
 // This device prefix includes historical installations without scanning other devices.
-fn device_namespace_range(device_id: &str) -> (String, String) {
+pub(crate) fn device_namespace_range(device_id: &str) -> (String, String) {
     (
         format!("device.client.v2.{device_id}."),
         format!("device.client.v2.{device_id}/"),

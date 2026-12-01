@@ -406,9 +406,9 @@ def rendered_components(source_root,root,stage,data,recorded,target_files):
     return components,packages
 
 
-MAPLE_FONT = 'MapleMonoFull-Regular.woff2'
+MAPLE_FONT = 'MapleMonoWeb-Regular.woff2'
 MAPLE_ASSET_HASHES = {
-    MAPLE_FONT: '1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b',
+    MAPLE_FONT: '12a27ef571b0053b6491b6b2dfd9440c6da7182e11d3e7a0aab9b91e2eb0ada6',
     'OFL.txt': 'eb2d28d2e565a0757e3d64e34ebb452e75a0cad87c0ab3faf4e08ba7596de902',
 }
 

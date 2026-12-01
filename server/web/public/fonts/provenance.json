@@ -3,7 +3,7 @@
   "source_commit": "c08fda97fef73d68c1755219852150770f6e6578",
   "source_version": "v7.9-43-gc08fda97",
   "assets": {
-    "MapleMonoFull-Regular.woff2": "1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b",
+    "MapleMonoWeb-Regular.woff2": "12a27ef571b0053b6491b6b2dfd9440c6da7182e11d3e7a0aab9b91e2eb0ada6",
     "OFL.txt": "eb2d28d2e565a0757e3d64e34ebb452e75a0cad87c0ab3faf4e08ba7596de902"
   },
   "cjk": {
@@ -27,18 +27,21 @@
     "sha256": "6fd6c8668657d4b55f108a115e59fa7a081757f29f599ebfc30a8558b85725bf"
   },
   "distribution": {
-    "mode": "complete-fonts",
+    "mode": "web-subset",
     "weights": [
       400
     ],
-    "unicode_shards": false,
+    "input": {
+      "url": "https://raw.githubusercontent.com/isarmg/handy-desk-server/01857aeed6dc195da4234bca25a4fafd4388d774/web/public/fonts/MapleMonoFull-Regular.woff2",
+      "sha256": "1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b"
+    },
     "faces": {
       "Regular": {
-        "codepoints": 22731,
-        "bytes": 5344288
+        "codepoints": 261,
+        "bytes": 49412
       }
     },
-    "fonttools": "4.60.1",
+    "fonttools": "4.61.1",
     "brotli": "1.1.0"
   },
   "source_assets": {

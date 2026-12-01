@@ -20,10 +20,15 @@ pub(super) fn copy_yuv420(
         let stride = usize::try_from(*strides.get(index)?).ok()?;
         let bytes = planes.get(index)?.as_slice();
         let required = (rows - 1).checked_mul(stride)?.checked_add(row)?;
-        (stride >= row && bytes.len() >= required).then_some((bytes, stride))
+        (stride >= row && bytes.len() >= required).then(|| {
+            bytes
+                .chunks(stride)
+                .take(rows)
+                .map(move |bytes| &bytes[..row])
+        })
     };
-    let (y, y_stride) = plane(0, width, height)?;
-    let (u, u_stride) = plane(
+    let y = plane(0, width, height)?;
+    let u = plane(
         1,
         if planar { chroma_width } else { chroma_row },
         chroma_height,
@@ -33,26 +38,40 @@ pub(super) fn copy_yuv420(
     } else {
         None
     };
+    pack_yuv420_rows(width, height, y, u, v, destination)
+}
+
+/// Pack validated visible rows. Decoders may lend rows without lending stride padding.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn pack_yuv420_rows<'a>(
+    width: usize,
+    height: usize,
+    y: impl Iterator<Item = &'a [u8]>,
+    u: impl Iterator<Item = &'a [u8]>,
+    v: Option<impl Iterator<Item = &'a [u8]>>,
+    destination: &mut Vec<u8>,
+) -> Option<()> {
+    if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+        return None;
+    }
+    let chroma_row = width.div_ceil(2) * 2;
     let y_len = width * height;
-    destination.resize(y_len + chroma_row * chroma_height, 0);
+    destination.resize(y_len + chroma_row * height.div_ceil(2), 0);
     let (destination_y, destination_uv) = destination.split_at_mut(y_len);
-    copy_rows(y, y_stride, destination_y, width);
-    if let Some((v, v_stride)) = v {
-        for ((u, v), output) in u
-            .chunks(u_stride)
-            .zip(v.chunks(v_stride))
-            .zip(destination_uv.chunks_exact_mut(chroma_row))
-        {
-            for ((output, u), v) in output
-                .chunks_exact_mut(2)
-                .zip(&u[..chroma_width])
-                .zip(&v[..chroma_width])
-            {
+    for (row, output) in y.zip(destination_y.chunks_exact_mut(width)) {
+        output.copy_from_slice(row);
+    }
+    let output_uv = destination_uv.chunks_exact_mut(chroma_row);
+    if let Some(v) = v {
+        for ((u, v), output) in u.zip(v).zip(output_uv) {
+            for ((output, u), v) in output.chunks_exact_mut(2).zip(u).zip(v) {
                 output.copy_from_slice(&[*u, *v]);
             }
         }
     } else {
-        copy_rows(u, u_stride, destination_uv, chroma_row);
+        for (row, output) in u.zip(output_uv) {
+            output.copy_from_slice(row);
+        }
     }
     Some(())
 }
@@ -87,6 +106,7 @@ pub(super) fn copy_planes(
     Some(())
 }
 
+#[cfg(any(all(target_os = "android", feature = "mediacodec"), test))]
 fn copy_rows(source: &[u8], stride: usize, destination: &mut [u8], row_bytes: usize) {
     if stride == row_bytes {
         destination.copy_from_slice(&source[..destination.len()]);
