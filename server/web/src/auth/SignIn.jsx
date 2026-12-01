@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { isAccount, isAccountLogin, isAdminLogin, isPassword, isUsername } from '../api/contracts.js';
+import { credentialRules, isAccount, isAccountLogin, isAdminLogin, isPassword, isUsername } from '../api/contracts.js';
 import { useAction } from '../api/hooks.js';
 import { ACCOUNT, ADMIN_AUTH, request } from '../api/request.js';
 import { Failure } from '../components/Failure.jsx';
+import { HeaderIcon, ThemeButton } from '../components/WorkspaceLayout.jsx';
 
 const labels = { account: '账号登录', register: '注册账号', admin: '管理员登录' };
 
@@ -37,11 +38,9 @@ export default function SignIn({ onLogin, expired }) {
   }
 
   return <main className="login-layout">
+    <div className="login-actions"><ThemeButton /></div>
     <section className="login-card" aria-labelledby="login-title">
-      <div className="login-heading">
-        <span className="brand-mark" aria-hidden="true"><span /></span>
-        <h1 id="login-title">Handy Desk Server</h1>
-      </div>
+      <h1 className="visually-hidden" id="login-title">Handy Desk Server</h1>
       <div className="tabs" aria-label="登录方式">
         {Object.entries(labels).map(([key, label]) => <button key={key} type="button" className="tab" aria-pressed={mode === key}
           disabled={busy} onClick={() => {
@@ -55,13 +54,21 @@ export default function SignIn({ onLogin, expired }) {
       {registered && <p role="status" className="notice">账号已创建，可以登录。</p>}
       <Failure error={error} />
       <form onSubmit={submit} className="stack">
-        <label>账号邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" maxLength={65} disabled={busy} name="username" required
-          value={username} onChange={event => setUsername(event.target.value)} /></label>
-        <small>邮箱仅允许小写字母、数字、@ 和点号。密码需 12–1024 个可打印 ASCII 字符，不能含空白。</small>
-        <label>密码<input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-          maxLength={1025} disabled={busy} required name="password" value={password}
-          onChange={event => setPassword(event.target.value)} /></label>
-        <button className="primary" type="submit" disabled={busy || !valid}>{busy ? '正在提交…' : labels[mode]}</button>
+        <label className="login-field"><HeaderIcon path="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0m6-2a3 3 0 1 0 6 0 3 3 0 0 0-6 0m-3 8a6 6 0 0 1 12 0" />
+          <span className="visually-hidden">账号邮箱</span>
+          <input autoComplete="username" autoCapitalize="none" inputMode="email" maxLength={65} disabled={busy}
+            name="username" required placeholder="账号邮箱" aria-describedby="credential-rules"
+            value={username} onChange={event => setUsername(event.target.value)} />
+        </label>
+        <label className="login-field"><HeaderIcon path="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5z" />
+          <span className="visually-hidden">密码</span>
+          <input type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+            maxLength={1025} disabled={busy} required name="password" placeholder="密码" aria-describedby="credential-rules"
+            value={password} onChange={event => setPassword(event.target.value)} />
+        </label>
+        <small id="credential-rules">{credentialRules}</small>
+        <button className="primary" type="submit" disabled={busy || !valid}><HeaderIcon path="M12 4h7v16h-7M4 12h11m-4-4 4 4-4 4" />
+          {busy ? '正在提交…' : labels[mode]}</button>
       </form>
     </section>
   </main>;

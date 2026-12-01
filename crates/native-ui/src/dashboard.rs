@@ -1,6 +1,18 @@
 use crate::theme::{self, Palette};
 use gpui::{Div, FontWeight, Stateful, div, prelude::*, px, rgb};
 
+pub fn card_columns(width: f32) -> u16 {
+    ((width + 16.) / 252.).floor().clamp(1., 4.) as u16
+}
+
+pub fn peer_status(online: Option<bool>) -> &'static str {
+    match online {
+        Some(true) => "在线",
+        Some(false) => "离线",
+        None => "状态未知",
+    }
+}
+
 pub fn card(palette: Palette) -> Div {
     div()
         .relative()
@@ -128,4 +140,20 @@ pub fn monitor(palette: Palette) -> Div {
                 .rounded_full()
                 .bg(rgb(palette.muted)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_cards_reflow_and_unknown_status_stays_distinct() {
+        assert_eq!(card_columns(328.), 1);
+        assert_eq!(card_columns(608.), 2);
+        assert_eq!(card_columns(992.), 4);
+        assert_eq!(card_columns(2400.), 4);
+        assert_eq!(peer_status(None), "状态未知");
+        assert_eq!(peer_status(Some(false)), "离线");
+        assert_eq!(peer_status(Some(true)), "在线");
+    }
 }

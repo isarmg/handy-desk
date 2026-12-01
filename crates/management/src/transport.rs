@@ -88,6 +88,12 @@ pub struct HealthObservation {
     pub addresses: Vec<HostAddress>,
     pub observed_at: Option<Instant>,
 }
+impl HealthObservation {
+    fn is_fresh(&self) -> bool {
+        self.observed_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+    }
+}
 
 /// A connection-local permission lease. Every use must check freshness.
 #[derive(Clone)]
@@ -149,7 +155,7 @@ impl AccessObservation {
 
     fn restrict_to(&self, snapshot: &AccessPolicy) -> Option<Self> {
         // Only the new mode applies reductions between positive confirmations.
-        self.compact_deadlines.as_ref()?;
+        let deadlines = self.compact_deadlines.as_ref()?;
         let mut policy = self.policy()?.clone();
         policy.peers.retain_mut(|old| {
             let Some(peer) = snapshot.peers.iter().find(|peer| {
@@ -167,8 +173,9 @@ impl AccessObservation {
         });
         (policy != self.policy).then(|| Self {
             policy,
+            received_at: self.received_at,
+            compact_deadlines: Some(deadlines.clone()),
             current: Arc::new(AtomicBool::new(true)),
-            ..self.clone()
         })
     }
 }
@@ -537,13 +544,20 @@ impl ManagerConnection {
                             }
                         }
                     }
-                    let observation = health.borrow().clone();
-                    let fresh = observation.observed_at.is_some_and(|at| at.elapsed() < Duration::from_secs(30));
-                    let addresses = self.advertisable_addresses(&observation).to_vec();
+                    let (diagnostics, addresses) = {
+                        let observation = health.borrow();
+                        let diagnostics = observation
+                            .diagnostics
+                            .as_ref()
+                            .filter(|snapshot| {
+                                observation.is_fresh() && last_snapshot.as_ref() != Some(*snapshot)
+                            })
+                            .cloned();
+                        (diagnostics, self.advertisable_addresses(&observation).to_vec())
+                    };
                     if let Some(active) = &execution.active {
                         send(&mut socket, ClientMessage::Progress { operation_id: active.id.clone(), fingerprint: active.fingerprint.clone() }).await?;
                     }
-                    let diagnostics = if fresh { observation.diagnostics.filter(|snapshot| last_snapshot.as_ref() != Some(snapshot)) } else { None };
                     if let Some(snapshot) = &diagnostics { last_snapshot = Some(snapshot.clone()); }
                     device_management_protocol::validate_addresses(&addresses).map_err(|_| TransportError::Configuration)?;
                     advertised_addresses.clone_from(&addresses);
@@ -564,15 +578,12 @@ impl ManagerConnection {
     }
 
     fn advertisable_addresses<'a>(&self, observation: &'a HealthObservation) -> &'a [HostAddress] {
-        let fresh = observation
-            .observed_at
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(30));
         let access = self.access.borrow();
         let controlled = access
             .as_ref()
             .and_then(AccessObservation::policy)
             .is_some_and(|p| p.role == InstanceRole::Controlled);
-        if fresh && controlled {
+        if controlled && observation.is_fresh() {
             &observation.addresses
         } else {
             &[]
@@ -768,14 +779,18 @@ async fn send_frame(socket: &mut Socket, message: Message) -> Result<(), Transpo
         .map_err(|_| TransportError::Disconnected)
 }
 
+/// Cleartext management is limited to loopback and private IP literals.
+pub fn is_local_manager_host(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain("localhost")) => true,
+        Some(url::Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback() || address.is_unique_local(),
+        _ => false,
+    }
+}
+
 pub fn validate_manager_endpoint(url: &Url) -> Result<(), TransportError> {
-    let local_ws = url.scheme() == "ws"
-        && match url.host() {
-            Some(url::Host::Domain("localhost")) => true,
-            Some(url::Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
-            Some(url::Host::Ipv6(address)) => address.is_loopback() || address.is_unique_local(),
-            _ => false,
-        };
+    let local_ws = url.scheme() == "ws" && is_local_manager_host(url);
     if (url.scheme() != "wss" && !local_ws)
         || url.host_str().is_none()
         || !url.username().is_empty()

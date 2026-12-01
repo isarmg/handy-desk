@@ -1,5 +1,7 @@
 use ::sunshine_host::{identity::Identity, Admin};
 use hbb_common::{anyhow::Context, bail, log, tokio, ResultType};
+use native_management::private_fs::{self, PrivateDirectory};
+use native_management::session::{is_valid_sunshine_output, MAX_SUNSHINE_OUTPUTS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,17 +13,16 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
-use native_management::private_fs::{self, PrivateDirectory};
 use zeroize::Zeroizing;
 
 const BASE_PORT: u16 = 47989;
-const HTTPS_PORT: u16 = BASE_PORT - 5;
-const ADMIN_PORT: u16 = BASE_PORT + 1;
-const RTSP_PORT: u16 = BASE_PORT + 21;
+const PORT_STRIDE: u16 = 32;
 const ADMIN_USER: &str = "xscc-owner";
 const PROFILE_NAME: &str = "sunshine";
 const IDENTITY_FILE: &str = "device-identity.json";
 const PASSWORD_FILE: &str = "admin-password";
+const CAPTURE_FILE: &str = "capture.json";
+const OUTPUTS_FILE: &str = "outputs.json";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) struct Host {
@@ -29,89 +30,172 @@ pub(crate) struct Host {
     pub certificate_pem: String,
     pub https_port: u16,
     pub rtsp_port: u16,
+    pub outputs: Vec<String>,
 }
 
 struct Running {
     child: tokio::process::Child,
     host: Arc<Host>,
+    output: Option<String>,
     _owner_lock: File,
 }
 
 enum Request {
-    Ready(tokio::sync::oneshot::Sender<ResultType<Arc<Host>>>),
+    Ready {
+        output: Option<String>,
+        reserved: bool,
+        reply: tokio::sync::oneshot::Sender<ResultType<Arc<Host>>>,
+    },
     Stop(tokio::sync::oneshot::Sender<()>),
 }
 
-static OWNER: OnceLock<tokio::sync::mpsc::Sender<Request>> = OnceLock::new();
+static OWNERS: [OnceLock<tokio::sync::mpsc::Sender<Request>>; MAX_SUNSHINE_OUTPUTS] =
+    [const { OnceLock::new() }; MAX_SUNSHINE_OUTPUTS];
+static STREAM_SLOTS: [tokio::sync::Semaphore; MAX_SUNSHINE_OUTPUTS] =
+    [const { tokio::sync::Semaphore::const_new(1) }; MAX_SUNSHINE_OUTPUTS];
 
 pub(crate) async fn ready() -> ResultType<Arc<Host>> {
-    let owner = OWNER.get_or_init(|| {
+    ready_slot(0, None, false).await
+}
+
+pub(crate) fn active_session_count() -> usize {
+    STREAM_SLOTS
+        .iter()
+        .filter(|slot| slot.available_permits() == 0)
+        .count()
+}
+
+pub(crate) async fn reserve_output(
+    output: Option<String>,
+) -> ResultType<(Arc<Host>, tokio::sync::SemaphorePermit<'static>)> {
+    let slot = match output.as_deref() {
+        Some(name) => ready()
+            .await?
+            .outputs
+            .iter()
+            .position(|available| available == name)
+            .context("The requested remote display is unavailable")?,
+        None => 0,
+    };
+    let lease = STREAM_SLOTS[slot]
+        .try_acquire()
+        .context("This display is already being streamed")?;
+    let host = if slot == 0 {
+        let primary = ready_slot(0, None, true).await?;
+        if output.is_some() && primary.outputs.first() != output.as_ref() {
+            bail!("The requested remote display changed during connection");
+        }
+        primary
+    } else {
+        ready_slot(slot, output, true).await?
+    };
+    Ok((host, lease))
+}
+
+async fn ready_slot(slot: usize, output: Option<String>, reserved: bool) -> ResultType<Arc<Host>> {
+    let owner = OWNERS[slot].get_or_init(|| {
         let (requests, receiver) = tokio::sync::mpsc::channel(16);
-        tokio::spawn(serve(receiver));
+        tokio::spawn(serve(slot, receiver));
         requests
     });
     let (reply, result) = tokio::sync::oneshot::channel();
     owner
-        .send(Request::Ready(reply))
+        .send(Request::Ready {
+            output,
+            reserved,
+            reply,
+        })
         .await
         .map_err(|_| hbb_common::anyhow::anyhow!("Managed Sunshine owner stopped"))?;
     result.await.context("Managed Sunshine owner stopped")?
 }
 
 pub(crate) async fn stop() {
-    if let Some(owner) = OWNER.get() {
-        let (reply, result) = tokio::sync::oneshot::channel();
-        if owner.send(Request::Stop(reply)).await.is_ok() {
-            let _ = result.await;
-        }
+    let mut stopping = tokio::task::JoinSet::new();
+    for owner in OWNERS.iter().filter_map(OnceLock::get) {
+        stopping.spawn(async move {
+            let (reply, result) = tokio::sync::oneshot::channel();
+            if owner.send(Request::Stop(reply)).await.is_ok() {
+                let _ = result.await;
+            }
+        });
     }
+    while stopping.join_next().await.is_some() {}
 }
 
-async fn serve(mut requests: tokio::sync::mpsc::Receiver<Request>) {
-    let mut running: Option<Running> = None;
+async fn serve(slot: usize, mut requests: tokio::sync::mpsc::Receiver<Request>) {
+    let mut running = None;
     while let Some(request) = requests.recv().await {
         match request {
-            Request::Ready(reply) => {
-                let _ = reply.send(ensure_running(&mut running).await);
+            Request::Ready {
+                output,
+                reserved,
+                reply,
+            } => {
+                let _ = reply.send(ensure_running(&mut running, slot, output, reserved).await);
             }
             Request::Stop(reply) => {
-                if let Some(running) = running.take() {
-                    running.stop().await;
+                if let Some(process) = running.take() {
+                    process.stop().await;
                 }
                 let _ = reply.send(());
             }
         }
     }
-    if let Some(running) = running.take() {
-        running.stop().await;
+    if let Some(process) = running.take() {
+        process.stop().await;
     }
 }
 
-async fn ensure_running(running: &mut Option<Running>) -> ResultType<Arc<Host>> {
+async fn ensure_running(
+    running: &mut Option<Running>,
+    slot: usize,
+    output: Option<String>,
+    reserved: bool,
+) -> ResultType<Arc<Host>> {
     if let Some(previous) = running {
         match previous.child.try_wait()? {
-            None => return Ok(Arc::clone(&previous.host)),
+            None if previous.output == output => return Ok(Arc::clone(&previous.host)),
+            None => {}
             Some(status) => log::warn!("Managed Sunshine exited with {status}"),
         }
     }
-    *running = None;
-    let started = Running::start().await?;
+    if !reserved && STREAM_SLOTS[slot].available_permits() == 0 {
+        bail!("The previous stream is still closing");
+    }
+    if let Some(previous) = running.take() {
+        previous.stop().await;
+    }
+    let started = Running::start(slot, output).await?;
     let host = Arc::clone(&started.host);
     *running = Some(started);
     Ok(host)
 }
 
 impl Running {
-    async fn start() -> ResultType<Self> {
+    async fn start(slot: usize, output: Option<String>) -> ResultType<Self> {
         let executable = sunshine_executable()?;
-        let profile = tokio::task::spawn_blocking(|| {
-            Profile::prepare(private_fs::desktop_directory(true)?.child(PROFILE_NAME)?)
+        let base_port = BASE_PORT + PORT_STRIDE * slot as u16;
+        let output_name = output.clone().unwrap_or_default();
+        let profile = tokio::task::spawn_blocking(move || {
+            let root = private_fs::desktop_directory(true)?;
+            let name = if slot == 0 {
+                PROFILE_NAME.to_owned()
+            } else {
+                format!("{PROFILE_NAME}-{slot}")
+            };
+            Profile::prepare(root.child(&name)?, base_port, &output_name)
         })
         .await??;
-        Self::start_profile(&executable, profile).await
+        Self::start_profile(&executable, profile, base_port, output).await
     }
 
-    async fn start_profile(executable: &Path, profile: Profile) -> ResultType<Self> {
+    async fn start_profile(
+        executable: &Path,
+        profile: Profile,
+        base_port: u16,
+        output: Option<String>,
+    ) -> ResultType<Self> {
         let executable_dir = executable
             .parent()
             .context("Sunshine has no binary directory")?;
@@ -136,7 +220,7 @@ impl Running {
                     bail!("Embedded Sunshine exited during startup: {status}");
                 }
                 let result = Admin::connect(
-                    SocketAddr::from((Ipv4Addr::LOCALHOST, ADMIN_PORT)),
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, base_port + 1)),
                     profile.identity.certificate_der(),
                     ADMIN_USER.to_owned(),
                     profile.password.clone(),
@@ -158,14 +242,21 @@ impl Running {
                 profile.directory.path().join("sunshine.log").display()
             )
         })??;
+        let outputs = if output.is_none() {
+            read_outputs(&profile.directory)?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             child,
             host: Arc::new(Host {
                 admin: tokio::sync::Mutex::new(admin),
                 certificate_pem: profile.identity.certificate_pem().to_owned(),
-                https_port: HTTPS_PORT,
-                rtsp_port: RTSP_PORT,
+                https_port: base_port - 5,
+                rtsp_port: base_port + 21,
+                outputs,
             }),
+            output,
             _owner_lock: profile.owner_lock,
         })
     }
@@ -204,7 +295,7 @@ struct IdentityView<'a> {
 }
 
 impl Profile {
-    fn prepare(directory: PrivateDirectory) -> ResultType<Self> {
+    fn prepare(directory: PrivateDirectory, base_port: u16, output_name: &str) -> ResultType<Self> {
         let owner_lock = directory.lock("host.lock")?;
         let identity = match directory.read(IDENTITY_FILE, 32 * 1024)? {
             Some(encoded) => {
@@ -258,6 +349,11 @@ impl Profile {
             "salt": salt,
         }))?;
         directory.write("admin.json", &admin, false)?;
+        let capture = serde_json::to_vec(
+            &serde_json::json!({ "base_port": base_port, "output_name": output_name }),
+        )?;
+        directory.write(CAPTURE_FILE, &capture, false)?;
+        directory.write(OUTPUTS_FILE, b"[]", false)?;
         Ok(Self {
             directory,
             owner_lock,
@@ -265,6 +361,22 @@ impl Profile {
             password,
         })
     }
+}
+
+fn read_outputs(directory: &PrivateDirectory) -> ResultType<Vec<String>> {
+    let bytes = directory
+        .read(OUTPUTS_FILE, 16 * 1024)?
+        .context("Missing Sunshine output list")?;
+    let mut names = Vec::new();
+    for name in serde_json::from_slice::<Vec<String>>(&bytes)? {
+        if is_valid_sunshine_output(&name) && !names.contains(&name) {
+            names.push(name);
+            if names.len() == MAX_SUNSHINE_OUTPUTS {
+                break;
+            }
+        }
+    }
+    Ok(names)
 }
 
 fn sunshine_executable() -> ResultType<PathBuf> {
@@ -275,7 +387,9 @@ fn sunshine_executable() -> ResultType<PathBuf> {
             .context("Invalid HANDY_DESK_SUNSHINE executable")?);
     }
     let executable = std::env::current_exe()?;
-    let bin = executable.parent().context("Handy Desk has no application directory")?;
+    let bin = executable
+        .parent()
+        .context("Handy Desk has no application directory")?;
     #[cfg(target_os = "macos")]
     let sunshine = bin
         .parent()
@@ -292,5 +406,41 @@ fn sunshine_executable() -> ResultType<PathBuf> {
             "Embedded Sunshine executable is missing: {}",
             sunshine.display()
         )
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn streaming_outputs_have_independent_profiles() {
+        let temporary = std::env::temp_dir().join(format!("handy-outputs-{}", Uuid::new_v4()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&temporary)
+            .unwrap();
+        let primary = PrivateDirectory::create(&temporary, "primary").unwrap();
+        let secondary = PrivateDirectory::create(&temporary, "secondary").unwrap();
+        let first = Profile::prepare(primary.clone(), BASE_PORT, "").unwrap();
+        let second = Profile::prepare(secondary.clone(), BASE_PORT + PORT_STRIDE, "DP-2").unwrap();
+        assert_ne!(
+            first.identity.certificate_pem(),
+            second.identity.certificate_pem()
+        );
+
+        let options = secondary.read(CAPTURE_FILE, 1024).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&options).unwrap(),
+            serde_json::json!({ "base_port": BASE_PORT + PORT_STRIDE, "output_name": "DP-2" })
+        );
+        primary
+            .write(OUTPUTS_FILE, br#"["eDP-1","DP-2","eDP-1"]"#, false)
+            .unwrap();
+        assert_eq!(read_outputs(&primary).unwrap(), ["eDP-1", "DP-2"]);
+        assert!(read_outputs(&secondary).unwrap().is_empty());
+        drop((first, second));
+        std::fs::remove_dir_all(temporary).unwrap();
     }
 }

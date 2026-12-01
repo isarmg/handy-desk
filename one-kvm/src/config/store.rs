@@ -123,20 +123,7 @@ impl ConfigStore {
 
     pub async fn set(&self, config: AppConfig) -> Result<()> {
         let _guard = self.write_lock.lock().await;
-        let mut config = config;
-        config.enforce_invariants();
-        let reservation = self.reserve_resources(&config)?;
-        Self::save_config_to_db(&self.pool, &config).await?;
-        self.cache.store(Arc::new(config));
-        if let Some(reservation) = reservation {
-            reservation.commit();
-        }
-
-        let _ = self.change_tx.send(ConfigChange {
-            key: "app_config".to_string(),
-        });
-
-        Ok(())
+        self.save_locked(config).await
     }
 
     pub async fn update<F>(&self, f: F) -> Result<()>
@@ -144,14 +131,15 @@ impl ConfigStore {
         F: FnOnce(&mut AppConfig),
     {
         let _guard = self.write_lock.lock().await;
-        let current = self.cache.load();
-        let mut config = (**current).clone();
+        let mut config = (**self.cache.load()).clone();
         f(&mut config);
+        self.save_locked(config).await
+    }
+
+    async fn save_locked(&self, mut config: AppConfig) -> Result<()> {
         config.enforce_invariants();
         let reservation = self.reserve_resources(&config)?;
-
         Self::save_config_to_db(&self.pool, &config).await?;
-
         self.cache.store(Arc::new(config));
         if let Some(reservation) = reservation {
             reservation.commit();

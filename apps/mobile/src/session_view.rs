@@ -3,7 +3,7 @@ mod virtual_displays;
 #[cfg(target_os = "android")]
 use crate::android_video::{Layer, Placement, VideoApp};
 use crate::{
-    display_state::accepts_display_update,
+    display_state::{accepts_display_update, frame_visible},
     presentation::VideoPresentation,
     remote_cursor::{CursorPresentation, PreparedCursor},
     remote_image::remote_image,
@@ -33,6 +33,7 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
 pub enum SessionUiEvent {
     BackToDevices,
@@ -98,7 +99,7 @@ pub struct SessionView {
 
 #[derive(Clone)]
 struct SessionTarget {
-    device_id: String,
+    device_id: Uuid,
     endpoint: Option<String>,
 }
 
@@ -340,14 +341,14 @@ impl SessionView {
 
     pub fn connect(
         &mut self,
-        device_id: String,
+        device_id: Uuid,
         endpoint: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.stop();
         self.selected = Some(SessionTarget {
-            device_id: device_id.clone(),
+            device_id,
             endpoint: endpoint.clone(),
         });
         if let Some(reason) = self.authorization_blocker(endpoint.is_none()) {
@@ -365,6 +366,7 @@ impl SessionView {
         self.interactive_session = interactive;
         self.sync_presentation(window);
         self.connecting = Some(self.runtime.spawn(async move {
+            let device_id = device_id.to_string();
             let result = if let Some(endpoint) = endpoint {
                 gpui_session::connect_direct_mobile(&device_id, &endpoint, interactive).await
             } else if interactive {
@@ -391,16 +393,11 @@ impl SessionView {
         let Some(manager) = self.manager.as_ref() else {
             return Some("管理连接暂时不可用，请在恢复后重连。");
         };
-        let availability = target
-            .device_id
-            .parse()
-            .map_or(TargetAvailability::Denied, |id| {
-                if require_address {
-                    manager.target_availability(id)
-                } else {
-                    manager.session_availability(id)
-                }
-            });
+        let availability = if require_address {
+            manager.target_availability(target.device_id)
+        } else {
+            manager.session_availability(target.device_id)
+        };
         match availability {
             TargetAvailability::Available => None,
             TargetAvailability::ManagementUnavailable => {
@@ -968,7 +965,7 @@ impl SessionView {
     }
 
     fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let had_frame = self.presentation.has_frame();
+        let had_frame = self.chrome.read(cx).model().has_frame;
         let mut first_image = !had_frame || self.extent.0 == 0 || self.extent.1 == 0;
         let mut changed = false;
         let frame = self
@@ -978,7 +975,9 @@ impl SessionView {
             .and_then(|session| session.take_frame(self.current_monitor?));
         let extent = frame.as_ref().map(|frame| (frame.width, frame.height));
         #[cfg(target_os = "android")]
-        let extent = self.video_surface_size().or(extent);
+        let surface_extent = self.video_surface_size();
+        #[cfg(target_os = "android")]
+        let extent = surface_extent.or(extent);
         if let Some(extent) = extent {
             if self.extent != extent {
                 first_image = true;
@@ -1027,7 +1026,10 @@ impl SessionView {
             }
         };
         #[cfg(target_os = "android")]
-        let result = self.presentation.update(frame, window);
+        let result = self
+            .presentation
+            .update(frame, window)
+            .map(|image_extent| image_extent.or(surface_extent));
         match result {
             Ok(Some(_)) => {
                 cx.notify();
@@ -1056,13 +1058,26 @@ impl SessionView {
         }
         let cursor_changed = self.prepare_cursor(window);
         self.publish_pointer_chrome(cx);
-        changed |= had_frame != self.presentation.has_frame();
+        changed |= had_frame != self.has_visible_frame();
         if changed {
             self.publish_chrome(cx);
         }
         if changed || cursor_changed {
             cx.notify();
         }
+    }
+
+    fn has_visible_frame(&self) -> bool {
+        let image_ready = self.presentation.has_frame();
+        #[cfg(target_os = "android")]
+        let surface_extent = if image_ready {
+            None
+        } else {
+            self.video_surface_size()
+        };
+        #[cfg(target_os = "ios")]
+        let surface_extent = None;
+        self.connected && frame_visible(self.extent, image_ready, surface_extent)
     }
 }
 
@@ -1158,16 +1173,13 @@ impl SessionView {
     }
 
     fn prepare_cursor(&mut self, window: &mut Window) -> bool {
-        let mut snapshot = self.session.as_ref().map(SessionHandle::cursor_snapshot);
-        if !self.connected
-            || !self.authorized()
-            || self.pending_monitor.is_some()
-            || !self.presentation.has_frame()
-            || self.extent.0 == 0
-            || self.extent.1 == 0
-        {
-            snapshot = None;
-        }
+        let mut snapshot = self
+            .session
+            .as_ref()
+            .filter(|_| {
+                self.pending_monitor.is_none() && self.has_visible_frame() && self.authorized()
+            })
+            .map(SessionHandle::cursor_snapshot);
         // Pointer-mode painting and clicks share one continuous local position.
         // The host cursor mailbox can still contain an older position after a finger lifts.
         let local = if snapshot.is_some()
@@ -1226,10 +1238,7 @@ impl SessionView {
             layout: self.mouse_layout(),
             connecting: self.connecting.is_some(),
             connected: self.connected,
-            has_frame: self.connected
-                && self.extent.0 > 0
-                && self.extent.1 > 0
-                && self.presentation.has_frame(),
+            has_frame: self.has_visible_frame(),
             notice: self.notice.clone(),
             pointer_mode: self.input.mode() == InputMode::Pointer,
             view_only: self.view_only,
@@ -1385,7 +1394,7 @@ impl SessionView {
         let pointer = self.input.snapshot();
         if !self.rail_expanded
             || self.panel != Panel::None
-            || !self.presentation.has_frame()
+            || !self.has_visible_frame()
             || self.input.active()
             || pointer.left_down
             || pointer.middle_down

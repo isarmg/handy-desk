@@ -16,9 +16,10 @@ use crate::{
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderMap, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use device_management_protocol::MAX_MESSAGE_BYTES;
 use std::{
@@ -31,6 +32,20 @@ use xcss::{
     admin_auth::AdministratorOriginMode, admin_core::AdministratorService,
     admin_sqlite::SqliteAdministratorStore,
 };
+
+fn bearer_token(headers: &HeaderMap) -> AppResult<&str> {
+    let authorization = headers.get_all(header::AUTHORIZATION);
+    let mut values = authorization.iter();
+    let token = values
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or(AppError::Unauthorized)?;
+    if values.next().is_some() {
+        return Err(AppError::Unauthorized);
+    }
+    Ok(token)
+}
 
 #[derive(Clone)]
 pub struct WorkerState {
@@ -152,6 +167,7 @@ pub fn router(
 ) -> anyhow::Result<Router> {
     let protected = devices::routes()
         .merge(tasks::routes())
+        .merge(accounts::admin_router())
         .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let api = Router::new()
@@ -167,6 +183,14 @@ pub fn router(
         .route(
             "/device-management/v4/account/enroll",
             post(accounts::enroll),
+        )
+        .route(
+            "/device-management/v4/sharing",
+            get(accounts::device_grants),
+        )
+        .route(
+            "/device-management/v4/sharing/{username}",
+            put(accounts::set_device_grant),
         )
         .route(device_management_protocol::ENROLL_PATH, post(enroll))
         .route(

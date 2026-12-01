@@ -282,7 +282,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         feature = "live-session"
     ))]
     if !options.diagnostic {
-        return client::run(&runtime, options.host);
+        return client::run(&runtime, options.host, options.viewer);
     }
     let manager = options
         .state_dir

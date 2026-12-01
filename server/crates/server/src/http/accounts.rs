@@ -1,4 +1,4 @@
-use super::{WorkerState, clients::require_client_channel};
+use super::{InternalIdentity, WorkerState, bearer_token, clients::require_client_channel};
 use crate::{
     AppError, AppResult,
     db::{self, accounts},
@@ -6,11 +6,11 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Request, State},
+    extract::{Extension, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use device_management_protocol::{InstanceRole, MAX_ACCESS_PEERS};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,12 @@ pub(super) fn web_router() -> Router<WorkerState> {
         .route("/account/grants", get(grants))
         .route("/account/grants/{username}", put(replace_grants))
         .layer(middleware::from_fn(check_browser_origin))
+}
+
+pub(super) fn admin_router() -> Router<WorkerState> {
+    Router::new()
+        .route("/users", get(list_users).post(create_user))
+        .route("/users/{id}", delete(delete_user))
 }
 
 #[derive(Deserialize)]
@@ -68,6 +74,17 @@ struct GrantsRequest {
     device_ids: Vec<Uuid>,
 }
 
+#[derive(Serialize)]
+struct SharedUsers {
+    users: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DeviceGrantRequest {
+    allowed: bool,
+}
+
 fn json_response(status: StatusCode, body: impl Serialize) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
@@ -102,16 +119,7 @@ async fn check_browser_origin(request: Request, next: Next) -> AppResult<Respons
 }
 
 fn token_digest(headers: &HeaderMap) -> AppResult<[u8; 32]> {
-    let authorization = headers.get_all(header::AUTHORIZATION);
-    let mut values = authorization.iter();
-    let token = values
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    if values.next().is_some() {
-        return Err(AppError::Unauthorized);
-    }
+    let token = bearer_token(headers)?;
     db::validate_token(token).map_err(|_| AppError::Unauthorized)?;
     Ok(db::token_hash(token))
 }
@@ -165,21 +173,65 @@ async fn verify_credentials(
     Ok((username, account_id))
 }
 
-async fn register(
-    State(state): State<WorkerState>,
-    ContractJson(value): ContractJson<Credentials>,
-) -> AppResult<Response> {
-    let username = admin_auth::normalize_administrator_username(&value.username)
+async fn add_account(
+    state: &WorkerState,
+    credentials: Credentials,
+    administrator: Option<&str>,
+) -> AppResult<accounts::User> {
+    let username = admin_auth::normalize_administrator_username(&credentials.username)
         .map_err(|error| AppError::BadRequest(error.to_string()))?;
-    admin_auth::validate_password(&value.password)
+    admin_auth::validate_password(&credentials.password)
         .map_err(|error| AppError::BadRequest(error.to_string()))?;
-    admit_attempt(&state)?;
-    let encoded = password_work(&state, move || {
-        admin_auth::hash_password(&value.password).map_err(|error| AppError::Internal(error.into()))
+    if administrator.is_none() {
+        admit_attempt(state)?;
+    }
+    let encoded = password_work(state, move || {
+        admin_auth::hash_password(&credentials.password)
+            .map_err(|error| AppError::Internal(error.into()))
     })
     .await?;
-    accounts::register(&state.pool, &username, &encoded).await?;
-    Ok(json_response(StatusCode::CREATED, AccountName { username }))
+    accounts::register(&state.pool, username, &encoded, administrator).await
+}
+
+async fn register(
+    State(state): State<WorkerState>,
+    ContractJson(credentials): ContractJson<Credentials>,
+) -> AppResult<Response> {
+    let user = add_account(&state, credentials, None).await?;
+    Ok(json_response(
+        StatusCode::CREATED,
+        AccountName {
+            username: user.username,
+        },
+    ))
+}
+
+async fn list_users(State(state): State<WorkerState>) -> AppResult<Response> {
+    Ok(json_response(
+        StatusCode::OK,
+        accounts::list_users(&state.pool).await?,
+    ))
+}
+
+async fn create_user(
+    State(state): State<WorkerState>,
+    Extension(actor): Extension<InternalIdentity>,
+    ContractJson(credentials): ContractJson<Credentials>,
+) -> AppResult<Response> {
+    let user = add_account(&state, credentials, Some(&actor.subject)).await?;
+    Ok(json_response(StatusCode::CREATED, user))
+}
+
+async fn delete_user(
+    State(state): State<WorkerState>,
+    Extension(actor): Extension<InternalIdentity>,
+    ContractPath(id): ContractPath<Uuid>,
+) -> AppResult<StatusCode> {
+    let affected = accounts::delete_user(&state.pool, id, &actor.subject).await?;
+    for device in affected {
+        state.operations.wake_for_device(&device).notify_one();
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn login(
@@ -289,4 +341,31 @@ pub(super) async fn enroll(
     .await?;
     state.compact_wakes.notify(&affected);
     Ok(json_response(StatusCode::OK, binding))
+}
+
+pub(super) async fn device_grants(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    require_client_channel(&headers)?;
+    let token = token_digest(&headers)?;
+    let users = accounts::host_grants(&state.pool, &token).await?;
+    Ok(json_response(StatusCode::OK, SharedUsers { users }))
+}
+
+pub(super) async fn set_device_grant(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    ContractPath(username): ContractPath<String>,
+    ContractJson(value): ContractJson<DeviceGrantRequest>,
+) -> AppResult<StatusCode> {
+    require_client_channel(&headers)?;
+    let token = token_digest(&headers)?;
+    let username = admin_auth::normalize_administrator_username(&username)
+        .map_err(|error| AppError::BadRequest(error.to_string()))?;
+    let affected = accounts::set_host_grant(&state.pool, &token, &username, value.allowed).await?;
+    for device in affected {
+        state.operations.wake_for_device(&device).notify_one();
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

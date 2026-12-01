@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use base::config::keys;
+use base::{config::keys, direct_transport::client::DIRECT_PORT};
 
 #[cfg(feature = "gpui-host")]
 use hbb_common::{allow_err, config, sleep, tokio};
@@ -8,7 +8,6 @@ use hbb_common::{config::Config, log};
 
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 static DIRECT_SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
-const DEFAULT_DIRECT_PORT: u16 = 21118;
 
 pub struct DirectServer;
 
@@ -33,7 +32,7 @@ pub(crate) fn get_direct_port() -> u16 {
         .parse::<u16>()
         .ok()
         .filter(|port| *port != 0)
-        .unwrap_or(DEFAULT_DIRECT_PORT)
+        .unwrap_or(DIRECT_PORT)
 }
 
 pub fn direct_server_running() -> bool {

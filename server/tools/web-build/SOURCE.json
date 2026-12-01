@@ -9,7 +9,7 @@
     "src/inventory.rs": "e45c3b0fad589d580d274dd1dd3479cdc56a9e532b627a5165fd68c9ce6aee13",
     "src/lib.rs": "bf177d8101752ac972dd243582c865fd394d8d205aadd2bc773180af0e183198",
     "src/main.rs": "68e6b90542377c2d0f1d238c1a38014e428be99b2599a08323ccd032dfc5689b",
-    "src/server_build.rs": "faccfb652fe21910bbf7fb63cee9b72b4a9bc362c600e9d021e74e5170872fca"
+    "src/server_build.rs": "340532716962f549fc1fef0075e7c04b77cc521efc47808bb3a43f86daa49f91"
   },
   "format": 1,
   "origin": "https://github.com/isarmg/xcss",

@@ -19,7 +19,7 @@ crate-type = ["cdylib"]
 [features]
 default = ["mobile-management"]
 mobile-management = []
-mobile-session = ["dep:librustdesk", "dep:image", "dep:base"]
+mobile-session = ["dep:librustdesk", "dep:image", "dep:base", "dep:uuid"]
 test-uncapped-stream = ["mobile-session"]
 # This compatibility feature enables shared appearance only, never media.
 live-session = []
@@ -39,6 +39,7 @@ libc = "=0.2.189"
 base = { path = "../../libs/base", optional = true }
 image = { version = "0.25", default-features = false, optional = true }
 log = "0.4"
+uuid = { version = "1.3", optional = true }
 [target.'cfg(target_os = "ios")'.dependencies]
 librustdesk = { package = "rustdesk", path = "../..", default-features = false, features = ["use_dasp", "gpui-mobile-session"], optional = true }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSFileManager", "NSPathUtilities", "NSString", "NSURL", "NSError"] }

@@ -4,8 +4,10 @@
  */
 // standard includes
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <unordered_map>
@@ -20,9 +22,11 @@
 #include <boost/asio.hpp>
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <nlohmann/json.hpp>
 
 // local includes
 #include "config.h"
+#include "confighttp.h"
 #include "logging.h"
 #include "nvhttp.h"
 #include "platform/common.h"
@@ -864,12 +868,20 @@ namespace config {
     {},  // Username
     {},  // Password
     {},  // Password Salt
-    47989,  // Base port number
+    managed_base_port,  // Base port number
     "both",  // Address family
     {},  // Bind address
     {},  // log file
     {"https://127.0.0.1", "https://localhost", "https://[::1]"},  // loopback CSRF origins
   };
+
+  bool valid_managed_output_name(std::string_view name) {
+    return name.size() <= 256 &&
+           std::ranges::none_of(name, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; }) &&
+           std::ranges::adjacent_find(name, [](unsigned char first, unsigned char second) {
+             return first == 0xc2 && second >= 0x80 && second <= 0x9f;
+           }) == name.end();
+  }
 
   bool initialize_managed(const fs::path &profile) {
     std::error_code error;
@@ -883,18 +895,62 @@ namespace config {
       return false;
     }
 #endif
+
+    auto base_port = managed_base_port;
+    std::string output_name;
+    const auto capture_path = profile / "capture.json";
+    const auto capture_status = fs::symlink_status(capture_path, error);
+    if (capture_status.type() != fs::file_type::not_found) {
+      if (error || !fs::is_regular_file(capture_status)) {
+        return false;
+      }
+      std::array<char, 4097> bytes;
+      std::ifstream capture {capture_path, std::ios::binary};
+      capture.read(bytes.data(), bytes.size());
+      if (!capture.eof() || capture.bad()) {
+        return false;
+      }
+      const auto settings = nlohmann::json::parse(bytes.begin(), bytes.begin() + capture.gcount(), nullptr, false);
+      if (!settings.is_object() || settings.size() != 2 || !settings.contains("base_port") || !settings.contains("output_name") ||
+          !settings["base_port"].is_number_integer() || !settings["output_name"].is_string()) {
+        return false;
+      }
+      constexpr std::uint64_t port_stride = 32;
+      constexpr auto last_port = managed_base_port + (managed_output_limit - 1) * port_stride;
+      const auto requested_port = settings["base_port"].get<std::uint64_t>();
+      if (requested_port < managed_base_port || requested_port > last_port || (requested_port - managed_base_port) % port_stride != 0) {
+        return false;
+      }
+      base_port = static_cast<std::uint16_t>(requested_port);
+      output_name = settings["output_name"].get<std::string>();
+      if (!valid_managed_output_name(output_name) || (base_port != managed_base_port && output_name.empty())) {
+        return false;
+      }
+    }
+
+    const bool primary = base_port == managed_base_port;
+    sunshine.port = base_port;
+    video.output_name = std::move(output_name);
+    video.output_name_exact = !video.output_name.empty();
+    audio.stream = primary;
+    audio.install_steam_drivers = primary;
+    input.controller = primary;
+#ifdef __APPLE__
+    input.mouse = primary;
+#endif
     nvhttp.pkey = (profile / "host-key.pem").string();
     nvhttp.cert = (profile / "host-cert.pem").string();
     nvhttp.file_state = (profile / "clients.json").string();
     sunshine.credentials_file = (profile / "admin.json").string();
     sunshine.log_file = (profile / "sunshine.log").string();
+    const auto admin_port = base_port + confighttp::PORT_HTTPS;
     sunshine.csrf_allowed_origins = {
       "https://127.0.0.1",
       "https://localhost",
       "https://[::1]",
-      "https://127.0.0.1:47990",
-      "https://localhost:47990",
-      "https://[::1]:47990",
+      std::format("https://127.0.0.1:{}", admin_port),
+      std::format("https://localhost:{}", admin_port),
+      std::format("https://[::1]:{}", admin_port),
     };
     return true;
   }

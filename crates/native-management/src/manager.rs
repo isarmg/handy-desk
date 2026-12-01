@@ -1,7 +1,7 @@
 use crate::{
     account::{EMAIL_MAX_BYTES, valid_email, valid_password},
     binding_store::FileBindingStore,
-    enrollment::{BindingStore, EnrollmentClient, EnrollmentError, ServerOrigin},
+    enrollment::{BindingStore, EnrollmentClient, EnrollmentError, SavedBinding, ServerOrigin},
     identity::ApplicationIdentity,
     journal::FileJournal,
     private_fs::PrivateDirectory,
@@ -627,6 +627,53 @@ impl NativeManager {
         s.addresses = addresses;
         self.save_settings(Some(s)).await
     }
+    pub async fn sharing(&self) -> Result<Vec<String>> {
+        let (client, saved) = self.sharing_binding().await?;
+        let users = client.sharing(&saved).await?;
+        self.check_sharing_binding(&saved)?;
+        Ok(users)
+    }
+
+    pub async fn set_sharing(&self, username: &str, allowed: bool) -> Result<Vec<String>> {
+        let (client, saved) = self.sharing_binding().await?;
+        client.set_sharing(&saved, username, allowed).await?;
+        self.check_sharing_binding(&saved)?;
+        let users = client.sharing(&saved).await?;
+        self.check_sharing_binding(&saved)?;
+        Ok(users)
+    }
+
+    async fn sharing_binding(&self) -> Result<(EnrollmentClient, SavedBinding)> {
+        if self.identity.role != InstanceRole::Controlled {
+            return Err(Error::Denied);
+        }
+        let origin = self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|settings| settings.server.clone())
+            .ok_or(Error::Denied)?;
+        let saved = self.store.load(&origin).await?.ok_or(Error::Denied)?;
+        self.check_sharing_binding(&saved)?;
+        let client = EnrollmentClient::new(origin, self.identity)?;
+        Ok((client, saved))
+    }
+
+    fn check_sharing_binding(&self, saved: &SavedBinding) -> Result<()> {
+        let settings = self.settings.read().unwrap();
+        let binding = self.binding.read().unwrap();
+        if settings
+            .as_ref()
+            .is_some_and(|settings| &settings.server == saved.server())
+            && binding.as_ref() == Some(saved.binding())
+        {
+            Ok(())
+        } else {
+            Err(Error::Denied)
+        }
+    }
+
     pub async fn unbind(&self) -> Result<()> {
         let _guard = self.gate.lock().await;
         self.stop_owner().await?;
@@ -668,6 +715,7 @@ impl NativeManager {
         Ok(())
     }
     async fn start_owner(self: &Arc<Self>) {
+        *self.phase.write().unwrap() = "connecting".into();
         let (shutdown, receiver) = watch::channel(false);
         let this = self.clone();
         let task = tokio::spawn(async move {
@@ -751,7 +799,6 @@ impl NativeManager {
                 });
             }
         };
-        *self.phase.write().unwrap() = "connecting".into();
         tokio::select! {result=connection.run(saved.binding().clone(),caps,executor,health,shutdown.clone())=>match result{Ok(())=>Ok(()),Err(TransportError::Revoked)=>Err(EnrollmentError::Unauthorized.into()),Err(_)=>Err(Error::Unavailable)},_=sampler=>Err(Error::Unavailable)}
     }
 }
@@ -870,7 +917,9 @@ mod tests {
         let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
         assert!(NativeManager::open(root.clone(), Arc::new(UnavailableHost)).is_err());
         assert!(!manager.status().configured);
-        let origin = ServerOrigin::parse("https://example.invalid").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let binding = Binding {
             manager_id: uuid::Uuid::new_v4(),
             device_id: uuid::Uuid::new_v4(),
@@ -926,6 +975,10 @@ mod tests {
             ),
             "ManagementRequest(<redacted>)"
         );
+        manager.resume().await.unwrap();
+        assert_eq!(manager.status().phase, "connecting");
+        manager.shutdown().await.unwrap();
+        assert_eq!(manager.status().phase, "offline");
         drop(manager);
         root.write("active.json", b"corrupt", false).unwrap();
         assert!(NativeManager::open(root, Arc::new(UnavailableHost)).is_err());

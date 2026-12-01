@@ -1,9 +1,15 @@
-#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    feature = "gpui-host",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 use super::owner;
 use super::{rpc, Request, SessionPermit};
 use crate::client::Interface;
 use device_management::protocol::HostAddress;
-#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    feature = "gpui-host",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 use device_management::protocol::InstanceRole;
 use hbb_common::{
     anyhow::{Context, Error},
@@ -15,18 +21,20 @@ use hbb_common::{
     tokio, ResultType,
 };
 #[cfg(feature = "gpui-session")]
+use native_management::session::{is_valid_sunshine_output, MAX_SUNSHINE_OUTPUTS};
+use native_management::{
+    manager::Target,
+    session::{nonce, SessionBackend, Transcript, WireMessage},
+};
+#[cfg(feature = "gpui-session")]
 use rustls_pki_types::{pem::PemObject, CertificateDer};
 use std::{future::Future, time::Duration};
 #[cfg(feature = "gpui-session")]
-use std::{net::SocketAddr, num::NonZeroU16, sync::Mutex};
+use std::{net::SocketAddr, num::NonZeroU16};
 #[cfg(feature = "gpui-session")]
 use sunshine_host::{
     identity::Identity,
     stream_control::{PreparedStream, StreamControl, VideoMode},
-};
-use native_management::{
-    manager::Target,
-    session::{nonce, SessionBackend, Transcript, WireMessage},
 };
 
 const SUNSHINE_CONTROL_LIMIT: usize = 32 * 1024;
@@ -52,10 +60,10 @@ struct AuthenticatedTarget {
     backend: SessionBackend,
 }
 
-async fn send(stream: &mut Stream, message: &WireMessage) -> ResultType<()> {
+pub(super) async fn send(stream: &mut Stream, message: &WireMessage) -> ResultType<()> {
     stream.send_raw(serde_json::to_vec(message)?).await
 }
-async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
+pub(super) async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
     let packet = hbb_common::timeout(CONNECT_TIMEOUT, stream.next())
         .await
         .context("Management handshake timed out")?
@@ -71,7 +79,10 @@ async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
     Ok(serde_json::from_slice(&packet)?)
 }
 
-#[cfg(all(feature = "gpui-host", not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(all(
+    feature = "gpui-host",
+    not(any(target_os = "android", target_os = "ios"))
+))]
 pub(crate) async fn accept(stream: &mut Stream, host_key: &[u8]) -> ResultType<SessionPermit> {
     let manager = owner()?;
     if !manager.configured() {
@@ -291,14 +302,22 @@ pub(crate) async fn send_sunshine_heartbeat(stream: &mut Stream) -> ResultType<(
 
 #[cfg(feature = "gpui-session")]
 fn controller_identity() -> ResultType<Identity> {
-    static CREATE: Mutex<()> = Mutex::new(());
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let owner = super::owner()?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let directory = owner.private_directory();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let directory = &native_management::private_fs::desktop_directory(false)?;
+    controller_identity_in(directory)
+}
+
+#[cfg(feature = "gpui-session")]
+fn controller_identity_in(
+    directory: &native_management::private_fs::PrivateDirectory,
+) -> ResultType<Identity> {
     const FILE: &str = "sunshine-controller.pem";
     const CERT_END: &str = "-----END CERTIFICATE-----";
-    let _creation = CREATE
-        .lock()
-        .map_err(|_| hbb_common::anyhow::anyhow!("Controller identity storage is unavailable"))?;
-    let owner = super::owner()?;
-    let directory = owner.private_directory();
+    let _creation = directory.lock_blocking("sunshine-controller.lock")?;
     if let Some(bytes) = directory.read(FILE, 16 * 1024)? {
         let document = std::str::from_utf8(&bytes)?;
         let end = document
@@ -326,6 +345,7 @@ pub(crate) async fn open_sunshine_target<T, F, A>(
     id: uuid::Uuid,
     direct_address: Option<HostAddress>,
     mode: VideoMode,
+    output: Option<&str>,
     open: F,
 ) -> ResultType<T>
 where
@@ -335,13 +355,18 @@ where
     if config::is_incoming_only() {
         bail!("Unsupported managed session type");
     }
+    if output.is_some_and(|name| !is_valid_sunshine_output(name)) {
+        bail!("Invalid Sunshine output name");
+    }
     try_target_addresses(id, direct_address, |target| {
         let open = open.clone();
         async move {
-            let target =
-                tokio::time::timeout(Duration::from_secs(24), prepare_sunshine(target, mode))
-                    .await
-                    .context("Sunshine launch timed out")??;
+            let target = tokio::time::timeout(
+                Duration::from_secs(24),
+                prepare_sunshine(target, mode, output),
+            )
+            .await
+            .context("Sunshine launch timed out")??;
             open(target).await
         }
     })
@@ -349,9 +374,53 @@ where
 }
 
 #[cfg(feature = "gpui-session")]
+pub(crate) async fn sunshine_outputs(
+    id: uuid::Uuid,
+    direct_address: Option<HostAddress>,
+) -> ResultType<Vec<String>> {
+    if config::is_incoming_only() {
+        bail!("Unsupported managed session type");
+    }
+    try_target_addresses(id, direct_address, |target| async move {
+        if target.backend != SessionBackend::Sunshine {
+            bail!("Only desktop hosts support selecting an output");
+        }
+        request_sunshine_outputs(target.stream).await
+    })
+    .await
+}
+
+#[cfg(feature = "gpui-session")]
+async fn request_sunshine_outputs(mut stream: Stream) -> ResultType<Vec<String>> {
+    stream.set_max_packet_length(SUNSHINE_CONTROL_LIMIT);
+    send(&mut stream, &WireMessage::SunshineOutputsRequest {}).await?;
+    let WireMessage::SunshineOutputs { names } =
+        receive(&mut stream).await.map_err(output_request_error)?
+    else {
+        bail!("Managed Sunshine host did not provide its output list");
+    };
+    if names.len() > MAX_SUNSHINE_OUTPUTS
+        || names.iter().any(|name| !is_valid_sunshine_output(name))
+    {
+        bail!("Sunshine host reported invalid outputs");
+    }
+    Ok(names)
+}
+
+#[cfg(feature = "gpui-session")]
+fn output_request_error(error: Error) -> Error {
+    if handshake_closed(&error) {
+        hbb_common::anyhow::anyhow!("The controlled device closed its output request: {error}")
+    } else {
+        error
+    }
+}
+
+#[cfg(feature = "gpui-session")]
 async fn prepare_sunshine(
     target: AuthenticatedTarget,
     mode: VideoMode,
+    output: Option<&str>,
 ) -> ResultType<ManagedTarget> {
     let AuthenticatedTarget {
         mut stream,
@@ -360,6 +429,9 @@ async fn prepare_sunshine(
         backend,
     } = target;
     if backend == SessionBackend::OneKvm {
+        if output.is_some() {
+            bail!("One-KVM does not support selecting an output");
+        }
         return Ok(ManagedTarget::OneKvm {
             stream,
             key,
@@ -375,17 +447,29 @@ async fn prepare_sunshine(
         &mut stream,
         &WireMessage::SunshineClient {
             certificate_pem: identity.certificate_pem().to_owned(),
+            output: output.map(str::to_owned),
         },
     )
     .await?;
+    let response = receive(&mut stream).await.map_err(|error| {
+        if output.is_some() {
+            output_request_error(error)
+        } else {
+            error
+        }
+    })?;
     let WireMessage::SunshineReady {
         certificate_pem,
         https_port,
         rtsp_port,
-    } = receive(&mut stream).await?
+        output: selected_output,
+    } = response
     else {
         bail!("Managed Sunshine host did not prepare a stream");
     };
+    if output.is_some() && selected_output.as_deref() != output {
+        bail!("The controlled device did not confirm the requested output");
+    }
     let mut certificates = CertificateDer::pem_slice_iter(certificate_pem.as_bytes());
     let pin = certificates
         .next()
@@ -430,6 +514,31 @@ mod tests {
     use super::*;
     use device_management::protocol::{Binding, SessionKey};
     use hbb_common::{sodiumoxide::crypto::sign, tcp, uuid};
+
+    #[cfg(all(feature = "gpui-session", target_os = "linux"))]
+    #[test]
+    fn concurrent_viewers_load_the_same_controller_certificate() {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let parent =
+            std::env::temp_dir().join(format!("handy-controller-{}", uuid::Uuid::new_v4()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&parent)
+            .unwrap();
+        let directory = native_management::private_fs::PrivateDirectory::open(&parent).unwrap();
+        std::thread::scope(|scope| {
+            let load = || {
+                controller_identity_in(&directory)
+                    .unwrap()
+                    .certificate_der()
+            };
+            let first = scope.spawn(load);
+            let second = scope.spawn(load);
+            assert_eq!(first.join().unwrap(), second.join().unwrap());
+        });
+        std::fs::remove_dir_all(parent).unwrap();
+    }
 
     #[tokio::test]
     async fn candidates_are_tried_in_order_after_timeout_and_rejection() {
@@ -566,6 +675,41 @@ mod tests {
         controller.set_max_packet_length(4096);
         host.set_max_packet_length(4096);
         (controller, host, identity)
+    }
+
+    #[cfg(feature = "gpui-session")]
+    #[tokio::test]
+    async fn authenticated_output_discovery_checks_the_response_bounds() {
+        let names = vec!["Primary display".to_owned(), "Display 2".to_owned()];
+        for (reported, valid) in [
+            (names.clone(), true),
+            (vec!["display\nname".into()], false),
+            (vec!["x".repeat(257)], false),
+            (
+                vec!["Extra display".into(); MAX_SUNSHINE_OUTPUTS + 1],
+                false,
+            ),
+        ] {
+            let (controller, mut host, _) = encrypted_pair().await;
+            let host = async move {
+                assert!(matches!(
+                    receive(&mut host).await.unwrap(),
+                    WireMessage::SunshineOutputsRequest {}
+                ));
+                send(&mut host, &WireMessage::SunshineOutputs { names: reported })
+                    .await
+                    .unwrap();
+            };
+            let (result, ()) = tokio::join!(request_sunshine_outputs(controller), host);
+            if valid {
+                assert_eq!(result.unwrap(), names);
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "Sunshine host reported invalid outputs"
+                );
+            }
+        }
     }
 
     #[tokio::test]

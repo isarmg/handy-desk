@@ -1,6 +1,6 @@
 export const ACCOUNT = '/api/v1/account';
 export const ADMIN_AUTH = '/api/v1/auth';
-export const ADMIN_DEVICES = '/api/v1/rustdesk/devices';
+export const ADMIN_USERS = '/api/v1/users';
 
 export class ApiError extends Error {
   constructor(status, code, requestId) {
@@ -11,12 +11,11 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(path, { session, method = 'GET', body, signal, idempotencyKey, valid } = {}) {
+export async function request(path, { session, method = 'GET', body, signal, valid } = {}) {
   const headers = new Headers({ Accept: 'application/json' });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   if (session?.mode === 'account') headers.set('Authorization', `Bearer ${session.token}`);
   if (session?.mode === 'admin' && method !== 'GET') headers.set('X-CSRF-Token', session.csrf_token);
-  if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey);
   const response = await fetch(path, {
     method, headers, signal, cache: 'no-store',
     credentials: session?.mode === 'account' || path.startsWith(ACCOUNT) ? 'omit' : 'same-origin',

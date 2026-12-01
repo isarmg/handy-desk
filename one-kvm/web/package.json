@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "cargo +1.100.0 run --locked --offline --manifest-path ../tools/web-build/Cargo.toml -- build --product-root .. --offline",
-    "dev": "cargo +1.100.0 run --locked --offline --manifest-path ../tools/web-build/Cargo.toml -- serve --product-root .. --offline --debug",
+    "dev": "cargo +1.100.0 run --locked --offline --manifest-path ../tools/web-build/Cargo.toml -- serve --product-root .. --offline",
     "preview": "cargo +1.100.0 run --locked --offline --manifest-path ../tools/web-build/Cargo.toml -- preview --product-root ..",
     "check": "cargo +1.100.0 check --locked --offline --manifest-path xcss-web/Cargo.toml --target wasm32-unknown-unknown",
     "test:browser": "node tests/managed-browser.mjs",

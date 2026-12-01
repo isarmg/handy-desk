@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    engine::{ExecutionRecord, JournalError},
+    engine::{ExecutionRecord, JournalError, MAX_PENDING_RESULTS},
     host::HostError,
 };
 use async_trait::async_trait;
@@ -71,13 +71,11 @@ impl Journal for Facts {
         Ok(self.0.lock().unwrap().get(id).cloned())
     }
     async fn create(&self, id: &str, r: &ExecutionRecord) -> Result<(), JournalError> {
-        assert!(
-            self.0
-                .lock()
-                .unwrap()
-                .insert(id.into(), r.clone())
-                .is_none()
-        );
+        let mut facts = self.0.lock().unwrap();
+        if facts.values().filter(|record| !record.acknowledged).count() >= MAX_PENDING_RESULTS {
+            return Err(JournalError::Full);
+        }
+        assert!(facts.insert(id.into(), r.clone()).is_none());
         Ok(())
     }
     async fn replace(&self, id: &str, r: &ExecutionRecord) -> Result<(), JournalError> {

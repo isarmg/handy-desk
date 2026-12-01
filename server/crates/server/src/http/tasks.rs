@@ -2,7 +2,7 @@ use super::{HistoryReadPermit, InternalIdentity, WorkerState};
 use crate::{
     AppError, AppResult,
     model::OperationResolutionRequest,
-    operations::{OperationSummary, OperationView},
+    operations::{OperationSummary, OperationView, server_date_bounds, server_date_range_bounds},
 };
 use axum::{
     Json, Router,
@@ -76,41 +76,22 @@ async fn device_tasks(
     ContractPath(id): ContractPath<String>,
     xcss::server_cli::ContractQuery(query): xcss::server_cli::ContractQuery<TaskListQuery>,
 ) -> AppResult<Response> {
-    query.validate()?;
+    let query = query.parse()?;
     let permit = state.history_reads.acquire(&id)?;
     let task = tokio::spawn(async move {
-        let bytes = if query.recent.is_some() {
-            serde_json::to_vec(
+        let bytes = match query {
+            TaskHistoryFilter::Recent => serde_json::to_vec(
                 &state
                     .operations
                     .recent_for_actor(&actor.subject, &id)
                     .await?,
-            )
-        } else if let (Some(start), Some(end)) = (&query.start_date, &query.end_date) {
-            serde_json::to_vec(
+            ),
+            TaskHistoryFilter::Dates { range, cursor } => serde_json::to_vec(
                 &state
                     .operations
-                    .history_range_for_actor(
-                        &actor.subject,
-                        &id,
-                        start,
-                        end,
-                        query.cursor.as_deref(),
-                    )
+                    .history_for_actor_bounds(&actor.subject, &id, Some(range), cursor.as_deref())
                     .await?,
-            )
-        } else {
-            serde_json::to_vec(
-                &state
-                    .operations
-                    .history_for_actor(
-                        &actor.subject,
-                        &id,
-                        query.date.as_deref(),
-                        query.cursor.as_deref(),
-                    )
-                    .await?,
-            )
+            ),
         }
         .map_err(|error| AppError::Internal(error.into()))?;
         if bytes.len() > 8 * 1024 * 1024 {
@@ -134,25 +115,35 @@ pub(super) struct TaskListQuery {
     end_date: Option<String>,
     cursor: Option<String>,
 }
+
+pub(super) enum TaskHistoryFilter {
+    Recent,
+    Dates {
+        range: (i64, i64),
+        cursor: Option<String>,
+    },
+}
+
 impl TaskListQuery {
-    pub(super) fn validate(&self) -> AppResult<()> {
+    pub(super) fn parse(self) -> AppResult<TaskHistoryFilter> {
         match (
-            &self.recent,
-            &self.date,
-            &self.start_date,
-            &self.end_date,
-            &self.cursor,
+            self.recent,
+            self.date,
+            self.start_date,
+            self.end_date,
+            self.cursor,
         ) {
-            (Some(50), None, None, None, None) => {}
-            (None, Some(date), None, None, _) => {
-                crate::operations::server_date_bounds(date)?;
-            }
-            (None, None, Some(start), Some(end), _) => {
-                crate::operations::server_date_range_bounds(start, end)?;
-            }
-            _ => return Err(AppError::BadRequest("无效的任务日志查询参数".into())),
+            (Some(50), None, None, None, None) => Ok(TaskHistoryFilter::Recent),
+            (None, Some(date), None, None, cursor) => Ok(TaskHistoryFilter::Dates {
+                range: server_date_bounds(&date)?,
+                cursor,
+            }),
+            (None, None, Some(start), Some(end), cursor) => Ok(TaskHistoryFilter::Dates {
+                range: server_date_range_bounds(&start, &end)?,
+                cursor,
+            }),
+            _ => Err(AppError::BadRequest("无效的任务日志查询参数".into())),
         }
-        Ok(())
     }
 }
 

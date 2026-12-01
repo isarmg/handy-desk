@@ -1,6 +1,6 @@
-use device_management::protocol::{Binding, SessionKey, validate_revision};
+use device_management::protocol::{validate_revision, Binding, SessionKey};
 use hmac::{Hmac, KeyInit, Mac};
-use rand::{TryRng, rngs::SysRng};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -100,6 +100,12 @@ pub fn nonce() -> Result<String, SessionError> {
     Ok(hex::encode(bytes))
 }
 
+pub const MAX_SUNSHINE_OUTPUTS: usize = 8;
+
+pub fn is_valid_sunshine_output(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionBackend {
@@ -126,11 +132,19 @@ pub enum WireMessage {
     },
     SunshineClient {
         certificate_pem: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    SunshineOutputsRequest {},
+    SunshineOutputs {
+        names: Vec<String>,
     },
     SunshineReady {
         certificate_pem: String,
         https_port: u16,
         rtsp_port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
     },
     SunshineHeartbeat {},
 }
@@ -138,6 +152,38 @@ pub enum WireMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sunshine_default_messages_keep_the_original_wire_shape() {
+        let original_request = serde_json::json!({
+            "type": "sunshine_client",
+            "certificate_pem": "fixture",
+        });
+        let request: WireMessage = serde_json::from_value(original_request.clone()).unwrap();
+        assert!(matches!(
+            request,
+            WireMessage::SunshineClient { output: None, .. }
+        ));
+        assert_eq!(serde_json::to_value(request).unwrap(), original_request);
+        let picked = WireMessage::SunshineClient {
+            certificate_pem: "fixture".into(),
+            output: Some("Display 2".into()),
+        };
+        assert_eq!(serde_json::to_value(picked).unwrap()["output"], "Display 2");
+
+        let original_response = serde_json::json!({
+            "type": "sunshine_ready",
+            "certificate_pem": "fixture",
+            "https_port": 47984,
+            "rtsp_port": 48010,
+        });
+        let response: WireMessage = serde_json::from_value(original_response.clone()).unwrap();
+        assert!(matches!(
+            response,
+            WireMessage::SunshineReady { output: None, .. }
+        ));
+        assert_eq!(serde_json::to_value(response).unwrap(), original_response);
+    }
 
     #[test]
     fn accepted_sessions_require_an_explicit_backend() {

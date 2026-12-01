@@ -94,4 +94,4 @@ jobs:
           test "$status" -eq 2
           grep -F 'Missing the Handy Desk streaming profile or owner pipe.' "$RUNNER_TEMP/sunshine-startup.txt"
           "$RUNNER_TEMP/sunshine-build/tests/test_sunshine" \
-            --gtest_filter='ConfigHttpTest.*:ClientAuthorizationTest.*'
+            --gtest_filter='ConfigHttpTest.*:ClientAuthorizationTest.*:ManagedProfileTest.*'

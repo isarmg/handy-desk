@@ -54,17 +54,22 @@ fn send(value: &[u8], error: RwSignal<String>) {
     }
 }
 
-fn key(event: web_sys::KeyboardEvent, down: bool, error: RwSignal<String>) {
+fn key(event: web_sys::KeyboardEvent, down: bool, held: StoredValue<u8>, error: RwSignal<String>) {
     if let Some(usage) = hid::usage(&event.code()) {
         event.prevent_default();
         if event.repeat() {
             return;
         }
-        let modifier = u8::from(event.ctrl_key())
+        let reported = u8::from(event.ctrl_key())
             | (u8::from(event.shift_key()) << 1)
             | (u8::from(event.alt_key()) << 2)
             | (u8::from(event.meta_key()) << 3);
-        send(&hid::keyboard(down, usage, modifier), error);
+        let tracked = held.get_value() & (reported | (reported << 4));
+        let tracked = hid::update_modifiers(tracked, usage, down);
+        held.set_value(tracked);
+        // A modifier held before the viewport received focus has no known side.
+        let modifiers = tracked | (reported & !(tracked | (tracked >> 4)));
+        send(&hid::keyboard(down, usage, modifiers), error);
     }
 }
 
@@ -113,14 +118,26 @@ fn shortcut(
 ) -> impl IntoView {
     h::button()
         .on(xcss_web::ev::click, move |_| {
-            send(&hid::keyboard(true, usage, modifier), error);
-            send(&hid::keyboard(false, usage, 0), error);
+            tap_key(usage, modifier, 0, error);
         })
         .child(label)
 }
 
+fn tap_key(usage: u8, modifiers: u8, released_modifiers: u8, error: RwSignal<String>) {
+    send(&hid::keyboard(true, usage, modifiers), error);
+    send(&hid::keyboard(false, usage, released_modifiers), error);
+}
+
 fn virtual_keyboard(error: RwSignal<String>) -> impl IntoView {
     let modifiers = RwSignal::new(0u8);
+    let key_button = move |label: String, usage| {
+        h::button()
+            .on(xcss_web::ev::click, move |_| {
+                let held = modifiers.get_untracked();
+                tap_key(usage, held, held, error);
+            })
+            .child(label)
+    };
     h::details().child((
         h::summary().child("屏幕键盘"),
         h::div().class("actions").child(
@@ -157,13 +174,7 @@ fn virtual_keyboard(error: RwSignal<String>) -> impl IntoView {
             .map(|character| {
                 let (usage, _) = hid::character(character)
                     .expect("invariant: screen keyboard contains mapped ASCII keys");
-                h::button()
-                    .on(xcss_web::ev::click, move |_| {
-                        let modifier = modifiers.get_untracked();
-                        send(&hid::keyboard(true, usage, modifier), error);
-                        send(&hid::keyboard(false, usage, modifier), error);
-                    })
-                    .child(character.to_ascii_uppercase().to_string())
+                key_button(character.to_ascii_uppercase().to_string(), usage)
             })
             .collect::<Vec<_>>(),
         ),
@@ -173,7 +184,7 @@ fn virtual_keyboard(error: RwSignal<String>) -> impl IntoView {
             ]
             .into_iter()
             .enumerate()
-            .map(|(index, label)| shortcut(label, 58 + index as u8, 0, error))
+            .map(|(index, label)| key_button(label.into(), 58 + index as u8))
             .chain(
                 [
                     ("←", 80),
@@ -190,7 +201,7 @@ fn virtual_keyboard(error: RwSignal<String>) -> impl IntoView {
                     ("End", 77),
                 ]
                 .into_iter()
-                .map(|(label, usage)| shortcut(label, usage, 0, error)),
+                .map(|(label, usage)| key_button(label.into(), usage)),
             )
             .collect::<Vec<_>>(),
         ),
@@ -211,6 +222,7 @@ fn virtual_keyboard(error: RwSignal<String>) -> impl IntoView {
 pub fn page(platform: RwSignal<crate::models::Platform>) -> impl IntoView {
     let mode = RwSignal::new("h264".to_owned());
     let relative = RwSignal::new(false);
+    let held_modifiers = StoredValue::new(0u8);
     let state = RwSignal::new("点击连接开始查看画面。".to_owned());
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -338,8 +350,13 @@ pub fn page(platform: RwSignal<crate::models::Platform>) -> impl IntoView {
             .id("kvm-viewport")
             .class("viewport")
             .tabindex(0)
-            .on(xcss_web::ev::keydown, move |event| key(event, true, error))
-            .on(xcss_web::ev::keyup, move |event| key(event, false, error))
+            .on(xcss_web::ev::keydown, move |event| {
+                key(event, true, held_modifiers, error)
+            })
+            .on(xcss_web::ev::keyup, move |event| {
+                key(event, false, held_modifiers, error)
+            })
+            .on(xcss_web::ev::blur, move |_| held_modifiers.set_value(0))
             .on(xcss_web::ev::contextmenu, |event| event.prevent_default())
             .on(xcss_web::ev::pointermove, move |event| {
                 if relative.get_untracked() {
@@ -373,10 +390,10 @@ pub fn page(platform: RwSignal<crate::models::Platform>) -> impl IntoView {
             })
             .on(xcss_web::ev::wheel, move |event| {
                 event.prevent_default();
-                send(
-                    &hid::mouse(4, 0, 0, if event.delta_y() > 0. { -1 } else { 1 }),
-                    error,
-                );
+                let delta = event.delta_y();
+                if delta != 0. {
+                    send(&hid::mouse(4, 0, 0, if delta > 0. { -1 } else { 1 }), error);
+                }
             })
             .child((
                 h::video()

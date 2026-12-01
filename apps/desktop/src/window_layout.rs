@@ -8,18 +8,6 @@ pub fn window_sizes(work: [f32; 2], _host: bool) -> ([f32; 2], [f32; 2]) {
     (initial, minimum)
 }
 
-pub fn card_columns(width: f32) -> u16 {
-    ((width + 16.) / 252.).floor().clamp(1., 4.) as u16
-}
-
-pub fn peer_status(online: Option<bool>) -> &'static str {
-    match online {
-        Some(true) => "在线",
-        Some(false) => "离线",
-        None => "状态未知",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,16 +23,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn cards_reflow_and_unknown_status_never_claims_online() {
-        assert_eq!(card_columns(300.), 1);
-        assert_eq!(card_columns(660.), 2);
-        assert_eq!(card_columns(1024.), 4);
-        assert_eq!(card_columns(4096.), 4);
-        assert_eq!(peer_status(None), "状态未知");
-        assert_eq!(peer_status(Some(false)), "离线");
-        assert_eq!(peer_status(Some(true)), "在线");
     }
 }

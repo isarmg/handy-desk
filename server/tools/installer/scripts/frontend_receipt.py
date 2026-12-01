@@ -286,23 +286,6 @@ class Packages:
             raise ValueError('rendered third-party input has no exact source owner')
         return None
 
-    def sdk_fonts(self):
-        candidates=[path for path in self.vendors if self.vendors[path]['name']=='@xcss/web']
-        for path in ('vendor/xcss','web/vendor/xcss'):
-            if path not in candidates and (self.root/path/'SOURCE.json').exists() and self.vendor(path)['name']=='@xcss/web':
-                candidates.append(path)
-        if len(candidates)>1:raise ValueError('font inputs have ambiguous vendored source owners')
-        if candidates:
-            owner=candidates[0];self.archive(owner)
-            mapping=self.vendors[owner]['archive_files']
-            prefix='web-fonts/' if self.loaded[owner].get('kind') in ('git','product') else 'dist/web-fonts/'
-            original=prefix+'provenance.json'
-            matches=[name for name,value in mapping.items() if value==original]
-            if len(matches)!=1:raise ValueError('vendored font provenance requires one original archive input')
-            return owner,(self.root/owner/matches[0]).parent,prefix
-        owner='node_modules/@xcss/web';self.archive(owner)
-        return owner,self.root/owner/'dist/web-fonts','dist/web-fonts/'
-
 
 def original_notices(package,stage,name):
     license_=package['package'].get('license')
@@ -423,6 +406,67 @@ def rendered_components(source_root,root,stage,data,recorded,target_files):
     return components,packages
 
 
+MAPLE_FONT = 'MapleMonoFull-Regular.woff2'
+MAPLE_ASSET_HASHES = {
+    MAPLE_FONT: '1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b',
+    'OFL.txt': 'eb2d28d2e565a0757e3d64e34ebb452e75a0cad87c0ab3faf4e08ba7596de902',
+}
+
+
+def maple_font_components(source_root, root, stage, recorded, target):
+    fonts = {name for name in recorded if Path(name).suffix.lower() in sbom.FONT_SUFFIXES}
+    if not fonts:
+        if (root / 'public/fonts' / MAPLE_FONT).exists():
+            raise ValueError('embedded Web omits the reviewed Maple Regular asset')
+        return []
+    if fonts != {f'fonts/{MAPLE_FONT}'}:
+        raise ValueError('embedded Web contains a font outside the reviewed Maple Regular asset')
+
+    product, revision = product_sources.identity(source_root)
+    directory = (root / 'public/fonts').relative_to(product).as_posix()
+    inputs = []
+
+    def read_source(name):
+        path = f'{directory}/{name}'
+        contents = product_sources.committed_file(product, revision, path)
+        checksum = hashlib.sha256(contents).hexdigest()
+        if recorded.get(f'fonts/{name}') != checksum or MAPLE_ASSET_HASHES.get(name, checksum) != checksum:
+            raise ValueError('embedded Maple input differs from the reviewed font source')
+        inputs.append({'path': path, 'sha256': checksum})
+        return contents, checksum
+
+    provenance_raw, provenance_hash = read_source('provenance.json')
+    provenance = json.loads(provenance_raw, object_pairs_hook=unique_fields)
+    if not isinstance(provenance, dict) or provenance.get('assets') != MAPLE_ASSET_HASHES:
+        raise ValueError('embedded Maple provenance does not identify the reviewed font and license')
+    version = sbom.text(provenance.get('source_version'), 128)
+    read_source(MAPLE_FONT)
+    license_bytes, license_hash = read_source('OFL.txt')
+    license_path = 'share/licenses/frontend/maple-font/OFL.txt'
+    retain(stage, license_path, license_bytes)
+    retain(stage, 'share/build-inputs/frontend/font-provenance.json', provenance_raw)
+    return [{
+        'ref': 'urn:maple-font:regular:' + provenance_hash,
+        'type': 'data',
+        'name': 'Maple Mono Regular',
+        'version': version,
+        'source': {
+            'url': product_sources.source_url(product, revision, f'{directory}/provenance.json'),
+            'sha256': provenance_hash,
+        },
+        'licenses': [
+            {'name': 'SIL Open Font License 1.1', 'path': license_path, 'sha256': license_hash},
+        ],
+        'delivery': 'embedded',
+        'files': [target],
+        'dependencies': [],
+        'embedding': {
+            'kind': 'compiled-resource', 'input_root': 'build',
+            'source_files': inputs, 'target_files': [target],
+        },
+    }]
+
+
 def generate(source_root,stage,metadata,binary):
     source_root=Path(source_root).resolve(strict=True);stage=Path(stage).resolve(strict=True)
     specification=sbom.load(source_root/'xcss-web-build.json')
@@ -442,7 +486,6 @@ def generate(source_root,stage,metadata,binary):
     sbom.fields(compiled,['format','files'])
     if compiled['format']!='web-assets-v1':raise ValueError('current compiled Web receipt is unavailable')
     compiled_files=output_inventory(compiled['files'],compiled=True)
-    compiled_hashes=set(compiled_files.values())
     if recorded!=compiled_files or any('size' in item and item['size']!=(distribution/item['path']).stat().st_size for item in compiled['files']):
         raise ValueError('rendered Web output is not present in the actual compiled Server')
     if any(name.endswith('.wasm') for name in recorded):
@@ -459,46 +502,9 @@ def generate(source_root,stage,metadata,binary):
     elif 'rust' in data:
         raise ValueError('Rust runtime receipt has no actual WASM output')
     target={'path':sbom.relative(binary),'sha256':sbom.digest(stage/binary),'archive_entry':None}
-    components,packages=rendered_components(source_root,root,stage,data,recorded,lambda names:[target])
-    if any(name.endswith(".woff2") for name in recorded):
-        sdk_owner,font_directory,font_prefix=packages.sdk_fonts()
-        sdk=packages.archive(sdk_owner)
-        provenance_raw=sdk['files'][font_prefix+'provenance.json']
-        provenance=json.loads(provenance_raw,object_pairs_hook=unique_fields)
-        provenance_path=font_directory/'provenance.json'
-        if sbom.digest(provenance_path)!=hashlib.sha256(provenance_raw).hexdigest():
-            raise ValueError('font source provenance differs from its original distribution')
-        retain(stage,'share/build-inputs/frontend/font-provenance.json',provenance_raw)
-        font_files=[]
-        for name,expected in provenance['assets'].items():
-            if not name.endswith('.woff2'):continue
-            original=sdk['files'][font_prefix+name]
-            if hashlib.sha256(original).hexdigest()!=expected or expected not in compiled_hashes:
-                raise ValueError('current complete font differs from its original source or compiled resource')
-            path=font_directory/name
-            if sbom.digest(path)!=expected:raise ValueError('compiled font input differs from its provenance')
-            font_files.append({'path':path.relative_to(source_root).as_posix(),'sha256':expected})
-        licenses=[]
-        for name in ('OFL.txt','CJK-LICENSE.txt','NORMAL-LICENSE.txt'):
-            content=sdk['files'][font_prefix+name]
-            if hashlib.sha256(content).hexdigest()!=provenance['assets'][name]:raise ValueError('font license differs from its provenance')
-            path='share/licenses/frontend/maple-font/'+name;destination=retain(stage,path,content)
-            licenses.append({'name':'SIL Open Font License 1.1','path':path,'sha256':sbom.digest(destination)})
-        if not font_files:
-            raise ValueError('complete font component has no actual compiled font inputs')
-        font_files.append({'path':provenance_path.relative_to(source_root).as_posix(),'sha256':sbom.digest(provenance_path)})
-        cjk_source={'url':provenance['cjk']['upstream'].replace('/tag/','/download/')+'/'+provenance['cjk']['archive'],'sha256':provenance['cjk']['sha256']}
-        for original in (provenance['latin'],cjk_source):
-            download(original['url'],original['sha256'])
-        cjk_ref='urn:maple-font:cjk:'+sbom.sha(cjk_source['sha256'])
-        components.append({'ref':cjk_ref,'type':'data','name':'Maple Mono CJK font inputs',
-            'version':provenance['cjk']['upstream'].rsplit('/tag/',1)[-1],'source':cjk_source,
-            'licenses':[item for item in licenses if item['path'].endswith('/CJK-LICENSE.txt')],'delivery':'embedded','files':[target],'dependencies':[],
-            'embedding':{'kind':'compiled-resource','input_root':'build','source_files':font_files,'target_files':[target]}})
-        components.append({'ref':'urn:maple-font:complete:'+provenance['source_commit'],'type':'data','name':'Maple Mono complete fonts',
-            'version':provenance['source_version'],'source':{'url':provenance['latin']['url'],'sha256':provenance['latin']['sha256']},
-            'licenses':licenses,'delivery':'embedded','files':[target],'dependencies':[cjk_ref],
-            'embedding':{'kind':'compiled-resource','input_root':'build','source_files':font_files,'target_files':[target]}})
+    fonts = maple_font_components(source_root, root, stage, recorded, target)
+    components,_=rendered_components(source_root,root,stage,data,recorded,lambda names:[target])
+    components.extend(fonts)
     external=stage/'share/external-components.json';receipt=sbom.load(external)
     receipt['components'].extend(components)
     external.write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n');external.chmod(0o644)

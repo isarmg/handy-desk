@@ -1,5 +1,12 @@
 use std::path::PathBuf;
 
+#[cfg_attr(not(feature = "live-session"), allow(dead_code))]
+pub struct ViewerOptions {
+    pub device_id: uuid::Uuid,
+    pub endpoint: Option<String>,
+    pub output: Option<String>,
+}
+
 pub struct Options {
     pub diagnostic: bool,
     pub host: bool,
@@ -11,6 +18,7 @@ pub struct Options {
     pub ivf: Option<PathBuf>,
     pub report: Option<PathBuf>,
     pub state_dir: Option<PathBuf>,
+    pub viewer: Option<ViewerOptions>,
 }
 impl Options {
     pub fn parse() -> Result<Self, Box<dyn std::error::Error>> {
@@ -22,6 +30,47 @@ impl Options {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut result = Self::default();
         let arguments: Vec<_> = arguments.into_iter().collect();
+        if arguments
+            .first()
+            .is_some_and(|arg| arg == "--session-window")
+        {
+            if !cfg!(feature = "live-session") {
+                return Err("Session windows require the desktop controller".into());
+            }
+            let [_, device_id, parameters @ ..] = arguments.as_slice() else {
+                return Err("A session window requires a device ID".into());
+            };
+            let device_id = device_id.parse::<uuid::Uuid>()?;
+            let (parameters, remainder) = parameters.as_chunks::<2>();
+            if device_id.is_nil() || !remainder.is_empty() {
+                return Err("Invalid session window request".into());
+            }
+            let mut endpoint = None;
+            let mut output = None;
+            for [name, value] in parameters {
+                match name.as_str() {
+                    "--endpoint" if endpoint.is_none() => {
+                        endpoint = Some(
+                            device_management::protocol::HostAddress::parse(
+                                value,
+                                base::direct_transport::client::DIRECT_PORT,
+                            )?
+                            .to_string(),
+                        );
+                    }
+                    "--output" if output.is_none() && valid_output(value) => {
+                        output = Some(value.clone());
+                    }
+                    _ => return Err("Invalid or duplicate session window parameter".into()),
+                }
+            }
+            result.viewer = Some(ViewerOptions {
+                device_id,
+                endpoint,
+                output,
+            });
+            return Ok(result);
+        }
         if let Some(command) = crate::virtual_display_cli::Command::parse(&arguments)? {
             if !crate::virtual_display_cli::SUPPORTED_BUILD {
                 return Err(
@@ -82,6 +131,10 @@ impl Options {
     }
 }
 
+fn valid_output(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -95,6 +148,7 @@ impl Default for Options {
             ivf: None,
             report: None,
             state_dir: None,
+            viewer: None,
         }
     }
 }
@@ -199,5 +253,40 @@ mod tests {
         assert_eq!(options.seconds, Some(30));
         assert!(parse(&["--seconds", "0"]).is_err());
         assert!(parse(&["--seconds", "601"]).is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "live-session")]
+    fn session_window_requires_a_device_and_normalizes_the_optional_address() {
+        let id = "9bd728f5-911f-4b92-91c1-a07e3f42e468";
+        let viewer = parse(&[
+            "--session-window",
+            id,
+            "--endpoint",
+            "Host.Example.test",
+            "--output",
+            "Display 2",
+        ])
+        .unwrap()
+        .viewer
+        .unwrap();
+        assert_eq!(viewer.device_id.to_string(), id);
+        assert_eq!(viewer.endpoint.as_deref(), Some("host.example.test:21118"));
+        assert_eq!(viewer.output.as_deref(), Some("Display 2"));
+        assert!(parse(&["--session-window", "invalid"]).is_err());
+        assert!(parse(&["--session-window", id, "1", "fullscreen"]).is_err());
+        let default = parse(&["--session-window", id]).unwrap().viewer.unwrap();
+        assert!(default.endpoint.is_none());
+        assert!(default.output.is_none());
+        assert!(
+            parse(&[
+                "--session-window",
+                id,
+                "--endpoint",
+                "https://host.example.test"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["--session-window", id, "--output", "bad\nname"]).is_err());
     }
 }

@@ -19,6 +19,11 @@ use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
 };
+#[cfg(all(
+    any(target_os = "ios", target_os = "android"),
+    feature = "mobile-session"
+))]
+use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnbindConfirmation {
@@ -351,12 +356,7 @@ impl Panel {
         any(target_os = "ios", target_os = "android"),
         feature = "mobile-session"
     ))]
-    fn connect_direct(
-        &mut self,
-        peer: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn connect_direct(&mut self, peer: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.direct_address.read(cx);
         if !self.enabled() || field.is_composing() || field.value().trim().is_empty() {
             return;
@@ -373,7 +373,7 @@ impl Panel {
             peer
         } else {
             match librustdesk::gpui_session::direct_device(status, &endpoint) {
-                Ok(id) => id.to_string(),
+                Ok(id) => id,
                 Err(error) => {
                     self.notice = error.to_string();
                     cx.notify();
@@ -733,7 +733,7 @@ impl Render for Panel {
                 );
             if has_address {
                 for peer in peers.iter().filter(|peer| peer.online) {
-                    let id = peer.binding.device_id.to_string();
+                    let id = peer.binding.device_id;
                     direct = direct.child(
                         ui::button(
                             gpui::SharedString::from(format!("direct-{id}")),
@@ -744,7 +744,7 @@ impl Render for Panel {
                         )
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
-                                view.connect_direct(Some(id.clone()), window, cx);
+                                view.connect_direct(Some(id), window, cx);
                             },
                         )),
                     );
@@ -797,10 +797,10 @@ impl Render for Panel {
             .id("peers")
             .flex_shrink_0()
             .grid()
-            .grid_cols(card_columns(content_width))
+            .grid_cols(ui::card_columns(content_width))
             .gap_4();
         for peer in peers {
-            let id = peer.binding.device_id.to_string();
+            let id = peer.binding.device_id;
             let connectable = enabled
                 && current_peers
                 && correct_role
@@ -838,13 +838,7 @@ impl Render for Panel {
                         )
                         .child(
                             ui::badge(
-                                if !current_peers {
-                                    "状态未知"
-                                } else if peer.online {
-                                    "在线"
-                                } else {
-                                    "离线"
-                                },
+                                ui::peer_status(current_peers.then_some(peer.online)),
                                 if current_peers && peer.online {
                                     palette.success
                                 } else {
@@ -927,9 +921,8 @@ impl Render for Panel {
                     return;
                 }
                 window.dismiss_virtual_keyboard();
-                view.session.update(cx, |session, cx| {
-                    session.connect(id.clone(), None, window, cx)
-                });
+                view.session
+                    .update(cx, |session, cx| session.connect(id, None, window, cx));
                 view.session_visible = true;
                 cx.notify();
             }));
@@ -1014,10 +1007,6 @@ fn header_button(
         })
 }
 
-fn card_columns(width: f32) -> u16 {
-    ((width + 16.) / 252.).floor().clamp(1., 4.) as u16
-}
-
 fn has_role_mismatch(role: Option<InstanceRole>) -> bool {
     role.is_some_and(|role| role != InstanceRole::Controller)
 }
@@ -1034,7 +1023,7 @@ fn connection_wait_message(phase: Option<&str>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{InstanceRole, card_columns, connection_wait_message, has_role_mismatch};
+    use super::{InstanceRole, connection_wait_message, has_role_mismatch};
 
     #[test]
     fn unavailable_role_is_not_a_confirmed_role_mismatch() {
@@ -1059,14 +1048,6 @@ mod tests {
             "等待设备状态同步"
         );
         assert_eq!(connection_wait_message(None), "等待设备状态同步");
-    }
-
-    #[test]
-    fn device_cards_follow_desktop_columns_on_phone_and_tablet() {
-        assert_eq!(card_columns(328.), 1);
-        assert_eq!(card_columns(608.), 2);
-        assert_eq!(card_columns(992.), 4);
-        assert_eq!(card_columns(2400.), 4);
     }
 }
 

@@ -133,7 +133,7 @@ fn request(
     serde_json::from_slice(&result.stdout).unwrap()
 }
 #[tokio::test]
-async fn real_process_login_device_changes_and_restart_preserve_state() {
+async fn real_process_restart_preserves_administrator_sessions_accounts_and_devices() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -154,6 +154,15 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
     fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
     database::initialize_root(root).await.unwrap();
     let mut server = Server::start(root, &base);
+    let account = request(
+        root,
+        &base,
+        "POST",
+        "/api/v1/account/register",
+        Some(json!({"username":"existing@example.test","password":"existing-smoke-password"})),
+        None,
+    );
+    assert_eq!(account["username"], "existing@example.test");
     let session = request(
         root,
         &base,
@@ -164,6 +173,9 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
     );
     assert_eq!(session["authenticated"], true);
     let csrf = session["csrf_token"].as_str().unwrap();
+    let users = request(root, &base, "GET", "/api/v1/users", None, None);
+    assert_eq!(users.as_array().unwrap().len(), 1);
+    assert_eq!(users[0]["username"], "existing@example.test");
     let ticket = request(
         root,
         &base,
@@ -228,6 +240,10 @@ async fn real_process_login_device_changes_and_restart_preserve_state() {
     let persisted = request(root, &base, "GET", "/api/v1/auth/session", None, None);
     assert_eq!(persisted["authenticated"], true);
     assert_eq!(persisted["user_id"], session["user_id"]);
+    assert_eq!(
+        request(root, &base, "GET", "/api/v1/users", None, None),
+        users
+    );
     let after = request(root, &base, "GET", "/api/v1/rustdesk/devices", None, None);
     assert_eq!(after, before);
     let persisted_authorization = request(root, &base, "GET", &authorization_path, None, None);

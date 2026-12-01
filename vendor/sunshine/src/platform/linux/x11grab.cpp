@@ -66,6 +66,7 @@ namespace platf {
 
     _FN(OpenDisplay, Display *, (_Xconst char *display_name));
     _FN(GetWindowAttributes, Status, (Display * display, Window w, XWindowAttributes *window_attributes_return));
+    _FN(Pending, int, (Display * display));
 
     _FN(CloseDisplay, int, (Display * display));
     _FN(Free, int, (void *data));
@@ -73,6 +74,8 @@ namespace platf {
 
     namespace rr {
       _FN(GetScreenResources, XRRScreenResources *, (Display * dpy, Window window));
+      _FN(GetOutputPrimary, RROutput, (Display * dpy, Window window));
+      _FN(SelectInput, void, (Display * dpy, Window window, int mask));
       _FN(GetOutputInfo, XRROutputInfo *, (Display * dpy, XRRScreenResources *resources, RROutput output));
       _FN(GetCrtcInfo, XRRCrtcInfo *, (Display * dpy, XRRScreenResources *resources, RRCrtc crtc));
       _FN(FreeScreenResources, void, (XRRScreenResources * resources));
@@ -96,6 +99,8 @@ namespace platf {
 
         std::vector<std::tuple<dyn::apiproc *, const char *>> funcs {
           {(dyn::apiproc *) &GetScreenResources, "XRRGetScreenResources"},
+          {(dyn::apiproc *) &GetOutputPrimary, "XRRGetOutputPrimary"},
+          {(dyn::apiproc *) &SelectInput, "XRRSelectInput"},
           {(dyn::apiproc *) &GetOutputInfo, "XRRGetOutputInfo"},
           {(dyn::apiproc *) &GetCrtcInfo, "XRRGetCrtcInfo"},
           {(dyn::apiproc *) &FreeScreenResources, "XRRFreeScreenResources"},
@@ -163,6 +168,7 @@ namespace platf {
         {(dyn::apiproc *) &GetImage, "XGetImage"},
         {(dyn::apiproc *) &OpenDisplay, "XOpenDisplay"},
         {(dyn::apiproc *) &GetWindowAttributes, "XGetWindowAttributes"},
+        {(dyn::apiproc *) &Pending, "XPending"},
         {(dyn::apiproc *) &Free, "XFree"},
         {(dyn::apiproc *) &CloseDisplay, "XCloseDisplay"},
         {(dyn::apiproc *) &InitThreads, "XInitThreads"},
@@ -503,16 +509,22 @@ namespace platf {
       delay = ::video::capture_frame_interval(config);
 
       xwindow = DefaultRootWindow(xdisplay.get());
+      if (config::video.output_name_exact) {
+        x11::rr::SelectInput(xdisplay.get(), xwindow, RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
+      }
 
       refresh();
 
       int streamedMonitor = -1;
-      if (!display_name.empty() && std::ranges::all_of(display_name, ::isdigit)) {
+      if (!config::video.output_name_exact && !display_name.empty() && std::ranges::all_of(display_name, ::isdigit)) {
         // Resolve (legacy) monitor index from display_name
         streamedMonitor = (int) util::from_view(display_name);
       }
 
       screen_res_t screenr {x11::rr::GetScreenResources(xdisplay.get(), xwindow)};
+      if (!screenr) {
+        return -1;
+      }
       int output = screenr->noutput;
 
       output_info_t result;
@@ -531,8 +543,10 @@ namespace platf {
         }
       }
 
-      if (result_found && result->crtc) {
-        crtc_info_t crt_info {x11::rr::GetCrtcInfo(xdisplay.get(), screenr.get(), result->crtc)};
+      crtc_info_t crt_info {result_found && result->connection == RR_Connected && result->crtc
+                              ? x11::rr::GetCrtcInfo(xdisplay.get(), screenr.get(), result->crtc)
+                              : nullptr};
+      if (crt_info) {
         BOOST_LOG(info)
           << "Streaming display: "sv << result->name << " with res "sv << crt_info->width << 'x' << crt_info->height << " offset by "sv << crt_info->x << 'x' << crt_info->y;
 
@@ -541,6 +555,9 @@ namespace platf {
         offset_x = crt_info->x;
         offset_y = crt_info->y;
       } else {
+        if (config::video.output_name_exact) {
+          return -1;
+        }
         BOOST_LOG(warning) << "Couldn't get info for requested display ["sv << display_name << "], defaulting to recording entire virtual desktop"sv;
         width = xattr.width;
         height = xattr.height;
@@ -557,6 +574,10 @@ namespace platf {
      */
     void refresh() {
       x11::GetWindowAttributes(xdisplay.get(), xwindow, &xattr);  // Update xattr's
+    }
+
+    bool output_layout_changed() {
+      return config::video.output_name_exact && x11::Pending(xdisplay.get()) != 0;
     }
 
     capture_e capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) override {
@@ -616,7 +637,10 @@ namespace platf {
       }
       auto img = (x11_img_t *) img_out.get();
 
-      XImage *x_img {x11::GetImage(xdisplay.get(), xwindow, offset_x, offset_y, width, height, AllPlanes, ZPixmap)};
+      ximg_t x_img {x11::GetImage(xdisplay.get(), xwindow, offset_x, offset_y, width, height, AllPlanes, ZPixmap)};
+      if (!x_img || output_layout_changed()) {
+        return capture_e::reinit;
+      }
       img->frame_timestamp = std::chrono::steady_clock::now();
 
       img->width = x_img->width;
@@ -624,7 +648,7 @@ namespace platf {
       img->data = (uint8_t *) x_img->data;
       img->row_pitch = x_img->bytes_per_line;
       img->pixel_pitch = x_img->bits_per_pixel / 8;
-      img->img.reset(x_img);
+      img->img = std::move(x_img);
 
       if (cursor) {
         blend_cursor(xdisplay.get(), *img, offset_x, offset_y);
@@ -779,6 +803,9 @@ namespace platf {
         xcb_img_t img_reply {xcb::shm_get_image_reply(xcb.get(), img_cookie, nullptr)};
         if (!img_reply) {
           BOOST_LOG(error) << "Could not get image reply"sv;
+          return capture_e::reinit;
+        }
+        if (output_layout_changed()) {
           return capture_e::reinit;
         }
 
@@ -942,7 +969,11 @@ namespace platf {
 
     auto xwindow = DefaultRootWindow(xdisplay.get());
     screen_res_t screenr {x11::rr::GetScreenResources(xdisplay.get(), xwindow)};
+    if (!screenr) {
+      return {};
+    }
     int output = screenr->noutput;
+    const auto primary = x11::rr::GetOutputPrimary(xdisplay.get(), xwindow);
 
     std::vector<std::string> names;
     int monitor = 0;
@@ -950,7 +981,13 @@ namespace platf {
       output_info_t out_info {x11::rr::GetOutputInfo(xdisplay.get(), screenr.get(), screenr->outputs[x])};
       if (out_info) {
         BOOST_LOG(info) << "Detected display: "sv << out_info->name << " (id: "sv << monitor++ << ")"sv << out_info->name << " connected: "sv << (out_info->connection == RR_Connected);
-        names.emplace_back(out_info->name);
+        if (out_info->connection == RR_Connected && out_info->crtc) {
+          if (screenr->outputs[x] == primary) {
+            names.insert(names.begin(), out_info->name);
+          } else {
+            names.emplace_back(out_info->name);
+          }
+        }
       }
     }
 

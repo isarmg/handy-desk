@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use device_management::{
-    engine::{ExecutionRecord, Executor, Journal, JournalError},
+    engine::{ExecutionRecord, Executor, Journal, JournalError, MAX_PENDING_RESULTS},
     host::{HostError, RustDeskHost},
     protocol::*,
 };
@@ -31,6 +31,9 @@ impl Journal for Facts {
     }
     async fn create(&self, id: &str, record: &ExecutionRecord) -> Result<(), JournalError> {
         let mut facts = self.0.lock().unwrap();
+        if facts.values().filter(|r| !r.acknowledged).count() >= MAX_PENDING_RESULTS {
+            return Err(JournalError::Full);
+        }
         if facts.contains_key(id) {
             return Err(JournalError::Storage);
         }
@@ -160,6 +163,37 @@ async fn inspection_without_host_execution_facts_stays_unknown() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn full_journal_rejects_new_diagnostics_without_observing_the_host() {
+    let (binding, caps, task) = fixture();
+    let record = ExecutionRecord {
+        fingerprint: task.fingerprint().unwrap(),
+        binding: binding.clone(),
+        report: None,
+        acknowledged: false,
+        accepted_digest: None,
+    };
+    let facts = Facts::default();
+    facts
+        .0
+        .lock()
+        .unwrap()
+        .extend((1..=MAX_PENDING_RESULTS).map(|index| {
+            let id = format!("op_{}", uuid::Uuid::from_u128(index as u128));
+            (id, record.clone())
+        }));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let executor = Executor::new_with_capabilities(binding, caps, Host(calls.clone()), facts);
+    assert_eq!(
+        executor.deliver(&task, DeliveryMode::Execute).await,
+        Report::Rejected {
+            reason: Rejection::JournalFull
+        }
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn manager_endpoint_remains_a_protected_tls_channel() {
     use device_management::transport::{ManagerConnection, validate_manager_endpoint};

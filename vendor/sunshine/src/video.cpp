@@ -1473,6 +1473,24 @@ namespace video {
   bool last_encoder_probe_supported_ref_frames_invalidation = false;  ///< Whether the last probe found reference-frame invalidation support.
   std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec = {};  ///< YUV444 support discovered for each probed codec.
 
+  std::vector<std::string> managed_output_names() {
+    std::vector<std::string> names;
+    if (!chosen_encoder) {
+      return names;
+    }
+
+    for (const auto &name : platf::display_names(chosen_encoder->platform_formats->dev_type)) {
+      if (!name.empty() && config::valid_managed_output_name(name) && std::ranges::find(names, name) == names.end()) {
+        names.emplace_back(name);
+      }
+    }
+    return names;
+  }
+
+  static std::string configured_output_name() {
+    return config::video.output_name_exact ? config::video.output_name : display_device::map_output_name(config::video.output_name);
+  }
+
   /**
    * @brief Recreate a display capture object after a capture failure.
    *
@@ -1503,8 +1521,14 @@ namespace video {
    * @param current_display_index The current display index or -1 if not yet known.
    */
   void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index) {
+    if (config::video.output_name_exact) {
+      display_names = {config::video.output_name};
+      current_display_index = 0;
+      return;
+    }
+
     // It is possible that the output name may be empty even if it wasn't before (device disconnected) or vice-versa
-    const auto output_name {display_device::map_output_name(config::video.output_name)};
+    const auto output_name {configured_output_name()};
     std::string current_display_name;
 
     // If we have a current display index, let's start with that
@@ -3066,7 +3090,7 @@ namespace video {
    * @brief Validate encoder before it is used.
    */
   bool validate_encoder(encoder_t &encoder, bool expect_failure) {
-    const auto output_name {display_device::map_output_name(config::video.output_name)};
+    const auto output_name {configured_output_name()};
     std::shared_ptr<platf::display_t> disp;
 
     BOOST_LOG(info) << "Trying encoder ["sv << encoder.name << ']';
@@ -3415,7 +3439,7 @@ namespace video {
     }
 
     if (chosen_encoder == nullptr) {
-      const auto output_name {display_device::map_output_name(config::video.output_name)};
+      const auto output_name {configured_output_name()};
       BOOST_LOG(fatal) << "Unable to find display or encoder during startup."sv;
       if (!config::video.adapter_name.empty() || !output_name.empty()) {
         BOOST_LOG(fatal) << "Please ensure your manually chosen GPU and monitor are connected and powered on."sv;

@@ -78,7 +78,6 @@ impl Controls {
             peer.features.as_ref().is_some_and(|v| v.display_controls);
         self.windows = peer.platform == "Windows";
         self.retina = peer.platform == "Mac OS";
-        self.displays(&peer.displays, peer.current_display.max(0) as usize);
         self.resolutions(&peer.resolutions);
     }
 
@@ -352,7 +351,7 @@ impl SessionHandle {
         }
         self.send_media_request(misc)?;
         monitors.pending = Some(index);
-        mailbox.frame.pop();
+        mailbox.clear_frames();
         drop(monitors);
         self.session.refresh_video(index as i32);
         Ok(())
@@ -606,14 +605,20 @@ mod tests {
     #[test]
     fn same_screen_switch_confirms_hz_without_geometry_change() {
         let handle = SessionHandle {
-            session: Session::default(),
+            session: Session {
+                ui_handler: Handler(Arc::new(Mailbox {
+                    frame: ArrayQueue::new(2),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
         };
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
         *handle.session.sender.write().unwrap() = Some(sender);
         let handler = &handle.session.ui_handler;
         let resolution = |refresh_rate| Resolution {
-            width: 1920,
-            height: 1080,
+            width: 2,
+            height: 1,
             refresh_rate,
             ..Default::default()
         };
@@ -624,24 +629,47 @@ mod tests {
         };
         let peer = PeerInfo {
             platform: "Windows".into(),
+            current_display: 1,
             features: Some(Features {
                 display_controls: true,
                 ..Default::default()
             })
             .into(),
-            displays: vec![DisplayInfo {
-                width: 1920,
-                height: 1080,
-                online: true,
-                ..Default::default()
-            }],
+            displays: [1, 2]
+                .into_iter()
+                .map(|width| DisplayInfo {
+                    width,
+                    height: 1,
+                    online: true,
+                    ..Default::default()
+                })
+                .collect(),
             resolutions: Some(modes.clone()).into(),
             ..Default::default()
         };
         handler.set_peer_info(&peer);
+        let expected = ResolutionMode::from_wire(&resolution(60));
+        let mut controls = handle
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                SessionEvent::MediaControls(controls) => Some(controls),
+                _ => None,
+            });
+        assert_eq!(controls.next().unwrap().current_resolution, expected);
+        assert!(controls.all(|state| state.current_resolution == expected));
+        let mut image = scrap::ImageRgb {
+            raw: vec![42; 8],
+            w: 2,
+            h: 1,
+            fmt: scrap::ImageFormat::ARGB,
+            align: 1,
+        };
+        handler.on_rgba(1, &mut image);
+        handler.on_rgba(1, &mut image);
         let requested = ResolutionMode {
-            width: 1920,
-            height: 1080,
+            width: 2,
+            height: 1,
             refresh_rate: 120,
         };
         handle.set_resolution(requested).unwrap();
@@ -658,15 +686,16 @@ mod tests {
         );
         modes.current_resolution = Some(resolution(120)).into();
         handler.switch_display(&SwitchDisplay {
-            display: 0,
-            width: 1920,
-            height: 1080,
+            display: 1,
+            width: 2,
+            height: 1,
             resolutions: Some(modes).into(),
             ..Default::default()
         });
         let actual = handle.media_controls();
         assert_eq!(actual.current_resolution, Some(requested));
         assert!(actual.can_change_resolution);
+        assert!(handle.take_frame(1).is_none());
     }
 
     #[test]

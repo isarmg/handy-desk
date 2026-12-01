@@ -1,13 +1,7 @@
-# 服务端与设备边界
+# 账号服务架构
 
-服务端负责账号和管理员认证、设备身份、定向访问授权、凭据撤销、诊断任务、结果收存和审计。同仓库的原生应用使用 `crates/protocol` 中的设备协议。
+Handy Desk Server 管理普通用户的注册、认证与会话。管理员通过独立会话创建、列出和删除普通用户，并可更新自己的管理员凭据。
 
-管理协议只接受 `device-management/4`、WebSocket 子协议 `device-management.v4` 和 `/device-management/v4/` 设备入口。Hello 必须明确声明 backend 和 role；服务端对照不可变实例记录校验。配对响应也始终返回这两项，客户端在写入新的绑定凭据前校验自己的不可变应用身份。旧管理通道没有路由或协商降级。
+Axum 提供内嵌的 React 网页和 HTTP API。`http/accounts.rs` 处理两组账号入口，`db/accounts.rs` 管理 SQLite 用户与会话。管理员认证、CSRF、安装和离线维护沿用仓库内的基础库。
 
-`crates/server/src/http.rs` 组装管理员 HTTP 路由；`http/clients.rs` 独立处理设备 HTTP 边界和管理长连接。`access` 维护实时授权租约，`db` 维护实例事务，`operations` 维护持久任务和最终收存凭据。设备管理连接不能代替原生远控会话的加密身份验证。媒体、输入、显示器和画质设置仍在原生会话内处理，不经过管理服务中转。
-
-任务的标识为 `management-task/2`：这里的 2 是不可变历史记录格式，不是旧远程管理通道。此次不改变任务正文、指纹或收存协议的语义，也不重新签名已有历史。
-
-管理 HTTP 可以直接使用配置的监听地址（默认 `0.0.0.0:18104`）；HTTPS 可交给 Caddy 等反向代理。登录认证、同源/CSRF 检查及授权限制继续生效，不根据请求来源的网段增加访问白名单。
-
-账号系统使用 schema revision 6（application_version=v6）。全新安装时生成配置、数据库和服务密钥，随后从网页注册远控账号。
+被控端发布自己的 IP 或域名，并维护当前设备的共享用户。管理通道依据设备归属和共享关系向获准的控制端提供地址及会话许可。控制端直连时与被控端验证授权证明，后续桌面会话由 Sunshine 和 Moonlight 直接传输。[账号 API](access-control.md) · [设备管理协议](client-management-v4.md) · [Handy Desk](https://github.com/isarmg/handy-desk)

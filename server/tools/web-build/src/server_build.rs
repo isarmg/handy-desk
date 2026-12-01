@@ -6,7 +6,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
 };
 
 const TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -154,7 +154,7 @@ fn private_receipt_directory() -> Result<tempfile::TempDir> {
     Ok(builder.tempdir()?)
 }
 
-fn capture(command: &mut Command, maximum: usize) -> Result<Vec<u8>> {
+fn capture(command: &mut Command, maximum: usize) -> Result<(ExitStatus, Vec<u8>)> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -172,21 +172,20 @@ fn capture(command: &mut Command, maximum: usize) -> Result<Vec<u8>> {
         let _ = child.wait();
         bail!("Build command exceeded its output budget");
     }
-    ensure!(child.wait()?.success(), "Build command failed");
-    Ok(bytes)
+    Ok((child.wait()?, bytes))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
-    Ok(String::from_utf8(capture(
+    let (status, bytes) = capture(
         Command::new("git")
             .args(args)
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .current_dir(root),
         4 * 1024 * 1024,
-    )?)?
-    .trim()
-    .to_owned())
+    )?;
+    ensure!(status.success(), "Git exited with {status}");
+    Ok(String::from_utf8(bytes)?.trim().to_owned())
 }
 
 fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()> {
@@ -409,7 +408,7 @@ pub fn build(
     if std::env::var_os("CARGO_PROFILE_DEV_DEBUG").is_none() {
         command.env("CARGO_PROFILE_DEV_DEBUG", "0");
     }
-    let output = capture(&mut command, 64 * 1024 * 1024)?;
+    let (status, output) = capture(&mut command, 64 * 1024 * 1024)?;
     let mut binaries = BTreeSet::new();
     for line in output
         .split(|b| *b == b'\n')
@@ -420,8 +419,8 @@ pub fn build(
             && let Some(rendered) = message["message"]["rendered"].as_str()
         {
             eprint!("{rendered}");
-        }
-        if message["reason"] == "compiler-artifact"
+        } else if status.success()
+            && message["reason"] == "compiler-artifact"
             && message["target"]["name"] == config.rust.binary
             && message["target"]["kind"]
                 .as_array()
@@ -435,6 +434,7 @@ pub fn build(
             binaries.insert(PathBuf::from(file).canonicalize()?);
         }
     }
+    ensure!(status.success(), "Cargo exited with {status}");
     ensure!(
         binaries.len() == 1,
         "Compiler did not report exactly one executable"

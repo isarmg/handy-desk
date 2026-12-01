@@ -103,23 +103,10 @@ fn parse_keyboard_message(data: &[u8]) -> Option<HidChannelEvent> {
             return None;
         }
     };
-    let modifiers_byte = data[2];
-
-    let modifiers = KeyboardModifiers {
-        left_ctrl: modifiers_byte & 0x01 != 0,
-        left_shift: modifiers_byte & 0x02 != 0,
-        left_alt: modifiers_byte & 0x04 != 0,
-        left_meta: modifiers_byte & 0x08 != 0,
-        right_ctrl: modifiers_byte & 0x10 != 0,
-        right_shift: modifiers_byte & 0x20 != 0,
-        right_alt: modifiers_byte & 0x40 != 0,
-        right_meta: modifiers_byte & 0x80 != 0,
-    };
-
     Some(HidChannelEvent::Keyboard(KeyboardEvent {
         event_type,
         key,
-        modifiers,
+        modifiers: KeyboardModifiers::from_hid_byte(data[2]),
     }))
 }
 
@@ -202,7 +189,7 @@ mod tests {
 
     #[test]
     fn test_parse_keyboard_down() {
-        let data = [MSG_KEYBOARD, KB_EVENT_DOWN, 0x04, 0x01]; // A key with left ctrl
+        let data = [MSG_KEYBOARD, KB_EVENT_DOWN, 0x04, 0x21];
         let event = parse_hid_message(&data).unwrap();
 
         match event {
@@ -211,6 +198,7 @@ mod tests {
                 assert_eq!(kb.key, CanonicalKey::KeyA);
                 assert!(kb.modifiers.left_ctrl);
                 assert!(!kb.modifiers.left_shift);
+                assert!(kb.modifiers.right_shift);
             }
             _ => panic!("Expected keyboard event"),
         }

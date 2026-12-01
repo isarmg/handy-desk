@@ -9,7 +9,7 @@ use hbb_common::{bail, rendezvous_proto::ConnType, tokio, ResultType};
 #[cfg(all(target_os = "android", feature = "mediacodec"))]
 pub use scrap::{android::initialize_android_decoders, mediacodec::VideoSurface};
 mod connection;
-pub use connection::{connect, connect_direct};
+pub use connection::{connect, connect_direct, connect_output, remote_outputs};
 #[cfg(all(
     any(target_os = "ios", target_os = "android"),
     feature = "gpui-mobile-session"
@@ -527,23 +527,11 @@ impl SessionHandle {
         }
     }
     pub fn subscribe_remote_cursor(&self) -> ResultType<()> {
-        let mailbox = &self.session.ui_handler.0;
-        if !mailbox.connected.load(Ordering::Acquire) || mailbox.closed.load(Ordering::Acquire) {
-            bail!("Session is not connected");
-        }
-        let sender = self.session.sender.read().unwrap();
-        let Some(sender) = sender.as_ref() else {
-            bail!("Session is disconnected");
-        };
         let mut option = OptionMessage::new();
         option.show_remote_cursor = option_message::BoolOption::Yes.into();
         let mut misc = Misc::new();
         misc.set_option(option);
-        let mut message = Message::new();
-        message.set_misc(misc);
-        sender
-            .send(Data::Message(message))
-            .map_err(|_| hbb_common::anyhow::anyhow!("Session is disconnected"))
+        self.send_media_request(misc)
     }
     pub fn drain_events(&self) -> Vec<SessionEvent> {
         self.session.ui_handler.0.drain_events()
@@ -611,9 +599,12 @@ impl SessionHandle {
                         == base::session_protocol::input::MOUSE_TYPE_UP
                 }
             };
-            if !release && !monitors.list.iter().any(|monitor| {
-                monitor.index == monitors.current && monitor.available
-            }) {
+            if !release
+                && !monitors
+                    .list
+                    .get(monitors.current)
+                    .is_some_and(|monitor| monitor.available)
+            {
                 bail!("Current display is unavailable");
             }
         }
@@ -881,7 +872,7 @@ impl InvokeUiSession for Handler {
         self.0.controls.write().unwrap().display(width, height, index);
         self.publish_media_controls();
         self.event(SessionEvent::Display {
-            index: self.0.monitors.read().unwrap().current,
+            index,
             x,
             y,
             width,
@@ -925,13 +916,14 @@ impl InvokeUiSession for Handler {
         );
     }
     fn set_peer_info(&self, peer: &PeerInfo) {
+        let current = peer.current_display.max(0) as usize;
         self.0.controls.write().unwrap().peer(peer);
-        self.set_platform_additions(&peer.platform_additions);
         #[cfg(all(any(target_os = "ios", target_os = "android"), feature = "gpui-mobile-session"))]
         { *self.0.platform.write().unwrap() = peer.platform.clone(); }
+        self.0.monitors.write().unwrap().current = current;
         self.set_displays(&peer.displays);
-        self.0.monitors.write().unwrap().current = peer.current_display.max(0) as usize;
-        if let Some(display) = peer.displays.get(peer.current_display as usize) {
+        self.set_platform_additions(&peer.platform_additions);
+        if let Some(display) = peer.displays.get(current) {
             self.set_display(
                 display.x,
                 display.y,

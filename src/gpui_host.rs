@@ -51,17 +51,7 @@ fn prepare(host: bool, _headless: bool) -> Result<(), String> {
 
 pub fn initialize(host: bool) -> Result<(), String> {
     prepare(host, false)?;
-    static LOGGER: OnceLock<Option<hbb_common::flexi_logger::LoggerHandle>> = OnceLock::new();
-    LOGGER.get_or_init(|| {
-        hbb_common::init_log(
-            false,
-            if is_host() {
-                "gpui-host"
-            } else {
-                "gpui-controller"
-            },
-        )
-    });
+    initialize_logger(if host { "gpui-host" } else { "gpui-controller" });
     #[cfg(all(windows, feature = "gpui-host"))]
     if host {
         windows_host::installed_executable().map_err(|e| e.to_string())?;
@@ -79,6 +69,17 @@ pub fn initialize(host: bool) -> Result<(), String> {
         .spawn(|| crate::start_server(false, false))
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn initialize_viewer() -> Result<(), String> {
+    prepare(false, false)?;
+    initialize_logger("gpui-viewer");
+    Ok(())
+}
+
+fn initialize_logger(name: &str) {
+    static LOGGER: OnceLock<Option<hbb_common::flexi_logger::LoggerHandle>> = OnceLock::new();
+    LOGGER.get_or_init(|| hbb_common::init_log(false, name));
 }
 
 #[cfg(feature = "gpui-host")]

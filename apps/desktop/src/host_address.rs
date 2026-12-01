@@ -1,3 +1,4 @@
+use base::direct_transport::client::DIRECT_PORT;
 use device_management::protocol::{HostAddress, validate_addresses};
 
 pub fn parse(input: &str) -> Result<Vec<HostAddress>, String> {
@@ -5,7 +6,7 @@ pub fn parse(input: &str) -> Result<Vec<HostAddress>, String> {
         .split(|character: char| character == ',' || character == '，' || character.is_whitespace())
         .filter(|value| !value.is_empty())
         .map(|value| {
-            HostAddress::parse(value, 21118)
+            HostAddress::parse(value, DIRECT_PORT)
                 .map_err(|_| format!("地址无效：{value}。请填写域名或 IP，可包含端口。"))
         })
         .collect::<Result<Vec<_>, _>>()?;

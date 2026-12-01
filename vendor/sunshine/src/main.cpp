@@ -3,9 +3,9 @@
  * @brief Definitions for the main entry point for Sunshine.
  */
 // standard includes
+#include <algorithm>
 #include <cerrno>
 #include <codecvt>
-#include <cstdio>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +18,7 @@
   #include <mach-o/dyld.h>
 #endif
 #ifndef _WIN32
+  #include <fcntl.h>
   #include <sys/stat.h>
   #include <unistd.h>
 #endif
@@ -31,6 +32,7 @@
 #endif
 
 // lib includes
+#include <nlohmann/json.hpp>
 #include <rs.h>
 #ifdef _WIN32
   #include <libvirtualhid/license.hpp>
@@ -38,6 +40,7 @@
 
 // local includes
 #include "confighttp.h"
+#include "config.h"
 #include "display_device.h"
 #include "entry_handler.h"
 #include "globals.h"
@@ -54,6 +57,27 @@
 #endif
 
 using namespace std::literals;
+
+static bool write_capture_outputs(const std::filesystem::path &profile, const std::vector<std::string> &names) {
+  const auto path = profile / "outputs.json";
+  std::error_code error;
+  const auto status = std::filesystem::symlink_status(path, error);
+  if (status.type() != std::filesystem::file_type::not_found && (error || !std::filesystem::is_regular_file(status))) {
+    return false;
+  }
+  std::ofstream output {path, std::ios::binary};
+  output << nlohmann::json(names).dump() << '\n';
+  output.close();
+  if (!output) {
+    return false;
+  }
+#ifndef _WIN32
+  std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
+  return !error;
+#else
+  return true;
+#endif
+}
 
 std::map<int, std::function<void()>> signal_handlers;  ///< Signal handlers.
 
@@ -142,7 +166,8 @@ int main(int argc, char *argv[]) {
   }
 #ifdef _WIN32
   const auto *profile_path = _wgetenv(L"SUNSHINE_PROFILE");
-  const bool owner_pipe = GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE;
+  const auto standard_input = GetStdHandle(STD_INPUT_HANDLE);
+  const bool owner_pipe = GetFileType(standard_input) == FILE_TYPE_PIPE;
 #else
   const auto *profile_path = std::getenv("SUNSHINE_PROFILE");
   struct stat input_status {};
@@ -153,6 +178,27 @@ int main(int argc, char *argv[]) {
     return 2;
   }
   const std::filesystem::path profile {profile_path};
+
+  // Keep the owner pipe independent of stdin while capture backends initialize.
+#ifdef _WIN32
+  HANDLE owner_input;
+  const auto process = GetCurrentProcess();
+  if (!DuplicateHandle(process, standard_input, process, &owner_input, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+#else
+  const auto owner_input = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+  if (owner_input < 0) {
+#endif
+    std::cerr << "Could not preserve the Handy Desk owner pipe.\n";
+    return 2;
+  }
+  const auto close_owner_input = [owner_input]() {
+#ifdef _WIN32
+    CloseHandle(owner_input);
+#else
+    close(owner_input);
+#endif
+  };
+  auto owner_input_guard = util::fail_guard(close_owner_input);
 
 #ifdef __linux__
   const bool privileged_execution = getauxval(AT_SECURE) != 0 || platf::has_elevated_privileges(true);
@@ -221,6 +267,7 @@ int main(int argc, char *argv[]) {
     std::cerr << "Invalid Handy Desk streaming profile.\n";
     return 2;
   }
+  const bool primary_profile = config::sunshine.port == config::managed_base_port;
 
   mail::man = std::make_shared<safe::mail_raw_t>();
 
@@ -243,7 +290,9 @@ int main(int argc, char *argv[]) {
   }
 
 #ifdef _WIN32
-  config::select_all_gamepad_drivers_if_licensed(lvh::get_license_status().license.licensed());
+  if (primary_profile) {
+    config::select_all_gamepad_drivers_if_licensed(lvh::get_license_status().license.licensed());
+  }
 #endif
 
   // Adding guard here first as it also performs recovery after crash,
@@ -256,7 +305,7 @@ int main(int argc, char *argv[]) {
 
 #ifdef _WIN32
   // Modify relevant NVIDIA control panel settings if the system has corresponding gpu
-  if (nvprefs_instance.load()) {
+  if (primary_profile && nvprefs_instance.load()) {
     // Restore global settings to the undo file left by improper termination of sunshine.exe
     nvprefs_instance.restore_from_and_delete_undo_file_if_exists();
     // Modify application settings for sunshine.exe
@@ -266,6 +315,12 @@ int main(int argc, char *argv[]) {
     // Unload dynamic library to survive driver re-installation
     nvprefs_instance.unload();
   }
+  auto nvprefs_guard = util::fail_guard([primary_profile]() {
+    if (primary_profile && nvprefs_instance.owning_undo_file() && nvprefs_instance.load()) {
+      nvprefs_instance.restore_global_profile();
+      nvprefs_instance.unload();
+    }
+  });
 
   // Wait as long as possible to terminate Sunshine.exe during logoff/shutdown
   SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
@@ -346,11 +401,6 @@ int main(int argc, char *argv[]) {
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);
-  // The native owner keeps this pipe open only while it owns the host process.
-  std::thread([shutdown_event]() {
-    while (std::getchar() != EOF) {}
-    shutdown_event->raise(true);
-  }).detach();
   on_signal(SIGINT, [&force_shutdown, &display_device_deinit_guard, shutdown_event]() {
     BOOST_LOG(info) << "Interrupt handler called"sv;
 
@@ -404,12 +454,53 @@ int main(int argc, char *argv[]) {
 
   if (video::probe_encoders()) {
     BOOST_LOG(error) << "Video failed to find working encoder"sv;
+    if (config::video.output_name_exact) {
+      return 1;
+    }
+  }
+
+  if (primary_profile) {
+    auto outputs = video::managed_output_names();
+    if (config::video.output_name_exact) {
+      const auto selected = std::ranges::find(outputs, config::video.output_name);
+      if (selected == outputs.end()) {
+        BOOST_LOG(error) << "Configured capture output is no longer available"sv;
+        return 1;
+      }
+      std::rotate(outputs.begin(), selected, selected + 1);
+    } else if (!outputs.empty()) {
+      config::video.output_name = outputs.front();
+      config::video.output_name_exact = true;
+    }
+    if (outputs.size() > config::managed_output_limit) {
+      outputs.resize(config::managed_output_limit);
+    }
+    if (!write_capture_outputs(profile, outputs)) {
+      BOOST_LOG(error) << "Unable to publish managed capture outputs"sv;
+      return 1;
+    }
   }
 
   // FIXME: Temporary workaround: Simple-Web_server needs to be updated or replaced
   if (shutdown_event->peek()) {
     return lifetime::desired_exit_code;
   }
+
+  std::thread([owner_input, close_owner_input, shutdown_event]() {
+    char buffer[128];
+#ifdef _WIN32
+    DWORD received;
+    while (ReadFile(owner_input, buffer, sizeof(buffer), &received, nullptr) && received) {}
+#else
+    ssize_t received;
+    do {
+      received = read(owner_input, buffer, sizeof(buffer));
+    } while (received > 0 || (received < 0 && errno == EINTR));
+#endif
+    close_owner_input();
+    shutdown_event->raise(true);
+  }).detach();
+  owner_input_guard.disable();
 
   nvhttp::initialize_client_state();
   std::jthread httpThread {nvhttp::start};
@@ -430,14 +521,6 @@ int main(int argc, char *argv[]) {
 
   task_pool.stop();
   task_pool.join();
-
-#ifdef _WIN32
-  // Restore global NVIDIA control panel settings
-  if (nvprefs_instance.owning_undo_file() && nvprefs_instance.load()) {
-    nvprefs_instance.restore_global_profile();
-    nvprefs_instance.unload();
-  }
-#endif
 
   return lifetime::desired_exit_code;
 }

@@ -12,7 +12,7 @@ cargo test --locked --workspace --all-targets -- --test-threads=2
 
 `web/dist` 在编译时嵌入服务端。浏览器验收从 `web/` 安装 Playwright 浏览器后运行 `npm run test:browser`。开发时可用 `npm --prefix web run dev` 启动 Vite。
 
-设备协议的唯一源码位于 `crates/protocol`。原生管理模块通过同仓库相对路径使用协议，也通过其独立锁文件验证桌面和移动端依赖图。
+修改账号 API 时，同时核对内嵌服务端和独立服务端。服务端测试覆盖登录、管理员权限、用户创建与删除、会话撤销和重启持久化。直连和媒体在客户端中验证。[直连测试](../../docs/testing/lan-direct.md)
 
 DDL 源文件是 `schema/product.sql`。修改后重新生成完整 schema。
 

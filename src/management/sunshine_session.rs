@@ -12,22 +12,20 @@ use hbb_common::{
     config::{Config, CONNECT_TIMEOUT},
     tokio, ResultType, Stream,
 };
+use native_management::session::{is_valid_sunshine_output, WireMessage};
 use rustls_pki_types::{pem::PemObject, CertificateDer};
 use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, time::Duration};
-use native_management::session::WireMessage;
 
 const MAX_HANDSHAKE_PACKET: usize = 4096;
 const MAX_CONTROL_PACKET: usize = 32 * 1024;
 const MAX_CERTIFICATE_PEM: usize = 16 * 1024;
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(2500);
 const LEASE_REQUEST_TIMEOUT: Duration = Duration::from_millis(1800);
-const MAX_SESSIONS: usize = 1;
-static SESSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_SESSIONS);
 static ADMISSION: Admission = Admission::new();
 
 pub(crate) fn active_session_count() -> usize {
-    MAX_SESSIONS - SESSION.available_permits()
+    sunshine_host::active_session_count()
 }
 
 pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()> {
@@ -50,19 +48,37 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
         result = transport::accept(&mut stream, &public) => result?,
         _ = pending.evicted() => bail!("Unauthenticated connection evicted"),
     };
-    drop(pending);
-
-    let _active = SESSION
-        .try_acquire()
-        .context("A desktop stream is already active")?;
     stream.set_max_packet_length(MAX_CONTROL_PACKET);
-    let packet = tokio::time::timeout(Duration::from_millis(CONNECT_TIMEOUT), stream.next())
-        .await
-        .context("Controller certificate timed out")?
-        .context("Controller closed before submitting its certificate")??;
-    let WireMessage::SunshineClient { certificate_pem } = serde_json::from_slice(&packet)? else {
-        bail!("Expected the controller's Sunshine certificate");
+    let request = tokio::select! {
+        result = transport::receive(&mut stream) => result?,
+        _ = pending.evicted() => bail!("Unauthenticated connection evicted"),
     };
+    drop(pending);
+    let (certificate_pem, output) = match request {
+        WireMessage::SunshineOutputsRequest {} => {
+            require_permission(&permit)?;
+            let host = sunshine_host::ready().await?;
+            require_permission(&permit)?;
+            return transport::send(
+                &mut stream,
+                &WireMessage::SunshineOutputs {
+                    names: host.outputs.clone(),
+                },
+            )
+            .await;
+        }
+        WireMessage::SunshineClient {
+            certificate_pem,
+            output,
+        } => (certificate_pem, output),
+        _ => bail!("Expected the controller's Sunshine request"),
+    };
+    if output
+        .as_deref()
+        .is_some_and(|name| !is_valid_sunshine_output(name))
+    {
+        bail!("Invalid remote display name");
+    }
     if certificate_pem.len() > MAX_CERTIFICATE_PEM {
         bail!("Controller certificate is too large");
     }
@@ -70,7 +86,7 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
         .context("Invalid controller certificate")?;
     let fingerprint = hex::encode(Sha256::digest(certificate.as_ref()));
     require_permission(&permit)?;
-    let host = sunshine_host::ready().await?;
+    let (host, _session) = sunshine_host::reserve_output(output.clone()).await?;
     require_permission(&permit)?;
     let device = host
         .admin
@@ -84,7 +100,7 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
         .await?;
 
     // Keep the slot through revocation so a delayed cleanup cannot stop a replacement session.
-    let result = run_session(&mut stream, &host, &permit, device).await;
+    let result = run_session(&mut stream, &host, &permit, device, output).await;
     let revoked = update_lease(&host, device, 0).await;
     if let Err(error) = &revoked {
         hbb_common::throttled_log!(
@@ -101,6 +117,7 @@ async fn run_session(
     host: &Host,
     permit: &SessionPermit,
     device: uuid::Uuid,
+    output: Option<String>,
 ) -> ResultType<()> {
     require_permission(permit)?;
     update_lease(host, device, ::sunshine_host::MAX_LEASE_MS).await?;
@@ -109,6 +126,7 @@ async fn run_session(
             certificate_pem: host.certificate_pem.clone(),
             https_port: host.https_port,
             rtsp_port: host.rtsp_port,
+            output,
         })?)
         .await?;
 

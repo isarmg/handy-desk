@@ -3,7 +3,6 @@ const messages = {
   'auth.session_required': '登录已过期，请重新登录。',
   'auth.csrf_rejected': '此操作的校验已过期，请刷新页面后重试。',
   'admin.current_password_invalid': '当前密码不正确。',
-  access_revision_conflict: '授权已发生变化，请重新读取后保存。',
   invalid_response: '服务器返回了无法识别的数据。',
 };
 

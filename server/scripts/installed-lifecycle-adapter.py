@@ -12,10 +12,12 @@ def configure(config, root, shared, port):
     config.update(bind=f'127.0.0.1:{port}', development=False)
 
 
-def api(request, path, method='GET', body=None, csrf=None):
+def api(request, path, method='GET', body=None, csrf=None, bearer=None):
     headers = {'Content-Type': 'application/json'}
     if csrf:
         headers['X-CSRF-Token'] = csrf
+    if bearer:
+        headers['Authorization'] = f'Bearer {bearer}'
     status, response = request(path, method, None if body is None else json.dumps(body).encode(), headers)
     if status not in (200, 201):
         raise RuntimeError('Unexpected business API status')
@@ -23,33 +25,30 @@ def api(request, path, method='GET', body=None, csrf=None):
 
 
 def exercise(request, session, sensitive, require):
-    csrf = session['csrf_token']
-    ticket = api(request, '/api/v1/rustdesk/devices', 'POST', {
-        'name': 'Original lifecycle device', 'role': 'controlled', 'backend': 'rustdesk',
-    }, csrf)
-    device = ticket['device']
-    require(device['name'] == 'Original lifecycle device', 'Device creation differs')
-    path = '/api/v1/rustdesk/devices/' + device['id']
-    renamed = api(request, path, 'PATCH', {'name': 'Renamed lifecycle device'}, csrf)
-    require(renamed['name'] == 'Renamed lifecycle device', 'Device rename differs')
-    code = secrets.token_hex(18)
-    sensitive.append(code)
-    # Creation may return a private enrollment ticket. Never log any API body.
-    authorization = api(request, path + '/authorization', 'PUT', {'authorization_code': code}, csrf)
-    require(authorization['authorization_code'] == code, 'Device authorization differs')
-    devices = api(request, '/api/v1/rustdesk/devices')
-    require(len(devices) == 1 and devices[0]['id'] == device['id']
-            and devices[0]['name'] == 'Renamed lifecycle device', 'Device list differs')
-    return {'devices': devices, 'authorization': authorization, 'path': path}
+    username = 'lifecycle.user@example.test'
+    password = secrets.token_urlsafe(32)
+    sensitive.append(password)
+    credentials = {'username': username, 'password': password}
+    user = api(request, '/api/v1/users', 'POST', credentials, session['csrf_token'])
+    require(user['username'] == username and user['account_id'] and user['created_at'],
+            'User creation differs')
+    require(api(request, '/api/v1/users') == [user], 'User list differs')
+    account = api(request, '/api/v1/account/login', 'POST', credentials)
+    token = account['token']
+    sensitive.append(token)
+    require(account['username'] == username, 'Account login differs')
+    require(api(request, '/api/v1/account', bearer=token) == {'username': username},
+            'Account session differs')
+    return {'user': user, 'token': token}
 
 
 def persisted(request, session, state, require):
     current = api(request, '/api/v1/auth/session')
     require(current['authenticated'] is True and current['user_id'] == session['user_id'],
             'Administrator session did not survive restart')
-    require(api(request, '/api/v1/rustdesk/devices') == state['devices'], 'Devices did not survive restart')
-    require(api(request, state['path'] + '/authorization') == state['authorization'],
-            'Device authorization did not survive restart')
+    require(api(request, '/api/v1/users') == [state['user']], 'User did not survive restart')
+    require(api(request, '/api/v1/account', bearer=state['token']) == {'username': state['user']['username']},
+            'Account session did not survive restart')
 
 
 def retained(root, shared, state, require):

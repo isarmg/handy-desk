@@ -4,6 +4,7 @@
  */
 
 // standard includes
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <optional>
@@ -238,8 +239,14 @@ namespace platf {
     display->display_id = CGMainDisplayID();
 
     if (const auto configured_display_id {parse_display_id(display_name)}) {
+      if (config::video.output_name_exact && !CGDisplayIsActive(*configured_display_id)) {
+        return nullptr;
+      }
       display->display_id = *configured_display_id;
     } else if (!display_name.empty()) {
+      if (config::video.output_name_exact) {
+        return nullptr;
+      }
       BOOST_LOG(warning) << "Configured display ["sv << display_name
                          << "] is not a valid macOS capture display id. Falling back to main display ["sv
                          << display->display_id << "]."sv;
@@ -289,9 +296,15 @@ namespace platf {
     const auto devices {display_device::enumerate_devices()};
     display_names.reserve(devices.size());
     for (const auto &device : devices) {
-      if (!device.m_display_name.empty()) {
+      const auto id = parse_display_id(device.m_display_name);
+      if (id && CGDisplayIsActive(*id)) {
         display_names.emplace_back(device.m_display_name);
       }
+    }
+    const auto primary = std::to_string(CGMainDisplayID());
+    const auto found = std::find(display_names.begin(), display_names.end(), primary);
+    if (found != display_names.end()) {
+      std::rotate(display_names.begin(), found, found + 1);
     }
 
     return display_names;

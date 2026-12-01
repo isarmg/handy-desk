@@ -3,6 +3,13 @@ use device_management::protocol::HostAddress;
 use hbb_common::ResultType;
 use native_management::manager::Request;
 pub use native_management::manager::Status;
+pub use crate::management::SharingRequest;
+
+pub async fn sharing(request: SharingRequest) -> ResultType<Vec<String>> {
+    Ok(serde_json::from_value(
+        crate::management::rpc_owner(crate::management::OwnerRequest::Sharing(request)).await?,
+    )?)
+}
 
 pub enum Command {
     SignIn {

@@ -7,6 +7,7 @@
 
 // local includes
 #include "cuda.h"
+#include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/video.h"
@@ -96,7 +97,10 @@ namespace wl {
       }
       display.roundtrip();
 
-      auto monitor = interface.monitors[0].get();
+      if (interface.monitors.empty()) {
+        return -1;
+      }
+      auto monitor = interface.monitors.front().get();
 
       if (!display_name.empty()) {
         // Match by xdg_output name first (stable across hotplug, e.g.
@@ -111,6 +115,9 @@ namespace wl {
           }
         }
         if (!matched) {
+          if (config::video.output_name_exact) {
+            return -1;
+          }
           auto streamedMonitor = util::from_view(display_name);
           if (streamedMonitor >= 0 && streamedMonitor < interface.monitors.size()) {
             monitor = interface.monitors[streamedMonitor].get();
@@ -570,7 +577,7 @@ namespace platf {
 
       BOOST_LOG(info) << "[wlgrab] Monitor " << x << " is "sv << monitor->name << ": "sv << monitor->description;
 
-      display_names.emplace_back(monitor->name.empty() ? std::to_string(x) : monitor->name);
+      display_names.emplace_back(monitor->name);
     }
 
     BOOST_LOG(info) << "[wlgrab] --------- End of Wayland monitor list ---------"sv;

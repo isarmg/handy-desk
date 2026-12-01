@@ -36,6 +36,16 @@ impl PrivateDirectory {
         &self.0
     }
     pub fn lock(&self, name: &str) -> io::Result<File> {
+        let file = self.open_lock(name)?;
+        file.try_lock().map_err(io::Error::other)?;
+        Ok(file)
+    }
+    pub fn lock_blocking(&self, name: &str) -> io::Result<File> {
+        let file = self.open_lock(name)?;
+        file.lock()?;
+        Ok(file)
+    }
+    fn open_lock(&self, name: &str) -> io::Result<File> {
         check_name(name)?;
         platform::check_directory(&self.0)?;
         let mut options = OpenOptions::new();
@@ -43,7 +53,6 @@ impl PrivateDirectory {
         platform::private_options(&mut options);
         let file = options.open(self.0.join(name))?;
         platform::check_file(&file)?;
-        file.try_lock().map_err(io::Error::other)?;
         Ok(file)
     }
     pub fn read(&self, name: &str, maximum: usize) -> io::Result<Option<Zeroizing<Vec<u8>>>> {

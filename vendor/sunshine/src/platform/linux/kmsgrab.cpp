@@ -402,6 +402,10 @@ namespace platf {
 
     static std::vector<card_descriptor_t> card_descriptors;
 
+    std::string output_name(std::string_view card, std::uint32_t type, std::uint32_t index) {
+      return std::format("{}/{}-{}", card, drmModeGetConnectorTypeName(type), index);
+    }
+
     static std::uint32_t from_view(const std::string_view &string) {
 #ifndef DOXYGEN
   #define _CONVERT(x, y) \
@@ -790,6 +794,9 @@ namespace platf {
         std::vector<connector_t> monitors;
         std::for_each_n(resources->connectors, resources->count_connectors, [this, &conn_type_count, &monitors](std::uint32_t id) {
           auto conn = connector(id);
+          if (!conn) {
+            return;
+          }
 
           std::uint32_t crtc_id = 0;
 
@@ -936,6 +943,9 @@ namespace platf {
       std::map<std::uint32_t, monitor_t> result;
 
       for (auto &connector : connectors) {
+        if (!connector.connected || !connector.crtc_id) {
+          continue;
+        }
         result.emplace(connector.crtc_id, monitor_t {
                                             .type = connector.type,
                                             .index = connector.index,
@@ -1008,7 +1018,8 @@ namespace platf {
       // display_name is a connector name (not empty and containing non-digits)
       for (auto &card_descriptor : kms::card_descriptors) {
         for (const auto &monitor_descriptor : card_descriptor.crtc_to_monitor | std::views::values) {
-          if (display_name == std::format("{}-{}", drmModeGetConnectorTypeName(monitor_descriptor.type), monitor_descriptor.index)) {
+          if (display_name == output_name(card_descriptor.path, monitor_descriptor.type, monitor_descriptor.index) ||
+              display_name == std::format("{}-{}", drmModeGetConnectorTypeName(monitor_descriptor.type), monitor_descriptor.index)) {
             BOOST_LOG(info) << "Mapped '"sv << display_name << "' to kmsgrab monitor index " << monitor_descriptor.monitor_index;
             return monitor_descriptor.monitor_index;
           }
@@ -1043,7 +1054,8 @@ namespace platf {
       int init(const std::string &display_name, const ::video::config_t &config) {
         delay = ::video::capture_frame_interval(config);
 
-        int monitor_index = map_display_name_to_monitor_index(display_name);
+        const bool exact = config::video.output_name_exact;
+        const int monitor_index = exact ? -1 : map_display_name_to_monitor_index(display_name);
         int monitor = 0;
 
         fs::path card_dir {"/dev/dri"sv};
@@ -1077,6 +1089,22 @@ namespace platf {
             continue;
           }
 
+          std::uint32_t selected_crtc = 0;
+          if (exact) {
+            if (!display_name.starts_with(filestring + '/')) {
+              continue;
+            }
+            kms::conn_type_count_t connector_counts;
+            const auto connectors = card.monitors(connector_counts);
+            const auto selected = std::ranges::find_if(connectors, [&](const auto &connector) {
+              return connector.connected && connector.crtc_id && display_name == output_name(filestring, connector.type, connector.index);
+            });
+            if (selected == connectors.end()) {
+              continue;
+            }
+            selected_crtc = selected->crtc_id;
+          }
+
           auto end = std::end(card);
           for (auto plane = std::begin(card); plane != end; ++plane) {
             // Skip unused planes
@@ -1088,7 +1116,7 @@ namespace platf {
               continue;
             }
 
-            if (monitor != monitor_index) {
+            if (exact ? plane->crtc_id != selected_crtc : monitor != monitor_index) {
               ++monitor;
               continue;
             }
@@ -1534,6 +1562,9 @@ namespace platf {
         }
 
         plane_t plane = drmModeGetPlane(card.fd.el, plane_id);
+        if (config::video.output_name_exact && (!plane || plane->crtc_id != crtc_id)) {
+          return capture_e::reinit;
+        }
         frame_timestamp = std::chrono::steady_clock::now();
 
         auto fb = card.fb(plane.get());
@@ -2053,7 +2084,15 @@ namespace platf {
    * @param config Configuration values to apply.
    * @return KMS display backend, or nullptr when initialization fails.
    */
+  std::vector<std::string> kms_display_names(mem_type_e hwdevice_type);
+
   std::shared_ptr<display_t> kms_display(mem_type_e hwdevice_type, const std::string &display_name, const ::video::config_t &config) {
+    if (config::video.output_name_exact) {
+      const auto names = kms_display_names(hwdevice_type);
+      if (std::ranges::find(names, display_name) == names.end()) {
+        return nullptr;
+      }
+    }
     if (hwdevice_type == mem_type_e::vaapi || hwdevice_type == mem_type_e::cuda || hwdevice_type == mem_type_e::vulkan) {
       auto disp = std::make_shared<kms::display_vram_t>(hwdevice_type);
 
@@ -2237,13 +2276,13 @@ namespace platf {
             .height = (int) crtc->height,
           };
           it->second.monitor_index = count;
+          display_names.emplace_back(kms::output_name(filestring, it->second.type, it->second.index));
         }
 
         kms::env_width = std::max(kms::env_width, (int) (crtc->x + crtc->width));
         kms::env_height = std::max(kms::env_height, (int) (crtc->y + crtc->height));
 
         kms::print(plane.get(), fb.get(), crtc.get());
-        display_names.emplace_back(std::format("{}-{}", drmModeGetConnectorTypeName(it->second.type), it->second.index));
         count++;
       }
 

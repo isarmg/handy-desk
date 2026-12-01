@@ -163,6 +163,13 @@ fn play(
         config.mobile_audio_allowed = format.is_some();
         config.mobile_audio.clone()
     };
+    #[cfg(all(
+        any(target_os = "android", target_os = "ios"),
+        feature = "gpui-mobile-session"
+    ))]
+    if let (Some(audio), None) = (&audio, format) {
+        audio.set_enabled(false);
+    }
     #[cfg(not(all(
         any(target_os = "android", target_os = "ios"),
         feature = "gpui-mobile-session"

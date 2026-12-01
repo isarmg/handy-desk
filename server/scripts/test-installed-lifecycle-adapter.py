@@ -39,39 +39,45 @@ class AdapterContract(unittest.TestCase):
         self.assertEqual(config, {'development': False, 'bind': '127.0.0.1:12345'})
 
     def test_business_and_persisted_session_contract(self):
-        device = {'id': 'id-1', 'name': 'Original lifecycle device'}
-        authorization = {}
+        user = {
+            'account_id': 'id-1', 'username': 'lifecycle.user@example.test',
+            'created_at': '2026-01-01T00:00:00Z',
+        }
+        token = 'test-account-token'
+        credentials = {}
         calls = []
         session = {'csrf_token': 'csrf', 'authenticated': True, 'user_id': 'admin-id'}
 
         def request(path, method, body, headers):
             calls.append((path, method))
             data = None if body is None else json.loads(body)
-            if method != 'GET':
-                self.assertEqual(headers['X-CSRF-Token'], session['csrf_token'])
             if path == '/api/v1/auth/session':
                 result = session
-            elif path.endswith('/authorization'):
-                if method == 'PUT':
-                    authorization.update(data)
-                result = authorization
-            elif method == 'POST':
-                self.assertEqual(data['role'], 'controlled')
-                self.assertEqual(data['backend'], 'rustdesk')
-                result = {'device': device}
-            elif method == 'PATCH':
-                device.update(data)
-                result = device
+            elif (path, method) == ('/api/v1/users', 'POST'):
+                self.assertEqual(headers['X-CSRF-Token'], session['csrf_token'])
+                self.assertEqual(data['username'], user['username'])
+                self.assertGreaterEqual(len(data['password']), 12)
+                credentials.update(data)
+                return 201, json.dumps(user).encode()
+            elif (path, method) == ('/api/v1/users', 'GET'):
+                result = [user]
+            elif (path, method) == ('/api/v1/account/login', 'POST'):
+                self.assertNotIn('X-CSRF-Token', headers)
+                self.assertEqual(data, credentials)
+                result = {'username': user['username'], 'token': token}
+            elif (path, method) == ('/api/v1/account', 'GET'):
+                self.assertEqual(headers['Authorization'], 'Bearer ' + token)
+                result = {'username': user['username']}
             else:
-                result = [device]
-            return (201 if method == 'POST' else 200), json.dumps(result).encode()
+                self.fail(f'Unexpected request {method} {path}')
+            return 200, json.dumps(result).encode()
 
         sensitive = []
         state = adapter.exercise(request, session, sensitive, require)
         adapter.persisted(request, session, state, require)
-        self.assertEqual(sensitive, [authorization['authorization_code']])
-        self.assertEqual(len(sensitive[0]), 36)
-        self.assertIn(('/api/v1/rustdesk/devices/id-1', 'PATCH'), calls)
+        self.assertEqual(sensitive, [credentials['password'], token])
+        self.assertEqual(calls.count(('/api/v1/account', 'GET')), 2)
+        self.assertEqual(calls.count(('/api/v1/users', 'GET')), 2)
         session['authenticated'] = False
         with self.assertRaisesRegex(RuntimeError, 'session did not survive'):
             adapter.persisted(request, session, state, require)

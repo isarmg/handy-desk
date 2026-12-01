@@ -35,6 +35,7 @@ pub enum JournalError {
 pub trait Journal: Send + Sync + 'static {
     async fn pending_results(&self) -> Result<Vec<(String, ExecutionRecord)>, JournalError>;
     async fn load(&self, operation_id: &str) -> Result<Option<ExecutionRecord>, JournalError>;
+    /// Enforce [`MAX_PENDING_RESULTS`] atomically with creation and return [`JournalError::Full`] at capacity.
     async fn create(
         &self,
         operation_id: &str,
@@ -197,8 +198,8 @@ impl<H: RustDeskHost, J: Journal> Executor<H, J> {
                 if record.acknowledged {
                     return rejected(Rejection::OperationAlreadyCompleted);
                 }
-                if let Some(report) = &record.report {
-                    return report.clone();
+                if let Some(report) = record.report {
+                    return report;
                 }
                 record
             }
@@ -210,13 +211,6 @@ impl<H: RustDeskHost, J: Journal> Executor<H, J> {
                 }
                 if deadline.as_ref().is_some_and(ExecutionDeadline::expired) {
                     return rejected(Rejection::ExecutionExpired);
-                }
-                let pending = match self.journal.pending_results().await {
-                    Ok(v) => v,
-                    Err(_) => return persistence_failure(),
-                };
-                if pending.len() >= MAX_PENDING_RESULTS {
-                    return rejected(Rejection::JournalFull);
                 }
                 let record = ExecutionRecord {
                     fingerprint,

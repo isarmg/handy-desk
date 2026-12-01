@@ -6,6 +6,14 @@ pub fn accepts_display_update(
     pending.is_none() && current == Some(index)
 }
 
+pub fn frame_visible(
+    extent: (u32, u32),
+    image_ready: bool,
+    surface_extent: Option<(u32, u32)>,
+) -> bool {
+    extent.0 > 0 && extent.1 > 0 && (image_ready || surface_extent == Some(extent))
+}
+
 #[cfg(any(target_os = "android", test))]
 pub fn stream_fps(remote_hz: u32, display_limit: Option<u32>) -> u32 {
     if cfg!(all(feature = "test-uncapped-stream", debug_assertions)) {
@@ -19,7 +27,16 @@ pub fn stream_fps(remote_hz: u32, display_limit: Option<u32>) -> u32 {
 
 #[cfg(test)]
 mod display_tests {
-    use super::{accepts_display_update, stream_fps};
+    use super::{accepts_display_update, frame_visible, stream_fps};
+
+    #[test]
+    fn android_surface_frame_enables_the_same_presentation_as_an_image() {
+        let extent = (1920, 1080);
+        assert!(frame_visible(extent, false, Some(extent)));
+        assert!(frame_visible(extent, true, None));
+        assert!(!frame_visible(extent, false, None));
+        assert!(!frame_visible((0, 0), false, Some(extent)));
+    }
 
     #[cfg(not(all(feature = "test-uncapped-stream", debug_assertions)))]
     #[test]

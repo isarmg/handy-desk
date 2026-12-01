@@ -92,6 +92,15 @@ pub fn keyboard(down: bool, key: u8, modifier: u8) -> [u8; 4] {
     [1, u8::from(!down), key, modifier]
 }
 
+pub fn update_modifiers(held: u8, key: u8, down: bool) -> u8 {
+    if (224..=231).contains(&key) {
+        let bit = 1 << (key - 224);
+        if down { held | bit } else { held & !bit }
+    } else {
+        held
+    }
+}
+
 pub fn mouse(kind: u8, x: i16, y: i16, button: i8) -> [u8; 7] {
     let x = x.to_le_bytes();
     let y = y.to_le_bytes();
@@ -157,5 +166,23 @@ mod tests {
         assert_eq!(mouse(0, -2, 300, 0), [2, 0, 254, 255, 44, 1, 0]);
         assert_eq!(character('@'), Some((31, 2)));
         assert_eq!(character('中'), None);
+    }
+
+    #[test]
+    fn right_shift_stays_right_for_the_next_key_and_its_release() {
+        let held = update_modifiers(0, usage("ShiftRight").unwrap(), true);
+        let key = usage("KeyA").unwrap();
+        assert_eq!(
+            keyboard(true, key, update_modifiers(held, key, true)),
+            [1, 0, 4, 32]
+        );
+        assert_eq!(
+            keyboard(false, key, update_modifiers(held, key, false)),
+            [1, 1, 4, 32]
+        );
+        assert_eq!(
+            update_modifiers(held, usage("ShiftRight").unwrap(), false),
+            0
+        );
     }
 }

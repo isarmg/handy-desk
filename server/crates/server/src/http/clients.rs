@@ -1,5 +1,5 @@
 //! Device-only HTTP and authenticated management session lifecycle.
-use super::WorkerState;
+use super::{WorkerState, bearer_token};
 use crate::{AppError, AppResult, access::PolicyShape, db};
 use axum::{
     Json,
@@ -26,13 +26,7 @@ pub(super) async fn client_access(
     State(state): State<WorkerState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    require_client_channel(&headers)?;
-    let credential = headers
-        .get("authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    let device = db::authenticate_device(&state.pool, credential).await?;
+    let device = authenticate_device(&state, &headers).await?;
     Ok((
         [("cache-control", "no-store")],
         Json(crate::access::policy(&state.pool, &state.secrets, &device, None).await?),
@@ -43,16 +37,15 @@ pub(super) async fn client_unbind(
     State(state): State<WorkerState>,
     headers: HeaderMap,
 ) -> AppResult<StatusCode> {
-    require_client_channel(&headers)?;
-    let credential = headers
-        .get("authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    let device = db::authenticate_device(&state.pool, credential).await?;
+    let device = authenticate_device(&state, &headers).await?;
     let affected = db::unbind_affected(&state.pool, &device, state.compact_policy).await?;
     state.compact_wakes.notify(&affected);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn authenticate_device(state: &WorkerState, headers: &HeaderMap) -> AppResult<db::Device> {
+    require_client_channel(headers)?;
+    db::authenticate_device(&state.pool, bearer_token(headers)?).await
 }
 
 pub(super) fn require_client_channel(headers: &HeaderMap) -> AppResult<()> {
@@ -95,13 +88,7 @@ pub(super) async fn client_identity(
     State(state): State<WorkerState>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
-    require_client_channel(&headers)?;
-    let credential = headers
-        .get("authorization")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    let device = db::authenticate_device(&state.pool, credential).await?;
+    let device = authenticate_device(&state, &headers).await?;
     let mut response = (
         [("cache-control", "no-store")],
         Json(db::binding(&state.pool, &device).await?),
@@ -120,13 +107,7 @@ pub(super) async fn client_connect(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> AppResult<Response> {
-    require_client_channel(&headers)?;
-    let credential = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or(AppError::Unauthorized)?;
-    let device = db::authenticate_device(&state.pool, credential).await?;
+    let device = authenticate_device(&state, &headers).await?;
     let authenticated_credential_hash = device
         .credential_hash
         .clone()

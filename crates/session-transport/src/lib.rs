@@ -72,8 +72,18 @@ const CONTROL_LIMIT: usize = 128 * 1024;
 const MAX_STREAMS: usize = 65;
 const RELIABLE_BYTES: usize = 64 * 1024 * 1024;
 const INTERNAL_BYTES: usize = 1024 * 1024;
+const MAX_BITRATE_BPS: u64 = 1_000_000_000;
 type StreamKey = (MediaKind, u32);
 type MediaIdentity = (MediaKind, u32, bool, Option<u8>);
+
+fn bitrate_bps(kbps: u32) -> u64 {
+    if kbps == 0 {
+        MAX_BITRATE_BPS
+    } else {
+        u64::from(kbps) * 1000
+    }
+}
+
 fn fail(sender: &watch::Sender<Option<String>>, error: String) {
     sender.send_if_modified(|failure| {
         if failure.is_some() {
@@ -255,14 +265,8 @@ impl SessionTransport {
     }
     pub fn set_media_bitrate_limit(&mut self, kbps: u32) -> ResultType<()> {
         if let Self::Hybrid(stream) = self {
-            let bps = if kbps == 0 {
-                1_000_000_000
-            } else {
-                u64::from(kbps)
-                    .checked_mul(1000)
-                    .context("UDP bitrate overflow")?
-            };
-            if !(1..=1_000_000_000).contains(&bps) {
+            let bps = bitrate_bps(kbps);
+            if bps > MAX_BITRATE_BPS {
                 bail!("UDP bitrate exceeds the supported upper limit");
             }
             stream.command(Command::Limit(bps))?;
@@ -940,8 +944,6 @@ impl HybridTransport {
     async fn reliable_send(&self, message: &Message, priority: bool) -> ResultType<()> {
         if !priority {
             self.check()?;
-        }
-        if !priority {
             return self.writer.enqueue(message.write_to_bytes()?, false, None);
         }
         let (completed, written) = oneshot::channel();
@@ -970,12 +972,7 @@ impl HybridTransport {
             if let Some(message::Union::Misc(misc)) = &message.union {
                 if let Some(misc::Union::Option(option)) = &misc.union {
                     if let Some(kbps) = option.bitrate_limit_kbps {
-                        let bps = if kbps == 0 {
-                            1_000_000_000
-                        } else {
-                            u64::from(kbps) * 1000
-                        };
-                        self.command(Command::Limit(bps))?;
+                        self.command(Command::Limit(bitrate_bps(kbps)))?;
                     }
                 }
             }
@@ -1146,8 +1143,7 @@ impl HybridTransport {
                         if let Some(message::Union::Misc(misc)) = &message.union {
                             if let Some(misc::Union::Option(option)) = &misc.union {
                                 if let Some(kbps) = option.bitrate_limit_kbps {
-                                    let bps = if kbps == 0 { 1_000_000_000 } else { u64::from(kbps) * 1000 };
-                                    permit.send(Command::Limit(bps));
+                                    permit.send(Command::Limit(bitrate_bps(kbps)));
                                 }
                             }
                         }
@@ -2919,15 +2915,15 @@ struct ReceiveRate {
 impl ReceiveRate {
     fn new(now: Instant) -> Self {
         Self {
-            limit: 1_000_000_000,
-            effective: 1_000_000_000,
+            limit: MAX_BITRATE_BPS,
+            effective: MAX_BITRATE_BPS,
             started: now,
             last: now,
             bytes: 0,
         }
     }
     fn set_limit(&mut self, bps: u64) -> Result<u64, MediaError> {
-        if bps == 0 || bps > 1_000_000_000 {
+        if bps == 0 || bps > MAX_BITRATE_BPS {
             return Err(MediaError::InvalidFeedback);
         }
         self.limit = bps;
@@ -3382,7 +3378,7 @@ async fn host_media(
         let sid = session.session_id();
         let udp = session.writer();
         let mut path = session.ready();
-        let mut pacer = Pacer::new(session.mtu(), 1_000_000_000, Instant::now())?;
+        let mut pacer = Pacer::new(session.mtu(), MAX_BITRATE_BPS, Instant::now())?;
         let mut cache = KeyframeCache::default();
         let mut cached = Vec::<FrameMetadata>::new();
         let mut epochs = BTreeMap::<StreamKey, (u64, bool)>::new();
@@ -3458,7 +3454,7 @@ async fn host_media(
                     }
                     Command::Limit(bps) => {
                         pacer.set_bitrate_limit(bps)?;
-                        if video_fec && bps < 1_000_000_000 {
+                        if video_fec && bps < MAX_BITRATE_BPS {
                             let reserved = media::video_fec_data_budget_bps(bps);
                             let previous = bitrate_budget.load(Ordering::Acquire);
                             if previous == 0 || reserved < previous {

@@ -36,9 +36,7 @@ pub(super) fn copy_yuv420(
     let y_len = width * height;
     destination.resize(y_len + chroma_row * chroma_height, 0);
     let (destination_y, destination_uv) = destination.split_at_mut(y_len);
-    for (source, output) in y.chunks(y_stride).zip(destination_y.chunks_exact_mut(width)) {
-        output.copy_from_slice(&source[..width]);
-    }
+    copy_rows(y, y_stride, destination_y, width);
     if let Some((v, v_stride)) = v {
         for ((u, v), output) in u
             .chunks(u_stride)
@@ -54,12 +52,7 @@ pub(super) fn copy_yuv420(
             }
         }
     } else {
-        for (source, output) in u
-            .chunks(u_stride)
-            .zip(destination_uv.chunks_exact_mut(chroma_row))
-        {
-            output.copy_from_slice(&source[..chroma_row]);
-        }
+        copy_rows(u, u_stride, destination_uv, chroma_row);
     }
     Some(())
 }
@@ -73,8 +66,8 @@ pub(super) fn copy_planes(
     height: usize,
     destination: &mut Vec<u8>,
 ) -> Option<()> {
-    let chroma_row = width.checked_add(1)?.checked_div(2)?.checked_mul(2)?;
-    let chroma_height = height.checked_add(1)?.checked_div(2)?;
+    let chroma_row = width.div_ceil(2).checked_mul(2)?;
+    let chroma_height = height.div_ceil(2);
     let y_len = width.checked_mul(height)?;
     let uv_len = chroma_row.checked_mul(chroma_height)?;
     let required =
@@ -88,19 +81,23 @@ pub(super) fn copy_planes(
         return None;
     }
     destination.resize(y_len.checked_add(uv_len)?, 0);
-    for (source, output) in y
-        .chunks(stride)
-        .zip(destination[..y_len].chunks_exact_mut(width))
-    {
-        output.copy_from_slice(&source[..width]);
-    }
-    for (source, output) in uv
-        .chunks(stride)
-        .zip(destination[y_len..].chunks_exact_mut(chroma_row))
-    {
-        output.copy_from_slice(&source[..chroma_row]);
-    }
+    let (destination_y, destination_uv) = destination.split_at_mut(y_len);
+    copy_rows(y, stride, destination_y, width);
+    copy_rows(uv, stride, destination_uv, chroma_row);
     Some(())
+}
+
+fn copy_rows(source: &[u8], stride: usize, destination: &mut [u8], row_bytes: usize) {
+    if stride == row_bytes {
+        destination.copy_from_slice(&source[..destination.len()]);
+        return;
+    }
+    for (source, output) in source
+        .chunks(stride)
+        .zip(destination.chunks_exact_mut(row_bytes))
+    {
+        output.copy_from_slice(&source[..row_bytes]);
+    }
 }
 
 #[cfg(test)]

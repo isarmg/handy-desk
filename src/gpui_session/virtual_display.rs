@@ -33,8 +33,11 @@ impl SessionHandle {
         config: Option<VirtualDisplayConfiguration>,
     ) -> ResultType<u64> {
         let mailbox = &self.session.ui_handler.0;
-        if !self
-            .media_controls()
+        if !mailbox
+            .controls
+            .read()
+            .unwrap()
+            .state
             .virtual_display_configuration
             .as_ref()
             .is_some_and(|state| state.protocol_version == 1)

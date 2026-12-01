@@ -9,7 +9,7 @@ pub(crate) mod sunshine_host;
 pub(crate) mod sunshine_session;
 pub(crate) mod transport;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use owner::{DisplayRequest, OwnerRequest};
+pub use owner::{DisplayRequest, OwnerRequest, SharingRequest};
 #[cfg(all(target_os = "android", feature = "gpui-mobile-session"))]
 mod gpui_android_owner;
 
@@ -235,6 +235,7 @@ pub(crate) async fn shutdown() {
 pub(crate) async fn handle(request: OwnerRequest) -> Reply {
     match request {
         OwnerRequest::Display(request) => owner::display(request).await,
+        OwnerRequest::Sharing(request) => owner::sharing(request).await,
         OwnerRequest::Management(request) => match owner() {
             Ok(manager) => manager.handle(request).await,
             Err(error) => Reply::error(error),
@@ -251,7 +252,7 @@ pub(crate) async fn rpc(request: Request) -> ResultType<serde_json::Value> {
 pub(crate) async fn rpc_owner(request: OwnerRequest) -> ResultType<serde_json::Value> {
     let timeout = if matches!(
         &request,
-        OwnerRequest::Display(_)
+        OwnerRequest::Display(_) | OwnerRequest::Sharing(_)
             | OwnerRequest::Management(
                 Request::SignIn { .. }
                     | Request::Unbind { .. }

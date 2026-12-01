@@ -32,11 +32,19 @@ cfg_if! {
     }
 }
 
-// A real borrowed pixel buffer is available without any screen-capture backend.
-// Linux capture uses the same representation; other backends own native frames.
-#[cfg(any(target_os = "linux", target_os = "android", not(feature = "capture")))]
+#[cfg(any(
+    dxgi,
+    target_os = "linux",
+    target_os = "android",
+    not(feature = "capture")
+))]
 mod pixelbuffer;
-#[cfg(any(target_os = "linux", target_os = "android", not(feature = "capture")))]
+#[cfg(any(
+    dxgi,
+    target_os = "linux",
+    target_os = "android",
+    not(feature = "capture")
+))]
 pub use self::pixelbuffer::PixelBuffer;
 
 pub mod codec;

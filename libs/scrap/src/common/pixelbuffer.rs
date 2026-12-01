@@ -6,21 +6,24 @@ pub struct PixelBuffer<'a> {
     pixfmt: Pixfmt,
     width: usize,
     height: usize,
-    stride: Vec<usize>,
+    stride: usize,
 }
 
 impl<'a> PixelBuffer<'a> {
     pub fn new(data: &'a [u8], pixfmt: Pixfmt, width: usize, height: usize) -> Self {
-        let stride0 = data.len() / height;
-        let mut stride = Vec::new();
-        stride.push(stride0);
         Self {
             data,
             pixfmt,
             width,
             height,
-            stride,
+            stride: data.len() / height,
         }
+    }
+
+    #[cfg(all(feature = "capture", dxgi))]
+    #[allow(non_snake_case)]
+    pub fn with_BGRA(data: &'a [u8], width: usize, height: usize) -> Self {
+        Self::new(data, Pixfmt::BGRA, width, height)
     }
 }
 
@@ -38,7 +41,7 @@ impl<'a> TraitPixelBuffer for PixelBuffer<'a> {
     }
 
     fn stride(&self) -> Vec<usize> {
-        self.stride.clone()
+        vec![self.stride]
     }
 
     fn pixfmt(&self) -> crate::Pixfmt {

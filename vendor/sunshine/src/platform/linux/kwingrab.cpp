@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 
 // lib includes
 #include <lizardbyte/common/env.h>
@@ -35,6 +36,7 @@
 #include "cuda.h"
 #include "graphics.h"
 #include "pipewire.cpp"
+#include "src/config.h"
 #include "src/platform/common.h"
 #include "src/video.h"
 
@@ -356,7 +358,7 @@ namespace kwin {
         sorted_outputs.emplace_back(output_parameter);
       }
       std::ranges::sort(sorted_outputs, [](const auto &a, const auto &b) {
-        return a->order < b->order || a->pos_x < b->pos_x || a->pos_y < b->pos_y;
+        return std::tie(a->order, a->pos_x, a->pos_y) < std::tie(b->order, b->pos_x, b->pos_y);
       });
       std::vector<std::string> output_names;
       for (const auto &output_parameter : sorted_outputs) {
@@ -401,6 +403,9 @@ namespace kwin {
       }
       // Fall back to first element from the map in case of error
       if (!output || !out_params) {
+        if (config::video.output_name_exact) {
+          return -1;
+        }
         const auto output_ = outputs.begin();
         output = output_->first;
         out_params = output_->second;

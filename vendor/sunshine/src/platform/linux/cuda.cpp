@@ -21,6 +21,7 @@ extern "C" {
 // local includes
 #include "cuda.h"
 #include "graphics.h"
+#include "src/config.h"
 #include "src/logging.h"
 #include "src/utility.h"
 #include "src/video.h"
@@ -976,16 +977,26 @@ namespace cuda {
         int streamedMonitor = -1;
         if (!display_name.empty()) {
           if (status_params->bXRandRAvailable) {
-            auto monitor_nr = util::from_view(display_name);
+            for (int index = 0; index < status_params->dwOutputNum; ++index) {
+              if (display_name == status_params->outputs[index].name) {
+                streamedMonitor = index;
+                break;
+              }
+            }
+            if (streamedMonitor < 0 && !config::video.output_name_exact) {
+              streamedMonitor = util::from_view(display_name);
+            }
 
-            if (monitor_nr < 0 || monitor_nr >= status_params->dwOutputNum) {
-              BOOST_LOG(warning) << "Can't stream monitor ["sv << monitor_nr << "], it needs to be between [0] and ["sv << status_params->dwOutputNum - 1 << "], defaulting to virtual desktop"sv;
-            } else {
-              streamedMonitor = monitor_nr;
+            if (streamedMonitor < 0 || streamedMonitor >= status_params->dwOutputNum) {
+              BOOST_LOG(warning) << "Can't stream requested NvFBC output ["sv << display_name << ']';
+              streamedMonitor = -1;
             }
           } else {
             BOOST_LOG(warning) << "XrandR not available, streaming entire virtual desktop"sv;
           }
+        }
+        if (config::video.output_name_exact && streamedMonitor < 0) {
+          return -1;
         }
 
         delay = ::video::capture_frame_interval(config);
@@ -1308,7 +1319,7 @@ namespace platf {
       BOOST_LOG(debug) << "  Name: "sv << output.name;
       BOOST_LOG(info) << "  Resolution: "sv << output.trackedBox.w << 'x' << output.trackedBox.h;
       BOOST_LOG(info) << "  Offset: "sv << output.trackedBox.x << 'x' << output.trackedBox.y;
-      display_names.emplace_back(std::to_string(x));
+      display_names.emplace_back(output.name);
     }
 
     return display_names;

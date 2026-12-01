@@ -29,7 +29,7 @@ enum Backend {
 }
 
 pub async fn connect(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, false, false).await
+    connect_mode(device_id, None, false, false, None).await
 }
 
 pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<SessionHandle> {
@@ -38,8 +38,24 @@ pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<Sessi
         Some(parse_direct_address(endpoint)?),
         false,
         false,
+        None,
     )
     .await
+}
+
+pub async fn remote_outputs(device_id: &str, endpoint: Option<&str>) -> ResultType<Vec<String>> {
+    let device_id = uuid::Uuid::parse_str(device_id)?;
+    let address = endpoint.map(parse_direct_address).transpose()?;
+    transport::sunshine_outputs(device_id, address).await
+}
+
+pub async fn connect_output(
+    device_id: &str,
+    endpoint: Option<&str>,
+    output: &str,
+) -> ResultType<SessionHandle> {
+    let address = endpoint.map(parse_direct_address).transpose()?;
+    connect_mode(device_id, address, false, false, Some(output)).await
 }
 
 #[cfg(all(
@@ -47,7 +63,7 @@ pub async fn connect_direct(device_id: &str, endpoint: &str) -> ResultType<Sessi
     feature = "gpui-mobile-session"
 ))]
 pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, false).await
+    connect_mode(device_id, None, true, false, None).await
 }
 
 #[cfg(all(
@@ -55,7 +71,7 @@ pub async fn connect_touch(device_id: &str) -> ResultType<SessionHandle> {
     feature = "gpui-mobile-session"
 ))]
 pub async fn connect_interactive(device_id: &str) -> ResultType<SessionHandle> {
-    connect_mode(device_id, None, true, true).await
+    connect_mode(device_id, None, true, true, None).await
 }
 
 #[cfg(all(
@@ -72,6 +88,7 @@ pub async fn connect_direct_mobile(
         Some(parse_direct_address(endpoint)?),
         interactive,
         interactive,
+        None,
     )
     .await
 }
@@ -81,6 +98,7 @@ async fn connect_mode(
     direct_address: Option<HostAddress>,
     touch_enabled: bool,
     keyboard_enabled: bool,
+    output: Option<&str>,
 ) -> ResultType<SessionHandle> {
     let device_id = uuid::Uuid::parse_str(device_id)?;
     let mode = VideoMode {
@@ -88,7 +106,7 @@ async fn connect_mode(
         height: NonZeroU16::new(720).expect("invariant: default height is positive"),
         fps: NonZeroU16::new(60).expect("invariant: default FPS is positive"),
     };
-    transport::open_sunshine_target(device_id, direct_address, mode, |target| async move {
+    let open = |target| async move {
         let backend = match target {
             ManagedTarget::OneKvm {
                 stream,
@@ -117,8 +135,8 @@ async fn connect_mode(
             wait_for_video(&handle, task).await?;
         }
         Ok(handle)
-    })
-    .await
+    };
+    transport::open_sunshine_target(device_id, direct_address, mode, output, open).await
 }
 
 async fn wait_for_video(
@@ -205,9 +223,7 @@ fn start_session(
                 audio.set_enabled(true);
                 config.mobile_audio = Some(audio);
             }
-            Err(error) => handler.event(SessionEvent::Error(format!(
-                "Audio playback unavailable: {error}"
-            ))),
+            Err(error) => hbb_common::log::warn!("Audio playback unavailable: {error}"),
         }
     }
 
@@ -249,18 +265,43 @@ fn start_session(
         if let Some(audio) = audio {
             audio.stop();
         }
-        handler.0.closed.store(true, Ordering::Release);
-        handler.0.connected.store(false, Ordering::Release);
-        handler.0.clear_frames();
-        handler.event(SessionEvent::Disconnected);
-        handler.0.updates.notify_one();
+        finish_session(&handler.0);
     });
     (SessionHandle { session }, task)
+}
+
+fn finish_session(mailbox: &Mailbox) {
+    mailbox.connected.store(false, Ordering::Release);
+    // The UI drains events after its final wake and never waits again.
+    mailbox.events.force_push(SessionEvent::Disconnected);
+    mailbox.closed.store(true, Ordering::Release);
+    mailbox.clear_frames();
+    mailbox.updates.notify_one();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn worker_close_wakes_the_ui_with_the_disconnect_event() {
+        let handle = SessionHandle {
+            session: Session::default(),
+        };
+        let updates = handle.updates();
+        let handler = handle.session.ui_handler.clone();
+        let task = tokio::spawn(async move { finish_session(&handler.0) });
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(1), updates.wait())
+                .await
+                .unwrap()
+        );
+        assert!(matches!(
+            handle.drain_events().as_slice(),
+            [SessionEvent::Disconnected]
+        ));
+        task.await.unwrap();
+    }
 
     #[tokio::test]
     async fn connected_without_video_still_reports_a_failed_address() {
@@ -276,8 +317,7 @@ mod tests {
             handler.event(SessionEvent::Connected);
             tokio::task::yield_now().await;
             handler.event(SessionEvent::Error("No video traffic received".into()));
-            handler.0.closed.store(true, Ordering::Release);
-            handler.event(SessionEvent::Disconnected);
+            finish_session(&handler.0);
         });
         let error = wait_for_video(&handle, task).await.unwrap_err();
         assert_eq!(error.to_string(), "No video traffic received");

@@ -244,6 +244,19 @@ try {
       await wait(() => sockets.size >= 2 && streams.size > 0, "fixture media and input channels");
       await page.locator("#kvm-viewport").focus(); await page.keyboard.press("a");
       await wait(() => hid.some(value => value[0] === 1 && value[1] === 0 && value[2] === 4), "physical HID packet");
+      await page.keyboard.down("ShiftRight");
+      await page.keyboard.press("a");
+      await page.keyboard.up("ShiftRight");
+      await wait(() => hid.some(value => value.join() === "1,0,4,32"), "right Shift chord");
+      await page.getByText("屏幕键盘", { exact: true }).click();
+      await page.getByRole("button", { name: "Shift", exact: true }).click();
+      await page.getByRole("button", { name: "Tab", exact: true }).click();
+      await wait(() => hid.some(value => value.join() === "1,1,43,2"), "on-screen Shift+Tab");
+      await page.getByRole("button", { name: "Shift", exact: true }).click();
+      await page.locator("#kvm-viewport").dispatchEvent("wheel", { deltaX: 100 });
+      await page.locator("#kvm-viewport").dispatchEvent("wheel", { deltaY: 100 });
+      await wait(() => hid.some(value => value[0] === 2 && value[1] === 4), "vertical HID wheel");
+      assert.deepEqual(hid.filter(value => value[0] === 2 && value[1] === 4), [[2, 4, 0, 0, 0, 0, 255]]);
       let decoded = { skipped: "explicitly disabled by KVM_BROWSER_SKIP_AUDIO=1" };
       if (!skipAudio) {
       await page.locator("input[type=range]").click();

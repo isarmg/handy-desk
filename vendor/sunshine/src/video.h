@@ -6,7 +6,9 @@
 
 // standard includes
 #include <chrono>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // local includes
 #include "input.h"
@@ -724,6 +726,9 @@ namespace video {
    * @return 0 when a usable encoder is selected; nonzero when probing fails.
    */
   int probe_encoders();
+
+  /// List viable named capture outputs in the selected backend's default order.
+  std::vector<std::string> managed_output_names();
 
   // Several NTSC standard refresh rates are hardcoded here, because their
   // true rate requires a denominator of 1001. ffmpeg's av_d2q() would assume it could

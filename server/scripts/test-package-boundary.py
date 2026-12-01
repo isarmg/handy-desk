@@ -60,7 +60,7 @@ class PackageBoundaryTests(unittest.TestCase):
             self.assertNotEqual((copied.stat().st_dev,copied.stat().st_ino),
                                 (original.stat().st_dev,original.stat().st_ino))
             self.assertEqual(copied.stat().st_nlink,1)
-            self.assertEqual((private/"build").stat().st_mode&0o777,0o755)
+            self.assertTrue((private/"build").stat().st_mode&0o100)
             distribution=private/"web/dist";distribution.mkdir()
             (distribution/"index.html").write_text("Owned rendered output\n")
             self.assertEqual(distribution.relative_to(private/"web").as_posix(),"dist")

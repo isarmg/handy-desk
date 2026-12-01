@@ -1,7 +1,7 @@
 //! Typed local owner operations. Hardware commands never enter the manager client.
 use base::session_protocol::virtual_display::VirtualDisplayConfiguration;
-use serde::{Deserialize, Serialize};
 use native_management::manager::Request;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(
@@ -13,6 +13,35 @@ use native_management::manager::Request;
 pub enum OwnerRequest {
     Management(Request),
     Display(DisplayRequest),
+    Sharing(SharingRequest),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SharingRequest {
+    List,
+    Set { username: String, allowed: bool },
+}
+
+pub(crate) async fn sharing(request: SharingRequest) -> super::Reply {
+    let result = async {
+        let manager = super::owner()?;
+        let users = match request {
+            SharingRequest::List => manager.sharing().await?,
+            SharingRequest::Set { username, allowed } => {
+                manager.set_sharing(&username, allowed).await?
+            }
+        };
+        Ok::<_, hbb_common::anyhow::Error>(serde_json::to_value(users)?)
+    }
+    .await;
+    match result {
+        Ok(value) => super::Reply {
+            value: Some(value),
+            error: None,
+        },
+        Err(error) => super::Reply::error(format!("{error:#}")),
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

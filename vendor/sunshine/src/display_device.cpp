@@ -701,7 +701,7 @@ namespace display_device {
      * @note This is function does not lock mutex.
      */
     void revert_configuration_unlocked(const revert_option_e option) {
-      if (!DD_DATA.sm_instance) {
+      if (config::sunshine.port != config::managed_base_port || !DD_DATA.sm_instance) {
         // Platform is not supported, nothing to do.
         return;
       }
@@ -861,7 +861,7 @@ namespace display_device {
 
   void configure_display(const SingleDisplayConfiguration &config) {
     std::lock_guard lock {DD_DATA.mutex};
-    if (!DD_DATA.sm_instance) {
+    if (config::sunshine.port != config::managed_base_port || !DD_DATA.sm_instance) {
       // Platform is not supported, nothing to do.
       return;
     }

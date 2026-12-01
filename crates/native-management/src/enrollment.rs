@@ -1,7 +1,10 @@
-use crate::identity::ApplicationIdentity;
-use device_management::protocol::{
-    self, Binding, EnrollmentRequest, PairingRequest, PairingResponse,
-    compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
+use crate::{account::valid_email, identity::ApplicationIdentity};
+use device_management::{
+    protocol::{
+        self, Binding, EnrollmentRequest, PairingRequest, PairingResponse,
+        compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
+    },
+    transport::is_local_manager_host,
 };
 use rand::{TryRng, rngs::SysRng};
 use reqwest::{
@@ -43,6 +46,7 @@ pub enum EnrollmentError {
 }
 
 type Result<T> = std::result::Result<T, EnrollmentError>;
+const SHARING_PATH: &str = "/device-management/v4/sharing";
 
 /// A single origin is also the protected-store namespace. HTTP is supported for
 /// explicit loopback or private-IP testing origins; public servers require HTTPS.
@@ -67,15 +71,7 @@ impl From<ServerOrigin> for String {
 impl ServerOrigin {
     pub fn parse(value: &str) -> Result<Self> {
         let url = Url::parse(value).map_err(|_| EnrollmentError::Configuration)?;
-        let local_http = url.scheme() == "http"
-            && match url.host() {
-                Some(url::Host::Domain("localhost")) => true,
-                Some(url::Host::Ipv4(address)) => address.is_loopback() || address.is_private(),
-                Some(url::Host::Ipv6(address)) => {
-                    address.is_loopback() || address.is_unique_local()
-                }
-                _ => false,
-            };
+        let local_http = url.scheme() == "http" && is_local_manager_host(&url);
         if (url.scheme() != "https" && !local_http)
             || url.host_str().is_none()
             || !url.username().is_empty()
@@ -188,6 +184,12 @@ struct AccountEnrollment<'a> {
     credential: &'a str,
     name: &'a str,
     role: protocol::InstanceRole,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sharing {
+    users: Vec<String>,
 }
 
 fn new_credential() -> Result<Zeroizing<String>> {
@@ -358,14 +360,10 @@ impl EnrollmentClient {
     }
 
     pub async fn unbind(&self, saved: &SavedBinding) -> Result<()> {
-        let raw = Zeroizing::new(format!("Bearer {}", saved.credential()));
-        let mut header =
-            HeaderValue::from_str(raw.as_str()).map_err(|_| EnrollmentError::Configuration)?;
-        header.set_sensitive(true);
         let response = self
             .http
             .post(self.server.endpoint(protocol::UNBIND_PATH))
-            .header(AUTHORIZATION, header)
+            .header(AUTHORIZATION, self.authorization(saved)?)
             .send()
             .await
             .map_err(|_| EnrollmentError::Unavailable)?;
@@ -380,6 +378,57 @@ impl EnrollmentClient {
         } else {
             Err(EnrollmentError::Rejected)
         }
+    }
+
+    pub(crate) async fn sharing(&self, saved: &SavedBinding) -> Result<Vec<String>> {
+        let response = self
+            .http
+            .get(self.server.endpoint(SHARING_PATH))
+            .header(AUTHORIZATION, self.authorization(saved)?)
+            .send()
+            .await
+            .map_err(|_| EnrollmentError::Unavailable)?;
+        Ok(decode::<Sharing>(response).await?.users)
+    }
+
+    pub(crate) async fn set_sharing(
+        &self,
+        saved: &SavedBinding,
+        username: &str,
+        allowed: bool,
+    ) -> Result<()> {
+        if !valid_email(username) {
+            return Err(EnrollmentError::Configuration);
+        }
+        let mut endpoint = self.server.endpoint(SHARING_PATH);
+        endpoint
+            .path_segments_mut()
+            .expect("invariant: validated management origin has path segments")
+            .push(username);
+        let response = self
+            .http
+            .put(endpoint)
+            .header(AUTHORIZATION, self.authorization(saved)?)
+            .json(&serde_json::json!({ "allowed": allowed }))
+            .send()
+            .await
+            .map_err(|_| EnrollmentError::Unavailable)?;
+        check_status(&response)?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(EnrollmentError::Protocol);
+        }
+        Ok(())
+    }
+
+    fn authorization(&self, saved: &SavedBinding) -> Result<HeaderValue> {
+        if saved.server() != &self.server {
+            return Err(EnrollmentError::BindingMismatch);
+        }
+        let raw = Zeroizing::new(format!("Bearer {}", saved.credential()));
+        let mut header =
+            HeaderValue::from_str(raw.as_str()).map_err(|_| EnrollmentError::Configuration)?;
+        header.set_sensitive(true);
+        Ok(header)
     }
 
     async fn load<S: BindingStore>(&self, store: &S) -> Result<SavedBinding> {
@@ -413,13 +462,9 @@ impl EnrollmentClient {
     }
 
     async fn identity_response(&self, saved: &SavedBinding) -> Result<Response> {
-        let raw = Zeroizing::new(format!("Bearer {}", saved.credential()));
-        let mut header =
-            HeaderValue::from_str(raw.as_str()).map_err(|_| EnrollmentError::Configuration)?;
-        header.set_sensitive(true);
         self.http
             .get(self.server.endpoint(protocol::IDENTITY_PATH))
-            .header(AUTHORIZATION, header)
+            .header(AUTHORIZATION, self.authorization(saved)?)
             .send()
             .await
             .map_err(|_| EnrollmentError::Unavailable)
@@ -470,7 +515,7 @@ fn advertised_compact_policy(headers: &HeaderMap) -> Result<bool> {
     Ok(true)
 }
 
-async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T> {
+fn check_status(response: &Response) -> Result<()> {
     if response.status() == StatusCode::UNAUTHORIZED
         && response
             .headers()
@@ -488,6 +533,11 @@ async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T> {
     if !response.status().is_success() {
         return Err(EnrollmentError::Rejected);
     }
+    Ok(())
+}
+
+async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T> {
+    check_status(&response)?;
     // Do not expose server error bodies, URLs or request objects in errors/logs.
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -510,6 +560,89 @@ mod tests {
         backend: protocol::Backend::Rustdesk,
         role: protocol::InstanceRole::Controlled,
     };
+
+    #[tokio::test]
+    async fn device_sharing_uses_the_saved_bearer_and_current_origin() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let binding = Binding {
+            manager_id: Uuid::new_v4(),
+            device_id: Uuid::new_v4(),
+            installation_id: Uuid::new_v4(),
+        };
+        let saved =
+            SavedBinding::restore(origin.clone(), binding, Zeroizing::new("b".repeat(64))).unwrap();
+        let other = EnrollmentClient::new(
+            ServerOrigin::parse("https://other.example").unwrap(),
+            TEST_IDENTITY,
+        )
+        .unwrap();
+        assert_eq!(
+            other.sharing(&saved).await,
+            Err(EnrollmentError::BindingMismatch)
+        );
+
+        let server = tokio::spawn(async move {
+            let bearer = format!("Bearer {}", "b".repeat(64));
+            let listing = r#"{"users":["viewer@example.test"]}"#;
+            for (path, body, status, response) in [
+                (
+                    format!("GET {SHARING_PATH} HTTP/1.1"),
+                    "",
+                    "200 OK",
+                    listing,
+                ),
+                (
+                    format!("PUT {SHARING_PATH}/viewer@example.test HTTP/1.1"),
+                    r#"{"allowed":false}"#,
+                    "204 No Content",
+                    "",
+                ),
+            ] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert_eq!(line.trim_end(), path);
+                let mut authenticated = false;
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let (name, value) = line.split_once(':').unwrap();
+                    if name.eq_ignore_ascii_case("authorization") {
+                        authenticated = value.trim() == bearer;
+                    }
+                }
+                assert!(authenticated);
+                let mut received = vec![0; body.len()];
+                stream.read_exact(&mut received).await.unwrap();
+                assert_eq!(received, body.as_bytes());
+                stream
+                    .write_all(format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    ).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = EnrollmentClient::new(origin, TEST_IDENTITY).unwrap();
+        assert_eq!(
+            client.sharing(&saved).await.unwrap(),
+            ["viewer@example.test"]
+        );
+        client
+            .set_sharing(&saved, "viewer@example.test", false)
+            .await
+            .unwrap();
+        server.await.unwrap();
+    }
 
     struct RefusingStore(bool);
 

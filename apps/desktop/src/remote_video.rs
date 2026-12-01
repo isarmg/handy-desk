@@ -25,7 +25,6 @@ use std::{
 #[derive(Clone)]
 pub struct VideoState {
     pub connecting: bool,
-    pub has_session: bool,
     pub connected: bool,
     pub target_fps: TargetFps,
     pub monitors: Vec<Monitor>,
@@ -172,7 +171,6 @@ impl RemoteVideo {
     pub fn state(&self) -> VideoState {
         VideoState {
             connecting: self.connection_task.is_some(),
-            has_session: self.session.is_some(),
             connected: self.connected,
             target_fps: self.target_fps,
             monitors: self.monitors.clone(),
@@ -195,26 +193,14 @@ impl RemoteVideo {
         &mut self,
         device_id: String,
         endpoint: Option<String>,
+        output: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.start_connect(device_id, endpoint);
+        self.start_connect(device_id, endpoint, output);
         self.focus.focus(window, cx);
         self.publish(cx);
         cx.notify();
-    }
-
-    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
-        self.close();
-        self.publish(cx);
-        cx.notify();
-    }
-
-    pub fn clear_disconnected_notice(&mut self, cx: &mut Context<Self>) {
-        if self.connection_task.is_none() && self.session.is_none() && !self.notice.is_empty() {
-            self.notice.clear();
-            self.publish(cx);
-        }
     }
 
     pub fn switch_monitor(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -246,7 +232,12 @@ impl RemoteVideo {
         cx.notify();
     }
 
-    fn start_connect(&mut self, device_id: String, endpoint: Option<String>) {
+    fn start_connect(
+        &mut self,
+        device_id: String,
+        endpoint: Option<String>,
+        output: Option<String>,
+    ) {
         if self.connection_task.is_some() || self.session.is_some() {
             return;
         }
@@ -257,9 +248,12 @@ impl RemoteVideo {
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.connection_task = Some(self.runtime.spawn(async move {
-            let result = match endpoint {
-                Some(endpoint) => gpui_session::connect_direct(&device_id, &endpoint).await,
-                None => gpui_session::connect(&device_id).await,
+            let result = match (output.as_deref(), endpoint.as_deref()) {
+                (Some(output), endpoint) => {
+                    gpui_session::connect_output(&device_id, endpoint, output).await
+                }
+                (None, Some(endpoint)) => gpui_session::connect_direct(&device_id, endpoint).await,
+                (None, None) => gpui_session::connect(&device_id).await,
             }
             .map_err(|error| error.to_string());
             if let Err(error) = sender.send(Reply::Connect(generation, result))
@@ -548,20 +542,23 @@ impl RemoteVideo {
             .any(|monitor| monitor.index == self.current_monitor && monitor.available)
     }
 
-    fn key(&mut self, key: &gpui::Keystroke, down: bool, cx: &Context<Self>) -> bool {
-        if !self.connected
-            || !self.keyboard_allowed
-            || self.switching_monitor
-            || !self.current_monitor_available()
-            || self
+    fn input_allowed(&self) -> bool {
+        self.connected
+            && self.keyboard_allowed
+            && !self.switching_monitor
+            && !self
                 .pending_media
                 .as_ref()
                 .is_some_and(|pending| matches!(pending.request, MediaRequest::Resolution(_)))
-            || self
+            && !self
                 .pending_virtual
                 .as_ref()
                 .is_some_and(|pending| pending.configure)
-        {
+            && self.current_monitor_available()
+    }
+
+    fn key(&mut self, key: &gpui::Keystroke, down: bool, cx: &Context<Self>) -> bool {
+        if !self.input_allowed() {
             return false;
         }
         let identity = input::key_identity(key, cx.keyboard_mapper().as_ref());
@@ -611,19 +608,7 @@ impl RemoteVideo {
     }
 
     fn wheel(&mut self, event: &ScrollWheelEvent) -> bool {
-        if !self.connected
-            || !self.keyboard_allowed
-            || self.switching_monitor
-            || !self.current_monitor_available()
-            || self
-                .pending_media
-                .as_ref()
-                .is_some_and(|pending| matches!(pending.request, MediaRequest::Resolution(_)))
-            || self
-                .pending_virtual
-                .as_ref()
-                .is_some_and(|pending| pending.configure)
-        {
+        if !self.input_allowed() {
             return false;
         }
         if !scroll_hits_frame(event.position, self.bounds.get(), self.extent) {
@@ -682,19 +667,7 @@ impl RemoteVideo {
         button: i32,
         modifiers: gpui::Modifiers,
     ) -> bool {
-        if !self.connected
-            || !self.keyboard_allowed
-            || self.switching_monitor
-            || !self.current_monitor_available()
-            || self
-                .pending_media
-                .as_ref()
-                .is_some_and(|pending| matches!(pending.request, MediaRequest::Resolution(_)))
-            || self
-                .pending_virtual
-                .as_ref()
-                .is_some_and(|pending| pending.configure)
-        {
+        if !self.input_allowed() {
             return false;
         }
         let bounds = self.bounds.get();

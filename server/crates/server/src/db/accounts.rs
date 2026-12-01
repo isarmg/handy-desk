@@ -3,6 +3,7 @@ use super::{
     random_token, retire_operations_for_invalidation, token_hash,
 };
 use crate::{AppError, AppResult, crypto::SecretBox, model::DeviceView};
+use chrono::{DateTime, Utc};
 use device_management_protocol::{Binding, InstanceRole, MAX_ACCESS_PEERS};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -47,6 +48,35 @@ pub(crate) struct Account {
     pub username: String,
 }
 
+#[derive(Serialize)]
+pub(crate) struct User {
+    pub account_id: Uuid,
+    pub username: String,
+    pub created_at: DateTime<Utc>,
+}
+
+fn created_at(micros: i64) -> AppResult<DateTime<Utc>> {
+    DateTime::from_timestamp_micros(micros)
+        .ok_or_else(|| anyhow::anyhow!("invalid account creation timestamp").into())
+}
+
+pub(crate) async fn list_users(pool: &SqlitePool) -> AppResult<Vec<User>> {
+    sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT account_id,username,created_at_micros FROM accounts ORDER BY username",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(account_id, username, micros)| {
+        Ok(User {
+            account_id: Uuid::parse_str(&account_id).map_err(anyhow::Error::from)?,
+            username,
+            created_at: created_at(micros)?,
+        })
+    })
+    .collect()
+}
+
 pub(crate) async fn password_record(
     pool: &SqlitePool,
     username: &str,
@@ -59,9 +89,19 @@ pub(crate) async fn password_record(
     )
 }
 
-pub(crate) async fn register(pool: &SqlitePool, username: &str, encoded: &str) -> AppResult<()> {
+pub(crate) async fn register(
+    pool: &SqlitePool,
+    username: String,
+    encoded: &str,
+    administrator: Option<&str>,
+) -> AppResult<User> {
     let now = now_micros()?;
-    let account_id = Uuid::new_v4().to_string();
+    let user = User {
+        account_id: Uuid::new_v4(),
+        username,
+        created_at: created_at(now)?,
+    };
+    let account_id = user.account_id.to_string();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
         .fetch_one(&mut *tx)
@@ -74,7 +114,7 @@ pub(crate) async fn register(pool: &SqlitePool, username: &str, encoded: &str) -
          ON CONFLICT(username) DO NOTHING",
     )
     .bind(&account_id)
-    .bind(username)
+    .bind(&user.username)
     .bind(encoded)
     .bind(now)
     .execute(&mut *tx)
@@ -83,9 +123,46 @@ pub(crate) async fn register(pool: &SqlitePool, username: &str, encoded: &str) -
     if created == 0 {
         return Err(AppError::Conflict("账号名已存在".into()));
     }
-    audit(&mut tx, "account.register", &account_id, username, None).await?;
+    let actor = administrator.unwrap_or(&user.username);
+    audit(&mut tx, "account.register", &account_id, actor, None).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(user)
+}
+
+pub(crate) async fn delete_user(
+    pool: &SqlitePool,
+    account_id: Uuid,
+    actor: &str,
+) -> AppResult<BTreeSet<String>> {
+    let account_id = account_id.to_string();
+    let now = now_micros()?;
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let devices: Vec<String> =
+        sqlx::query_scalar("SELECT device_id FROM account_devices WHERE account_id=?")
+            .bind(&account_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut affected = BTreeSet::new();
+    for id in devices {
+        affected.extend(policy_consumers(&mut tx, &id, true).await?);
+        retire_operations_for_invalidation(&mut tx, &id, now, "device_revoked").await?;
+    }
+    sqlx::query(
+        "DELETE FROM devices WHERE device_id IN (SELECT device_id FROM account_devices WHERE account_id=?)",
+    )
+    .bind(&account_id)
+    .execute(&mut *tx)
+    .await?;
+    let deleted = sqlx::query("DELETE FROM accounts WHERE account_id=?")
+        .bind(&account_id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound("账号不存在".into()));
+    }
+    audit(&mut tx, "account.delete", &account_id, actor, None).await?;
+    tx.commit().await?;
+    Ok(affected)
 }
 
 pub(crate) async fn start_session(pool: &SqlitePool, account_id: &str) -> AppResult<String> {
@@ -104,15 +181,19 @@ pub(crate) async fn start_session(pool: &SqlitePool, account_id: &str) -> AppRes
     .bind(MAX_SESSIONS_PER_ACCOUNT - 1)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO account_sessions(token_hash,account_id,created_at_micros,expires_at_micros) VALUES(?,?,?,?)",
+    let created = sqlx::query(
+        "INSERT INTO account_sessions(token_hash,account_id,created_at_micros,expires_at_micros) \
+         SELECT ?,account_id,?,? FROM accounts WHERE account_id=?",
     )
     .bind(token_hash(&token).as_slice())
-    .bind(account_id)
     .bind(now)
     .bind(now + SESSION_DURATION_MICROS)
+    .bind(account_id)
     .execute(&mut *tx)
     .await?;
+    if created.rows_affected() == 0 {
+        return Err(AppError::Unauthorized);
+    }
     tx.commit().await?;
     Ok(token)
 }
@@ -197,6 +278,14 @@ pub(crate) async fn enroll_affected(
     let credential_hash = token_hash(value.credential);
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let account_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE account_id=?)")
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !account_exists {
+        return Err(AppError::Unauthorized);
+    }
     let previous: Option<PreviousDevice> = sqlx::query_as(
         "SELECT d.device_id,d.role,d.name,d.credential_hash,d.revoked_at_micros FROM account_devices a \
          JOIN devices d USING(device_id) WHERE a.account_id=? AND a.installation_id=?",
@@ -385,15 +474,7 @@ pub(crate) async fn replace_grants(
     device_ids: Vec<Uuid>,
     collect: bool,
 ) -> AppResult<BTreeSet<String>> {
-    let recipient_id: String =
-        sqlx::query_scalar("SELECT account_id FROM accounts WHERE username=?")
-            .bind(recipient)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or_else(|| AppError::NotFound("账号不存在".into()))?;
-    if account_id == recipient_id {
-        return Err(AppError::BadRequest("同一账号的设备已允许互访".into()));
-    }
+    let recipient_id = grant_recipient(tx, account_id, recipient).await?;
     let mut affected: BTreeSet<String> = if collect {
         sqlx::query_scalar::<_, String>(
             "DELETE FROM account_device_grants WHERE recipient_id=? AND device_id IN \
@@ -434,31 +515,13 @@ pub(crate) async fn replace_grants(
                 "只能共享当前账号下未撤销的被控设备".into(),
             ));
         }
-        let recipients: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM account_device_grants WHERE device_id=?")
-                .bind(&device_id)
-                .fetch_one(&mut **tx)
-                .await?;
-        if recipients > MAX_ACCESS_PEERS as i64 {
-            return Err(AppError::Conflict(format!(
-                "每个设备最多可共享给 {MAX_ACCESS_PEERS} 个账号"
-            )));
-        }
-        check_peer_capacity(tx, &device_id, InstanceRole::Controlled).await?;
+        check_grant_capacity(tx, &device_id).await?;
         if collect && !affected.remove(&device_id) {
             affected.insert(device_id);
         }
     }
     if !affected.is_empty() {
-        let controllers = sqlx::query_scalar::<_, String>(
-            "SELECT d.device_id FROM account_devices a JOIN devices d USING(device_id) \
-             WHERE a.account_id=? AND d.role='controller' \
-             AND d.installation_id IS NOT NULL AND d.revoked_at_micros IS NULL",
-        )
-        .bind(&recipient_id)
-        .fetch_all(&mut **tx)
-        .await?;
-        affected.extend(controllers);
+        affected.extend(account_controllers(tx, &recipient_id).await?);
     }
     audit(
         tx,
@@ -468,5 +531,125 @@ pub(crate) async fn replace_grants(
         None,
     )
     .await?;
+    Ok(affected)
+}
+
+async fn grant_recipient(
+    tx: &mut Transaction<'_, Sqlite>,
+    owner: &str,
+    username: &str,
+) -> AppResult<String> {
+    let recipient: String = sqlx::query_scalar("SELECT account_id FROM accounts WHERE username=?")
+        .bind(username)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("账号不存在".into()))?;
+    if owner == recipient {
+        return Err(AppError::BadRequest("同一账号的设备已允许互访".into()));
+    }
+    Ok(recipient)
+}
+
+async fn check_grant_capacity(tx: &mut Transaction<'_, Sqlite>, host: &str) -> AppResult<()> {
+    let recipients: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM account_device_grants WHERE device_id=?")
+            .bind(host)
+            .fetch_one(&mut **tx)
+            .await?;
+    if recipients > MAX_ACCESS_PEERS as i64 {
+        return Err(AppError::Conflict(format!(
+            "每个设备最多可共享给 {MAX_ACCESS_PEERS} 个账号"
+        )));
+    }
+    check_peer_capacity(tx, host, InstanceRole::Controlled).await
+}
+
+async fn account_controllers(
+    tx: &mut Transaction<'_, Sqlite>,
+    account: &str,
+) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT d.device_id FROM account_devices a JOIN devices d USING(device_id) \
+         WHERE a.account_id=? AND d.role='controller' \
+         AND d.installation_id IS NOT NULL AND d.revoked_at_micros IS NULL",
+    )
+    .bind(account)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+async fn sharing_host(
+    tx: &mut Transaction<'_, Sqlite>,
+    credential: &[u8; 32],
+) -> AppResult<(String, String)> {
+    let (device, role, owner): (String, String, Option<String>) = sqlx::query_as(
+        "SELECT d.device_id,d.role,a.account_id FROM devices d \
+         LEFT JOIN account_devices a ON a.device_id=d.device_id AND a.installation_id=d.installation_id \
+         WHERE d.credential_hash=? AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL",
+    )
+    .bind(credential.as_slice())
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(AppError::DeviceCredentialRejected)?;
+    let owner = owner
+        .filter(|_| role == "controlled")
+        .ok_or_else(|| AppError::Forbidden("只能管理本账号的被控设备共享".into()))?;
+    Ok((device, owner))
+}
+
+pub(crate) async fn host_grants(
+    pool: &SqlitePool,
+    credential: &[u8; 32],
+) -> AppResult<Vec<String>> {
+    let mut tx = pool.begin().await?;
+    let (host, _) = sharing_host(&mut tx, credential).await?;
+    let users = sqlx::query_scalar(
+        "SELECT a.username FROM account_device_grants g \
+         JOIN accounts a ON a.account_id=g.recipient_id WHERE g.device_id=? ORDER BY a.username",
+    )
+    .bind(&host)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(users)
+}
+
+pub(crate) async fn set_host_grant(
+    pool: &SqlitePool,
+    credential: &[u8; 32],
+    username: &str,
+    allowed: bool,
+) -> AppResult<Vec<String>> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let (host, owner) = sharing_host(&mut tx, credential).await?;
+    let recipient = grant_recipient(&mut tx, &owner, username).await?;
+    let sql = if allowed {
+        "INSERT INTO account_device_grants(device_id,recipient_id) VALUES(?,?) \
+         ON CONFLICT(device_id,recipient_id) DO NOTHING"
+    } else {
+        "DELETE FROM account_device_grants WHERE device_id=? AND recipient_id=?"
+    };
+    let changed = sqlx::query(sql)
+        .bind(&host)
+        .bind(&recipient)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        tx.commit().await?;
+        return Ok(Vec::new());
+    }
+    if allowed {
+        check_grant_capacity(&mut tx, &host).await?;
+    }
+    let mut affected = account_controllers(&mut tx, &recipient).await?;
+    let action = if allowed {
+        "account.device.share"
+    } else {
+        "account.device.unshare"
+    };
+    audit(&mut tx, action, &host, &owner, Some(&recipient)).await?;
+    tx.commit().await?;
+    affected.push(host);
     Ok(affected)
 }

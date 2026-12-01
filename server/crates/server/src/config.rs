@@ -154,18 +154,15 @@ fn validate_static_dir(value: &str, production: bool) -> anyhow::Result<PathBuf>
         root.join("index.html").is_file() && root.join("assets").is_dir(),
         "development Web directory must contain index.html and assets"
     );
-    let mut entries = fs::read_dir(root)?
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<Result<Vec<_>, _>>()?;
-    entries.sort();
-    anyhow::ensure!(
-        entries
-            == [
-                std::ffi::OsString::from("assets"),
-                std::ffi::OsString::from("index.html")
-            ],
-        "development Web directory must contain only the declared browser entry and assets"
-    );
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        anyhow::ensure!(
+            matches!(name.to_str(), Some("assets" | "index.html"))
+                || name == "fonts" && entry.file_type()?.is_dir(),
+            "development Web directory must contain only the declared browser entry and assets"
+        );
+    }
     Ok(fs::canonicalize(root)?)
 }
 
@@ -248,6 +245,7 @@ mod tests {
         fs::write(directory.path().join("index.html"), "current").unwrap();
         fs::create_dir(directory.path().join("assets")).unwrap();
         fs::write(directory.path().join("assets/app.js"), "current").unwrap();
+        fs::create_dir(directory.path().join("fonts")).unwrap();
 
         assert_eq!(
             validate_static_dir(directory.path().to_str().unwrap(), false).unwrap(),

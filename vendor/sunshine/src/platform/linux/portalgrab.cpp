@@ -4,6 +4,7 @@
  */
 // local includes
 #include "pipewire.cpp"
+#include "src/config.h"
 
 namespace {
   // Portal configuration constants
@@ -734,6 +735,9 @@ namespace portal {
       }
       // Fall back to first stream if we cannot match the given display_name to a stream in currently available streams.
       if (use_fallback) {
+        if (config::video.output_name_exact) {
+          return -1;
+        }
         BOOST_LOG(info) << "[portalgrab] Using first available stream as no matching stream was found for: '"sv << display_name << "'";
         stream = dbus.pipewire_streams.at(0);
       }

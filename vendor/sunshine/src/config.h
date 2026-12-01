@@ -7,6 +7,8 @@
 // standard includes
 #include <bitset>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -221,6 +223,7 @@ namespace config {
 
     int max_bitrate;  ///< Maximum bitrate ceiling in kbps for bitrate requested from the client.
     double minimum_fps_target;  ///< Lowest framerate that will be used when streaming. Range 0-1000, 0 = half of client's requested framerate.
+    bool output_name_exact = false;  ///< Managed capture requires this exact backend output name.
   };
 
   /**
@@ -340,8 +343,14 @@ namespace config {
   extern input_t input;
   extern sunshine_t sunshine;
 
+  inline constexpr std::uint16_t managed_base_port = 47989;
+  inline constexpr std::size_t managed_output_limit = 8;
+
   /// Load the fixed streaming configuration under the Handy Desk-managed profile.
   bool initialize_managed(const std::filesystem::path &profile);
+
+  /// Check whether a capture backend name fits the managed profile format.
+  bool valid_managed_output_name(std::string_view name);
 
 #ifdef SUNSHINE_TESTS
   /**

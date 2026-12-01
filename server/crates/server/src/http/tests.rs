@@ -50,7 +50,7 @@ fn log_range_query_validates_before_history_admission() {
         json!({"start_date":"0000-01-01","end_date":"2023-02-02"}),
     ] {
         let query: TaskListQuery = serde_json::from_value(value).unwrap();
-        assert!(query.validate().is_err());
+        assert!(query.parse().is_err());
     }
     for value in [
         json!({"date":"2024-02-29"}),
@@ -58,7 +58,7 @@ fn log_range_query_validates_before_history_admission() {
         json!({"recent":50}),
     ] {
         let query: TaskListQuery = serde_json::from_value(value).unwrap();
-        assert!(query.validate().is_ok());
+        assert!(query.parse().is_ok());
     }
 }
 
@@ -1294,6 +1294,21 @@ async fn device_lifecycle_accepts_a_remote_backend_peer_without_proxy_headers() 
         device_management_protocol::InstanceRole::Controlled
     );
     assert!(policy.peers.is_empty());
+
+    let duplicate_authorization = client
+        .get(format!("{base}{}", device_management_protocol::ACCESS_PATH))
+        .bearer_auth(&credential)
+        .bearer_auth(&credential)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate_authorization.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        !duplicate_authorization
+            .headers()
+            .contains_key("x-error-code")
+    );
+
     for (browser, expected) in [
         (true, StatusCode::FORBIDDEN),
         (false, StatusCode::UNAUTHORIZED),
@@ -2444,4 +2459,237 @@ async fn compact_mode_confirms_current_policy_without_heartbeat_write() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn administrator_user_management_deletes_sessions_and_owned_devices() {
+    use serde_json::json;
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let administrator = test_device_administrator(&state, &app).await;
+    let credentials = json!({"username":"user@example.test","password":"user-password-2026"});
+    let create = || {
+        administrator(Method::POST, "/api/v1/users")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(credentials.to_string()))
+            .unwrap()
+    };
+    let mut missing_csrf = create();
+    missing_csrf
+        .headers_mut()
+        .remove(xcss::admin_auth::CSRF_HEADER);
+    assert_eq!(
+        app.clone().oneshot(missing_csrf).await.unwrap().status(),
+        StatusCode::FORBIDDEN,
+    );
+    let created = app.clone().oneshot(create()).await.unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let user: Value =
+        serde_json::from_slice(&created.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(user.as_object().unwrap().len(), 3);
+    assert_eq!(user["username"], "user@example.test");
+    let account_id = user["account_id"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(account_id).is_ok());
+    assert!(chrono::DateTime::parse_from_rfc3339(user["created_at"].as_str().unwrap()).is_ok());
+
+    let listed = app
+        .clone()
+        .oneshot(
+            administrator(Method::GET, "/api/v1/users")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(listed.headers()[header::CACHE_CONTROL], "no-store");
+    let users: Value =
+        serde_json::from_slice(&listed.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(users, json!([user]));
+
+    let (status, session) = request(
+        &app,
+        Method::POST,
+        "/api/v1/account/login",
+        None,
+        Some(credentials.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let session = session["token"].as_str().unwrap();
+    let (status, _) = request(&app, Method::GET, "/api/v1/users", Some(session), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let token = db::random_token();
+    let (status, binding) = request(
+        &app, Method::POST, "/device-management/v4/account/enroll", None,
+        Some(json!({"username":credentials["username"],"password":credentials["password"],
+            "role":"controlled","name":"host","installation_id":uuid::Uuid::new_v4(),"credential":token})),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{binding}");
+    let device_id = binding["device_id"].as_str().unwrap();
+    let wake = state.operations.wake_for_device(device_id);
+
+    let path = format!("/api/v1/users/{account_id}");
+    let delete = || {
+        administrator(Method::DELETE, &path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(delete()).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    timeout(Duration::from_millis(100), wake.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(delete()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = request(&app, Method::GET, "/api/v1/account", Some(session), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = request(
+        &app,
+        Method::GET,
+        device_management_protocol::IDENTITY_PATH,
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE device_id=?")
+        .bind(device_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(devices, 0);
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit_logs WHERE target=? ORDER BY audit_id")
+            .bind(account_id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(actions, ["account.register", "account.delete"]);
+}
+
+#[tokio::test]
+async fn authenticated_hosts_share_only_their_own_device_and_wake_affected_peers() {
+    use crate::db::accounts::{self, Enrollment};
+    use device_management_protocol::InstanceRole;
+    use serde_json::json;
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let password = xcss::admin_auth::hash_password("fixture-password-2026").unwrap();
+    let owner = accounts::register(&state.pool, "owner@example.test".into(), &password, None)
+        .await
+        .unwrap()
+        .account_id
+        .to_string();
+    let recipient = accounts::register(&state.pool, "reader@example.test".into(), &password, None)
+        .await
+        .unwrap()
+        .account_id
+        .to_string();
+
+    async fn enroll(
+        state: &WorkerState,
+        account: &str,
+        role: InstanceRole,
+    ) -> (device_management_protocol::Binding, String) {
+        let token = db::random_token();
+        let binding = accounts::enroll(
+            &state.pool,
+            &state.secrets,
+            account,
+            Enrollment {
+                installation_id: uuid::Uuid::new_v4(),
+                name: "fixture",
+                role,
+                credential: &token,
+            },
+        )
+        .await
+        .unwrap();
+        (binding, token)
+    }
+
+    let (first, first_token) = enroll(&state, &owner, InstanceRole::Controlled).await;
+    let (second, second_token) = enroll(&state, &owner, InstanceRole::Controlled).await;
+    let (controller, controller_token) = enroll(&state, &recipient, InstanceRole::Controller).await;
+    let path = "/device-management/v4/sharing";
+    let reader_path = format!("{path}/reader%40example.test");
+    for token in [&first_token, &second_token] {
+        let (status, _) = request(
+            &app,
+            Method::PUT,
+            &reader_path,
+            Some(token),
+            Some(json!({"allowed":true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, shared) = request(&app, Method::GET, path, Some(token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(shared, json!({"users":["reader@example.test"]}));
+    }
+    assert_eq!(policy(&app, &controller_token).await.peers.len(), 2);
+
+    let first_wake = state
+        .operations
+        .wake_for_device(&first.device_id.to_string());
+    let controller_wake = state
+        .operations
+        .wake_for_device(&controller.device_id.to_string());
+    let (status, _) = request(
+        &app,
+        Method::PUT,
+        &reader_path,
+        Some(&first_token),
+        Some(json!({"allowed":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for wake in [first_wake, controller_wake] {
+        timeout(Duration::from_millis(100), wake.notified())
+            .await
+            .unwrap();
+    }
+    let (status, shared) = request(&app, Method::GET, path, Some(&first_token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shared, json!({"users":[]}));
+    let peers = policy(&app, &controller_token).await.peers;
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].binding, second);
+
+    let (status, _) = request(
+        &app,
+        Method::PUT,
+        &reader_path,
+        Some(&controller_token),
+        Some(json!({"allowed":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = request(
+        &app,
+        Method::POST,
+        device_management_protocol::UNBIND_PATH,
+        Some(&first_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = request(
+        &app,
+        Method::PUT,
+        &reader_path,
+        Some(&first_token),
+        Some(json!({"allowed":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

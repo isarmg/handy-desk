@@ -852,7 +852,7 @@ impl OperationManager {
             .await
     }
 
-    async fn history_for_actor_bounds(
+    pub(crate) async fn history_for_actor_bounds(
         &self,
         actor: &str,
         device: &str,
@@ -1002,7 +1002,12 @@ impl OperationManager {
         }
         let updated = SqliteOperationStore::resolve_in(&mut tx, id, resolution, db::now_micros()?)
             .await
-            .map_err(|_| AppError::Conflict("任务不需要人工核对".into()))?;
+            .map_err(|error| match error {
+                xcss::operations::Error::InvalidTransition { .. } => {
+                    AppError::Conflict("任务不需要人工核对".into())
+                }
+                other => internal(other),
+            })?;
         db::audit(
             &mut tx,
             "operation.resolve",
@@ -1701,6 +1706,41 @@ mod capacity_tests {
                 .unwrap()
                 .result_payload,
             stored.result_payload
+        );
+    }
+
+    #[tokio::test]
+    async fn resolving_a_task_distinguishes_an_invalid_transition_from_a_failed_write() {
+        let (_directory, manager, device, _) = fixture().await;
+        let operation = manager
+            .enqueue("admin", &device, "resolve", Command::ReadDiagnostics {})
+            .await
+            .unwrap();
+        let resolution = xcss::operations::Resolution::ConfirmedFailed;
+        let id = &operation.operation_id;
+        let pending = manager.resolve_for_actor("admin", id, resolution).await;
+        assert!(matches!(pending, Err(AppError::Conflict(_))));
+
+        sqlx::query("UPDATE devices SET session_id='session' WHERE device_id=?")
+            .bind(&device)
+            .execute(&manager.pool)
+            .await
+            .unwrap();
+        let claimed = manager.next(&device, "session").await.unwrap().unwrap();
+        manager.disconnected(&claimed).await.unwrap();
+        sqlx::query(
+            "CREATE TRIGGER reject_resolution BEFORE UPDATE ON _common_operations \
+             WHEN NEW.state='resolved' BEGIN SELECT RAISE(ABORT,'fixture write failure'); END",
+        )
+        .execute(&manager.pool)
+        .await
+        .unwrap();
+        let failure = manager.resolve_for_actor("admin", id, resolution).await;
+        assert!(matches!(failure, Err(AppError::Internal(source)) if
+            source.to_string().contains("fixture write failure")));
+        assert_eq!(
+            manager.get_for_actor("admin", id).await.unwrap().state,
+            OperationState::Failed
         );
     }
 

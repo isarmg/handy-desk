@@ -2166,6 +2166,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "unicode-segmentation",
+ "uuid",
  "winres",
 ]
 
@@ -5669,6 +5670,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]

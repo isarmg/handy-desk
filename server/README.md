@@ -1,8 +1,8 @@
 # 远控账号服务
 
-服务端、设备协议和管理网页随原生应用维护。Linux x86_64 GNU 服务进程使用 `handy-desk-server --root ROOT` 启动。`ROOT` 是由 [安装工具](tools/installer/README.md) 创建的物理绝对路径。账号系统使用 schema revision 6，部署时请使用全新安装根。
+网页提供用户注册、登录和管理员用户管理。服务端还接收被控端发布的 IP 或域名，向获准的控制端提供地址和连接授权。Linux x86_64 GNU 服务进程使用 `handy-desk-server --root ROOT` 启动。`ROOT` 是由安装工具创建的物理绝对路径。账号数据使用 SQLite schema revision 6。[安装工具](tools/installer/README.md)
 
-新版本使用独立的安装根目录和服务名，不会迁移或删除 XSCS 的旧安装。先备份并停止旧实例，再安装配套服务端与客户端并重新绑定。
+同一账号数据格式的已有安装可按发行包升级流程保留账号。旧 XSCS 安装应先备份，使用独立安装根部署账号服务。[运维](docs/operations.md)
 
 ## 构建与验证
 
@@ -17,11 +17,10 @@ cargo test --locked --workspace --all-targets -- --test-threads=2
 
 Axum 将编译好的网页嵌入服务端。开发网页时运行 `npm --prefix web run dev`，Vite 将 API 请求转发到本地 `127.0.0.1:18104`。正式安装包的验证流程见 [发行包说明](docs/server-release-readme.md)。
 
-## 账号与设备
+## 账号与直连
 
-打开服务地址，用符合[凭据规则](docs/account-settings.md)的小写邮箱和密码注册远控账号。桌面或移动应用登录后，即可查看同账号下授权访问的设备。跨账号共享在网页「账号设置」中按接收账号和设备授权。管理员通过独立入口维护服务与设备状态。
+打开服务网页，用小写邮箱和密码注册账号。管理员通过独立入口查看、新建和删除用户，并维护自己的管理员凭据。[账号设置](docs/account-settings.md)
 
-本机或私网测试可使用 `config/config.http-test.json.example`。公网部署使用 HTTPS / WSS。服务端启动、实例设置与日志位置见 [配置](docs/configuration.md) 和 [运行与维护](docs/operations.md)。
+桌面被控端配置可达地址及共享用户。桌面和移动控制端取得允许访问的设备地址后直连。本机测试可使用 `config/config.http-test.json.example`。公网部署使用 HTTPS 和 WSS。[直连设置](../docs/testing/lan-direct.md) · [配置](docs/configuration.md)
 
 - [服务端文档](docs/README.md) · [软件来源](SOURCE.json)
-- [独立 Handy Desk Server 的邮箱凭据改动](https://github.com/isarmg/xscs/commit/4fd73f4b11e5160d3e3fc3d8aeb9296c0293ca56)已同步到内嵌服务端；打包和设备协议保持原样。
