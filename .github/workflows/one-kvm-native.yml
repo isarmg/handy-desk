@@ -117,12 +117,22 @@ jobs:
           "TURBOJPEG_INCLUDE_DIR=$(Join-Path $tripletRoot 'include')" | Out-File $env:GITHUB_ENV -Append
           "LIBOPUS_LIB_DIR=$(Join-Path $tripletRoot 'lib')" | Out-File $env:GITHUB_ENV -Append
       - name: Test and lint Windows host logic
+        id: windows-host-logic
         shell: pwsh
         run: |
           cargo test --locked --offline --lib -p one-kvm -p pixel-conversion -p video-codec-backends --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "Windows host tests failed" }
+          if ($LASTEXITCODE -ne 0) {
+            'tests_failed=true' >> $env:GITHUB_OUTPUT
+            throw "Windows host tests failed"
+          }
           cargo clippy --locked --offline --all-targets --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw "Windows host lint failed" }
+      - name: Collect Windows test failure metadata
+        if: ${{ failure() && !cancelled() && steps.windows-host-logic.conclusion == 'failure' && steps.windows-host-logic.outputs.tests_failed == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: ..\.github\scripts\windows-test-diagnostics.ps1 -DebugDir target\x86_64-pc-windows-msvc\debug -Package one-kvm
       - name: Build and package Windows Web host
         shell: pwsh
         run: .\build\windows\build.ps1 -Configuration release -Package

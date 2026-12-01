@@ -46,7 +46,14 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'Wayland frame and client regressions did not run' >&2; exit 1; }
       - name: Wire input tests
+        id: wire-input-tests
         run: cargo test --locked --manifest-path apps/desktop/Cargo.toml --no-default-features
+      - name: Collect Windows test failure metadata
+        if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.wire-input-tests.conclusion == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: .\.github\scripts\windows-test-diagnostics.ps1 -DebugDir (Join-Path $env:CARGO_TARGET_DIR 'debug') -Package desktop-app
       - name: Build executable
         run: cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features
       - name: Set up repository native codec build

@@ -66,6 +66,12 @@ jobs:
       - run: cargo clippy --locked --no-deps -p device-management -p native-management -p session-model -p session-transport --all-targets -- -D warnings
       - id: management-tests
         run: cargo test --locked -p device-management -p native-management -p session-model -p session-transport
+      - name: Collect Windows test failure metadata
+        if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.management-tests.conclusion == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: .\.github\scripts\windows-test-diagnostics.ps1 -DebugDir target\debug -Package session-transport
       - name: Print test names after a Windows failure
         if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.management-tests.conclusion == 'failure' }}
         timeout-minutes: 5
