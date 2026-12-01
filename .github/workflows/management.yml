@@ -64,7 +64,12 @@ jobs:
           components: rustfmt,clippy
       - run: cargo fmt -p device-management -p native-management -p session-model -p session-transport -- --check
       - run: cargo clippy --locked --no-deps -p device-management -p native-management -p session-model -p session-transport --all-targets -- -D warnings
-      - run: cargo test --locked -p device-management -p native-management -p session-model -p session-transport
+      - id: management-tests
+        run: cargo test --locked -p device-management -p native-management -p session-model -p session-transport
+      - name: Print test names after a Windows failure
+        if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.management-tests.conclusion == 'failure' }}
+        timeout-minutes: 5
+        run: cargo test --locked -p device-management -p native-management -p session-model -p session-transport -- --test-threads=1 --format=pretty
   mobile:
     strategy:
       fail-fast: false
