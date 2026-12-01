@@ -65,7 +65,7 @@ libloading = "0.8"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 mac_address = "1.1"
-default-net = "0.14"
+default-net = "0.15"
 machine-uid = { path = "../../vendor/platform/machine-identity" }
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
