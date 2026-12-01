@@ -2,7 +2,7 @@
 
 ## Versions
 
-- Rust and Cargo: **1.99.0**. `rust-toolchain.toml` selects Rust, rustfmt and Clippy. The reusable root core uses edition 2021; the GPUI application workspaces use edition 2024.
+- Rust and Cargo: **1.100.0**. `rust-toolchain.toml` selects Rust, rustfmt and Clippy. The reusable root core uses edition 2021; the GPUI application workspaces use edition 2024.
 - CMake: **4.4.4** where the build pins CMake explicitly.
 - Windows: LLVM/Clang **23.1.3**, installed from the official architecture-specific MSI.
 - Linux build containers: Ubuntu **26.04**, Clang/libclang/LLVM **21.1.6** from its stable package repositories.

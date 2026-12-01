@@ -16,7 +16,7 @@ cargo metadata --locked --offline --format-version 1
 cargo tree --locked -e normal
 npm ci --prefix web
 npm run build --prefix web
-cargo +1.99.0 test --locked --manifest-path tools/web-build/Cargo.toml
+cargo +1.100.0 test --locked --manifest-path tools/web-build/Cargo.toml
 ```
 
 离线 Cargo 检查需先缓存锁定的 crates.io 包。Web 开发和验收见 [React 管理界面](xcss-web.md)，数据库维护见 [开发文档](development.md)。

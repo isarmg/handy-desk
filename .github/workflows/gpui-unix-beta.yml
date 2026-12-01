@@ -77,7 +77,7 @@ jobs:
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           targets: x86_64-unknown-linux-gnu
           components: rustfmt,clippy
       - name: Set up pinned native codec dependencies
@@ -185,7 +185,7 @@ jobs:
           cp "$RUNNER_TEMP/dependencies.txt" dist/dependencies.txt
       - name: Record candidate provenance and validation limits
         run: |
-          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'x86_64-unknown-linux-gnu' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
+          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.100.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'x86_64-unknown-linux-gnu' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
           printf 'package_mode=managed\nstreaming_backend=sunshine\nversion=%s\n' "$PACKAGE_VERSION" >> dist/build-manifest.txt
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -225,7 +225,7 @@ jobs:
         run: python3 .github/scripts/test-gpui-macos-package.py
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           targets: aarch64-apple-darwin
           components: rustfmt,clippy
       - name: Set up pinned native codec dependencies
@@ -286,7 +286,7 @@ jobs:
           (cd dist && shasum -a 256 *.zip > SHA256SUMS)
       - name: Record candidate provenance and validation limits
         run: |
-          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.99.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'aarch64-apple-darwin' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
+          printf 'source=%s\nrole=desktop\ntarget=%s\nrust=1.100.0\nvcpkg=%s\nrun=%s/%s/actions/runs/%s\n' "$GITHUB_SHA" 'aarch64-apple-darwin' "$VCPKG_COMMIT_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > dist/build-manifest.txt
           printf 'package_mode=managed\nstreaming_backend=sunshine\nversion=%s\n' "$PACKAGE_VERSION" >> dist/build-manifest.txt
           echo 'Native build, unit tests and packaged CLI checked. GUI, physical GPU, capture, permissions, service lifecycle and live remote sessions require physical-device acceptance. No signing or installation performed.' | tee -a dist/build-manifest.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

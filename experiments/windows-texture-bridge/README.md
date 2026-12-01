@@ -77,7 +77,7 @@ been established by this experiment's authoring checks.
 
 `.github/workflows/windows-texture-bridge.yml` runs only for pushes to
 `feat/management-prep` changing this experiment or that workflow. It uses the
-existing pinned Rust 1.99.0 toolchain on `windows-2025`, with read-only repository
+existing pinned Rust 1.100.0 toolchain on `windows-2025`, with read-only repository
 permissions. It formats, lints, tests, builds, then runs only `--warp`; the run step
 has a two-minute outer timeout. The GPUI beta workflow is unchanged. No hardware
 mode, debug layer, codec dependency, or system-setting installation is involved.

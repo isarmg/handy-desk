@@ -151,7 +151,7 @@ def stage(output,revision,version):
     output.mkdir(mode=0o755)
     (output/'share').mkdir(mode=0o755)
     env=environment()
-    for command,expected in [(['rustc','--version'],'rustc 1.99.0'),(['node','--version'],'v26.7.0')]:
+    for command,expected in [(['rustc','--version'],'rustc 1.100.0'),(['node','--version'],'v26.7.0')]:
         actual=sbom.run(command,ROOT,env,maximum=4096,timeout=120).decode().strip()
         if not(actual==expected or actual.startswith(expected+' ')):
             raise ValueError('tool release build toolchain differs from its pinned identity')
@@ -183,7 +183,7 @@ def stage(output,revision,version):
         report=sbom.run([str(output/'libexec/setup'),'--version'],output,env,maximum=4096,timeout=10)
         if report!=('setup '+version+'\n').encode():raise ValueError('actual compiled helper reports another release version')
         provenance={'format_version':1,'product':'xssi','version':version,'source_revision':revision,'target':TARGET,
-                    'toolchain':{'rust':'1.99.0','node':'26.7.0','cargo_cyclonedx':'0.5.9','cargo_audit':'0.22.2'},
+                    'toolchain':{'rust':'1.100.0','node':'26.7.0','cargo_cyclonedx':'0.5.9','cargo_audit':'0.22.2'},
                     'compiler_artifact':compiler,
                     'helper_sha256':release_sbom.digest(output/'libexec/setup')}
         (output/'share/build-provenance.json').write_text(json.dumps(provenance,sort_keys=True,indent=2)+'\n')

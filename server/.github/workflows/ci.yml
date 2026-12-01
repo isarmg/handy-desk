@@ -11,7 +11,7 @@ permissions: {}
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-  RUSTUP_TOOLCHAIN: 1.99.0
+  RUSTUP_TOOLCHAIN: 1.100.0
 
 jobs:
   # Keep PR workflows and existing check names present; filter jobs, not triggers.
@@ -84,7 +84,7 @@ jobs:
           python3 -I -B scripts/test-installed-lifecycle-adapter.py
           python3 -I -B scripts/test-installed-candidate-workflow.py
       - name: Install exact Rust toolchain
-        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
       - name: Identify exact source validation compilation environment
         id: source_environment
         shell: bash
@@ -107,7 +107,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             target
-          key: handy-desk-server-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: handy-desk-server-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.100.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Recompile first-party checks from the current checkout
         run: |
           cargo clean --package handy-desk-server --package device-management-protocol
@@ -153,9 +153,9 @@ jobs:
           cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings
       - name: Validate the embedded Web receipt builder
         run: |
-          cargo +1.99.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
-          cargo +1.99.0 clippy --manifest-path tools/web-build/Cargo.toml --locked --all-targets -- -D warnings
-          cargo +1.99.0 test --locked --manifest-path tools/web-build/Cargo.toml
+          cargo +1.100.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
+          cargo +1.100.0 clippy --manifest-path tools/web-build/Cargo.toml --locked --all-targets -- -D warnings
+          cargo +1.100.0 test --locked --manifest-path tools/web-build/Cargo.toml
       - name: Install browser acceptance engines
         working-directory: web
         run: npx playwright install --with-deps chromium firefox
@@ -196,7 +196,7 @@ jobs:
           python3 -I -B scripts/test-installed-candidate-workflow.py
           python3 -I -B scripts/test-installed-lifecycle-adapter.py
       - name: Install exact Rust toolchain
-        run: rustup toolchain install 1.99.0 --profile minimal
+        run: rustup toolchain install 1.100.0 --profile minimal
       - name: Install exact Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -229,7 +229,7 @@ jobs:
             ~/.cargo/git/db
             target
           # No fallback keys. Only a successful main push saves this cache.
-          key: handy-desk-server-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: handy-desk-server-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.100.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Discard cached first-party candidate products
         run: |
           cargo clean --package handy-desk-server --release --target "$SERVER_TARGET"
@@ -239,7 +239,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ runner.temp }}/install-inventory-tools
-          key: handy-desk-server-inventory-tools-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-audit-0.22.2-cyclonedx-0.5.9-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          key: handy-desk-server-inventory-tools-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.100.0-audit-0.22.2-cyclonedx-0.5.9-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Prepare product-local installer and pinned inventory tools
         id: install_tools
         shell: bash
@@ -278,7 +278,7 @@ jobs:
           XSSI_FRONTEND_METADATA_FILE: ${{ runner.temp }}/install-metadata/frontend.json
           HANDY_DESK_SERVER_SOURCE_REVISION: ${{ github.sha }}
         run: |
-          cargo +1.99.0 run --quiet --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --config xcss-web-build.json --mode release --source-revision "$GITHUB_SHA"
+          cargo +1.100.0 run --quiet --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --config xcss-web-build.json --mode release --source-revision "$GITHUB_SHA"
           "$CARGO_TARGET_DIR/$SERVER_TARGET/release/handy-desk-server" --version | grep -F 'handy-desk-server '
       - name: Save successfully compiled release dependencies
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.release_cache.outputs.cache-hit != 'true' && steps.release_binary.outcome == 'success' }}

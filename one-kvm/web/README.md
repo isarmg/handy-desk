@@ -3,7 +3,7 @@
 产品界面使用与 XSCS 同源的定制 xcss-web / Leptos CSR。Axum 提供本机 API、媒体与输入，XSCS 管理设备及控制端的实例身份和授权关系。浏览器只持有同源会话 Cookie 与内存 CSRF，设备凭据和配对密钥保留在服务端。
 
 ```sh
-cargo +1.99.0 run --locked --manifest-path tools/web-build/Cargo.toml -- build --product-root . --offline
+cargo +1.100.0 run --locked --manifest-path tools/web-build/Cargo.toml -- build --product-root . --offline
 ```
 
 命令从 XSCC 的 `one-kvm/` 目录运行，需要 wasm32-unknown-unknown 与 wasm-bindgen 0.2.129。`WASM_BINDGEN` 可指定本机已验证的工具。生产构建不运行 npm、Vite、Vue 或 Pinia。
@@ -32,9 +32,9 @@ Opus 使用本地固定版本的原始 ESM 源码，运行时不访问 CDN。`ve
 
 ```sh
 node --test web/tests/instance-paths.mjs
-cargo +1.99.0 fmt --manifest-path web/xcss-web/Cargo.toml -- --check
-cargo +1.99.0 test --locked --manifest-path web/xcss-web/Cargo.toml --lib
-cargo +1.99.0 clippy --locked --manifest-path web/xcss-web/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+cargo +1.100.0 fmt --manifest-path web/xcss-web/Cargo.toml -- --check
+cargo +1.100.0 test --locked --manifest-path web/xcss-web/Cargo.toml --lib
+cargo +1.100.0 clippy --locked --manifest-path web/xcss-web/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
 ```
 
 `tests/managed-browser.mjs` 以当前 `dist` 启动隔离的同源 API / 媒体替身并运行 Chromium 与 Firefox，覆盖真实 WASM 挂载、实例前缀与 Cookie 边界、会话与 CSRF、Windows 显示器及键鼠初始化、每实例视频/音频设备选择、原生设置及 NAT 地址、上传、WebRTC 环回视频解码及 RTCDataChannel 输入、MJPEG、本地 Opus 解码，以及 Fetch / 上传 401、退出及迟到麦克风权限结果的媒体清理。Playwright 只用于验收，通过 `PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node web/tests/managed-browser.mjs` 指定隔离安装；结果默认写入 `/tmp/one-kvm-web-browser.json`。该测试不证明采集硬件、真实 XSCS 服务或原生 XSCC 全链路已通过验收。

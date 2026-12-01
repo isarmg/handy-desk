@@ -6,7 +6,7 @@ edition = "2021"
 build= "build.rs"
 description = "RustDesk Remote Desktop"
 default-run = "rustdesk"
-rust-version = "1.99.0"
+rust-version = "1.100.0"
 
 [lib]
 name = "librustdesk"

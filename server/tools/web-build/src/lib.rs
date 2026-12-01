@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-pub const RUST: &str = "1.99.0";
+pub const RUST: &str = "1.100.0";
 
 pub struct Options {
     pub root: PathBuf,

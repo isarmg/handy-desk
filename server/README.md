@@ -6,7 +6,7 @@
 
 ## 构建与验证
 
-在 `server/` 内准备 Rust 1.99.0 和 `.node-version` 指定的 Node，然后运行：
+在 `server/` 内准备 Rust 1.100.0 和 `.node-version` 指定的 Node，然后运行：
 
 ```sh
 npm --prefix web ci

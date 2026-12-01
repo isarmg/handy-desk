@@ -6,7 +6,7 @@
 
 Linux 回环测试使用实际 Sunshine 接收并解码了 H.264 视频，也验证了 Opus 格式协商及输入队列。
 
-从主仓库根目录使用 Rust 1.99、CMake、C 工具链和 Perl 执行离线验证。OpenSSL 由 Cargo 按锁定的源码版本构建，Moonlight 复用该目标平台的 OpenSSL。
+从主仓库根目录使用 Rust 1.100.0、CMake、C 工具链和 Perl 执行离线验证。OpenSSL 由 Cargo 按锁定的源码版本构建，Moonlight 复用该目标平台的 OpenSSL。
 
 ```sh
 cargo --config .cargo/native-offline.toml test --locked --offline -p moonlight-client

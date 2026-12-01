@@ -1,6 +1,6 @@
 # 开发验证
 
-根工作区包含 Rust 核心、`device-management` 内部管理模块和桌面与移动 GPUI 应用，共用根目录 `Cargo.lock`。`server/` 包含服务端、React 网页和共用设备协议，使用自己的 Cargo 锁文件。Rust 工具链版本为 1.99。
+根工作区包含 Rust 核心、`device-management` 内部管理模块和桌面与移动 GPUI 应用，共用根目录 `Cargo.lock`。`server/` 包含服务端、React 网页和共用设备协议，使用自己的 Cargo 锁文件。Rust 工具链版本为 1.100.0。
 
 输入边界、类型保证、错误传播与热路径简化遵循[避免过度防御性编程](defensive-programming.md)。
 

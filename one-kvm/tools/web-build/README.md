@@ -11,7 +11,7 @@ cargo run --locked --manifest-path tools/web-build/Cargo.toml -- preview --produ
 cargo run --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --mode development --offline
 ```
 
-首次准备需要 Rust `1.99.0`、`wasm32-unknown-unknown` target、wasm-bindgen CLI `0.2.129`，以及两个独立 Cargo.lock 的缓存依赖。`--offline` 控制浏览器 Cargo，工具自身 Cargo 也应加 `--offline`。`WASM_BINDGEN` 可指定已验证版本的 CLI。工具与浏览器分开使用 target：`CARGO_TARGET_DIR` 控制启动工具和原生服务器，`XCSS_WASM_TARGET_DIR` 控制浏览器编译，默认 `<product>/target/xcss-web`。浏览器默认两个编译 job；显式 `CARGO_BUILD_JOBS` 可覆盖。
+首次准备需要 Rust `1.100.0`、`wasm32-unknown-unknown` target、wasm-bindgen CLI `0.2.129`，以及两个独立 Cargo.lock 的缓存依赖。`--offline` 控制浏览器 Cargo，工具自身 Cargo 也应加 `--offline`。`WASM_BINDGEN` 可指定已验证版本的 CLI。工具与浏览器分开使用 target：`CARGO_TARGET_DIR` 控制启动工具和原生服务器，`XCSS_WASM_TARGET_DIR` 控制浏览器编译，默认 `<product>/target/xcss-web`。浏览器默认两个编译 job；显式 `CARGO_BUILD_JOBS` 可覆盖。
 
 构建工具的唯一维护来源为 xcss 的 `tools/web-build`。在所选 xcss 源码根目录，将已提交的工具源码、锁文件、测试、说明及原始许可证分发到明确的产品目录：
 

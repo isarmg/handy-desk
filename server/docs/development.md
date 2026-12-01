@@ -1,6 +1,6 @@
 # 开发与验证
 
-从 `server/` 运行以下命令。Rust 工具链使用 1.99.0，Node 版本见 `.node-version`。
+从 `server/` 运行以下命令。Rust 工具链使用 1.100.0，Node 版本见 `.node-version`。
 
 ```sh
 npm --prefix web ci

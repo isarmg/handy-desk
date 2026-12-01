@@ -21,7 +21,7 @@ jobs:
       - name: Enforce read-only build policy
         run: python3 scripts/check-workflow-supply-chain.py
       - name: Install pinned Rust
-        run: rustup toolchain install 1.99.0 --profile minimal
+        run: rustup toolchain install 1.100.0 --profile minimal
       - name: Install pinned Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:

@@ -4,7 +4,7 @@
 
 本模块位于 Handy Desk 仓库的 `one-kvm/`。以下源码命令均从该目录执行，使用自身 `Cargo.lock`、`rust-toolchain.toml` 和 `[patch.crates-io]`，不加入 GPUI 工作区。只部署原生二进制；`build/cross/` 中的容器仅用于编译 Linux 裸机产物。
 
-采用固定 Rust 1.99.0，先生成真实 Rust/WASM 前端，再编译宿主；前端资源会嵌入可执行文件：
+采用固定 Rust 1.100.0，先生成真实 Rust/WASM 前端，再编译宿主；前端资源会嵌入可执行文件：
 
 ```bash
 rustup target add wasm32-unknown-unknown

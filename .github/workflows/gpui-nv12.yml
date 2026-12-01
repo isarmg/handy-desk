@@ -26,7 +26,7 @@ jobs:
           sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers vulkan-tools
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
           workspaces: vendor/gpui -> ../../target/nv12-pixels
@@ -42,10 +42,10 @@ jobs:
         working-directory: vendor/gpui
         run: |
           echo 'Software Vulkan pixel correctness only; no physical GPU, decoder, presentation or FPS claim.'
-          output=$(cargo +1.99.0 test --locked -p gpui_wgpu --lib wgpu_renderer::nv12::tests -- --test-threads=1 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo +1.100.0 test --locked -p gpui_wgpu --lib wgpu_renderer::nv12::tests -- --test-threads=1 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 2 passed; 0 failed; 1 ignored;' <<< "$output" || { echo 'Both NV12 GPU regressions must run' >&2; exit 1; }
-          output=$(cargo +1.99.0 test --locked -p gpui_wgpu --lib wgpu_renderer::tests::android_streaming_ 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo +1.100.0 test --locked -p gpui_wgpu --lib wgpu_renderer::tests::android_streaming_ 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 2 passed; 0 failed;' <<< "$output" || { echo 'Both Android present-mode regressions must run' >&2; exit 1; }
       - name: Verify Linux decoder plane layout and scene presentation
@@ -55,6 +55,6 @@ jobs:
           output=$("$RUNNER_TEMP/yuv-plane-tests" 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 4 passed; 0 failed;' <<< "$output"
-          output=$(cargo +1.99.0 test --locked --manifest-path vendor/gpui/Cargo.toml -p gpui_wgpu --lib wgpu_renderer::tests::headless_renderer_presents_owned_nv12_surfaces_through_the_scene -- --exact 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          output=$(cargo +1.100.0 test --locked --manifest-path vendor/gpui/Cargo.toml -p gpui_wgpu --lib wgpu_renderer::tests::headless_renderer_presents_owned_nv12_surfaces_through_the_scene -- --exact 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output"

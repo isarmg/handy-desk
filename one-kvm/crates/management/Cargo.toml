@@ -2,7 +2,7 @@
 name = "one-kvm-management"
 version = "0.2.8"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100.0"
 license = "AGPL-3.0-only"
 publish = false
 

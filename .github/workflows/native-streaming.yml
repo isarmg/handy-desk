@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           components: rustfmt,clippy
       - name: Test the pinned Moonlight engine
         run: |

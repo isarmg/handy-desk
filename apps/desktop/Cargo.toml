@@ -3,7 +3,7 @@ name = "desktop-app"
 autobins = false
 version = "4.0.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100.0"
 license = "AGPL-3.0-only"
 publish = false
 

@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           targets: x86_64-pc-windows-msvc
       - name: Build the maintained GPUI integration example (no GUI run)
         run: |
@@ -36,7 +36,7 @@ jobs:
         working-directory: app-source/vendor/gpui
         run: |
           foreach ($filter in @('atlas_tests', 'assets::tests')) {
-            $output = & cargo +1.99.0 test --locked -p gpui --no-default-features --lib $filter 2>&1
+            $output = & cargo +1.100.0 test --locked -p gpui --no-default-features --lib $filter 2>&1
             $exitCode = $LASTEXITCODE
             $output | Write-Output
             if ($exitCode -ne 0) { throw "GPUI test failed: $filter" }
@@ -47,18 +47,18 @@ jobs:
       - name: Build the private WARP draw test without running it
         working-directory: app-source/vendor/gpui
         run: |
-          cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib --no-run
+          cargo +1.100.0 test --locked -p gpui_windows --features test-support --lib --no-run
           if ($LASTEXITCODE -ne 0) { throw "WARP test build failed with exit code $LASTEXITCODE" }
       - name: Verify actual GPUI WARP shader pixels (not physical GPU or presentation)
         working-directory: app-source/vendor/gpui
         timeout-minutes: 2
         run: |
           $TestName = 'directx_renderer::windows_surface_tests::windows_surface_warp_draw_pixels'
-          $Listed = & cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --list 2>&1
+          $Listed = & cargo +1.100.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --list 2>&1
           if ($LASTEXITCODE -ne 0) { throw "WARP test discovery failed with exit code $LASTEXITCODE" }
           $Listed | ForEach-Object { Write-Host $_ }
           $Found = @($Listed | Where-Object { "$_" -eq "$($TestName): test" })
           if ($Found.Count -ne 1) { throw "Expected exactly one named WARP test, found $($Found.Count)" }
           Write-Host 'WARP software-rendered importer/shader/clipping/opacity/replay pixel verification only; no HWND, swapchain, physical GPU, decoder or presentation claim.'
-          cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --nocapture --test-threads=1
+          cargo +1.100.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "WARP draw test failed with exit code $LASTEXITCODE" }

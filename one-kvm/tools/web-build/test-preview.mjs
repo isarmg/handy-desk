@@ -20,7 +20,7 @@ export async function preview(options = {}) {
   const executable = process.env.XCSS_WEB_BUILD_BIN;
   const command = executable || "cargo";
   const commandArgs = executable ? args : [
-    "+1.99.0", "run", "--quiet", "--locked", "--manifest-path",
+    "+1.100.0", "run", "--quiet", "--locked", "--manifest-path",
     resolve(productRoot, "tools/web-build/Cargo.toml"), "--", ...args,
   ];
   const child = spawn(command, commandArgs, {

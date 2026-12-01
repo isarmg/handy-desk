@@ -47,7 +47,7 @@ class CandidateWorkflow(unittest.TestCase):
 
     def test_precise_branch_scoped_caches_do_not_replace_real_builds_or_audits(self):
         for lane, cache in ((SOURCE, 'source_cache'), (INSTALLED, 'release_cache')):
-            self.assertIn('rust-1.99.0', lane)
+            self.assertIn('rust-1.100.0', lane)
             self.assertIn("'Cargo.lock'", lane)
             self.assertIn("'tools/web-build/Cargo.lock'", lane)
             self.assertIn("'web/vite.config.js'", lane)

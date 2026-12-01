@@ -13,7 +13,7 @@ use std::{
     process::Command,
 };
 
-pub const RUST: &str = "1.99.0";
+pub const RUST: &str = "1.100.0";
 pub const BINDGEN: &str = "0.2.129";
 pub const TARGET: &str = "wasm32-unknown-unknown";
 

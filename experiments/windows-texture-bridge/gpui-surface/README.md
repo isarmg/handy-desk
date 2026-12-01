@@ -80,7 +80,7 @@ boundary, not transmute wrappers or rely on matching interface names.
 
 ## Reproduce on Windows 11 x64
 
-Rust 1.99.0 and MSVC Windows build tools must already be available.
+Rust 1.100.0 and MSVC Windows build tools must already be available.
 Run directly from Handy Desk's repository root; no separate checkout or patch is needed:
 
 ```powershell
@@ -120,7 +120,7 @@ Check these observable cases; do not record PASS merely because a window opened:
 This is a manual display acceptance check, not a screenshot assertion, frame-rate
 benchmark, leak certification, or device-loss test. The isolated `.github/workflows/gpui-windows-surface.yml` runs **Build**, builds
 the private test binary, then runs exactly one WARP draw test on Windows 2025
-with Rust 1.99.0 against the maintained `vendor/gpui` workspace. It
+with Rust 1.100.0 against the maintained `vendor/gpui` workspace. It
 is restricted to pushes on `feat/management-prep` touching this proof, the vendored source, or that
 workflow, uses read-only repository permissions, and never launches the GUI.
 Its existence is not evidence of a successful CI run. Real presentation
@@ -157,9 +157,9 @@ To inspect and run it manually from `vendor/gpui`:
 
 ```powershell
 $TestName = 'directx_renderer::windows_surface_tests::windows_surface_warp_draw_pixels'
-cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --list
+cargo +1.100.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --list
 # Verify that exactly this named test is listed before running:
-cargo +1.99.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --nocapture --test-threads=1
+cargo +1.100.0 test --locked -p gpui_windows --features test-support --lib $TestName -- --exact --nocapture --test-threads=1
 ```
 
 A future pass establishes **WARP software-rendered GPUI surface importer/shader

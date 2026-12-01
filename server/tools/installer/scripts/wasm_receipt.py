@@ -51,7 +51,7 @@ def validate(receipt, source, outputs):
     if (receipt['target'] != TARGET or receipt['mode'] != 'csr' or receipt['manifest'] != MANIFEST
             or receipt['default_features'] is not True or receipt['features'] != []
             or receipt['profile'] != 'release'
-            or receipt['toolchain'] != {'rust': '1.99.0', 'wasm_bindgen': '0.2.129'}
+            or receipt['toolchain'] != {'rust': '1.100.0', 'wasm_bindgen': '0.2.129'}
             or not isinstance(receipt['package'], str)
             or not re.fullmatch(r'[A-Za-z0-9_-]+', receipt['package'])):
         raise ValueError('browser runtime receipt differs from the sole production CSR build')

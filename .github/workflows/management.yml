@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
       - name: Validate system ownership boundaries
         run: python3 .github/scripts/check-system-architecture.py
       - name: Verify repository Cargo sources
@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           components: rustfmt,clippy
       - run: cargo fmt -p device-management -p native-management -p session-model -p session-transport -- --check
       - run: cargo clippy --locked --no-deps -p device-management -p native-management -p session-model -p session-transport --all-targets -- -D warnings
@@ -83,7 +83,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.0
           targets: ${{ matrix.target }}
           components: clippy
       - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779

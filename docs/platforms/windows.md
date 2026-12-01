@@ -93,7 +93,7 @@ decoder, transport or CPU-to-GPU upload path.
    source SHA, lockfile hash and exact build run.
 
 The workflow has `contents: read`, needs no signing credentials, and cannot
-publish a Release. NSIS 3.11 comes from the Chocolatey registry. Rust 1.99.0 and
+publish a Release. NSIS 3.11 comes from the Chocolatey registry. Rust 1.100.0 and
 existing action pins follow the repository. Windows Server 2025 is a build and
 installer-smoke runner, **not Windows 11 runtime acceptance**. The separately authorized host smoke test installs and starts only its dedicated
 LocalSystem service on the disposable runner, keeps it unbound, verifies its
