@@ -385,7 +385,7 @@ impl RemoteVideo {
                     {
                         self.target_fps = target;
                     } else {
-                        self.set_target_fps(self.target_fps);
+                        self.set_initial_target_fps();
                     }
                     if let Some(session) = &self.session
                         && let Err(error) = session.subscribe_remote_cursor()
@@ -510,16 +510,19 @@ impl RemoteVideo {
         Ok(self.cursor_image.as_ref().map(|(_, image)| image.clone()))
     }
 
-    fn set_target_fps(&mut self, target: TargetFps) {
+    fn set_initial_target_fps(&mut self) {
         if !self.connected {
             return;
         }
         let Some(session) = &self.session else {
             return;
         };
+        let reported_hz = session
+            .media_controls()
+            .current_resolution
+            .map_or(0, |mode| mode.refresh_rate);
         let target =
-            media_controls::display_target_fps(target.value() as u32, self.local_refresh_interval)
-                .unwrap_or(target);
+            media_controls::initial_display_target_fps(reported_hz, self.local_refresh_interval);
         match session.set_target_fps(target) {
             Ok(()) => {
                 self.target_fps = target;

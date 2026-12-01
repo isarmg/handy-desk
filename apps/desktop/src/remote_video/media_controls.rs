@@ -16,6 +16,14 @@ pub(super) fn display_target_fps(
     )
 }
 
+pub(super) fn initial_display_target_fps(
+    reported_hz: u32,
+    local_interval: Option<Duration>,
+) -> TargetFps {
+    let target_hz = if reported_hz == 0 { 60 } else { reported_hz };
+    display_target_fps(target_hz, local_interval).unwrap_or(TargetFps::FPS_60)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaRequest {
     Bitrate(BitrateMode),
@@ -373,7 +381,7 @@ impl RemoteVideo {
 
 #[cfg(test)]
 mod tests {
-    use super::{MediaRequest, PendingMedia, display_target_fps};
+    use super::{MediaRequest, PendingMedia, display_target_fps, initial_display_target_fps};
     use librustdesk::gpui_session::{BitrateMode, MediaControls, ResolutionMode, TargetFps};
     use std::time::Duration;
 
@@ -394,6 +402,14 @@ mod tests {
         );
         assert_eq!(display_target_fps(90, None), Some(TargetFps::FPS_90));
         assert_eq!(display_target_fps(0, interval(120.0)), None);
+    }
+
+    #[test]
+    fn new_connection_uses_its_own_reported_rate_or_default() {
+        let local = Some(Duration::from_secs_f64(1.0 / 120.0));
+        assert_eq!(initial_display_target_fps(120, local), TargetFps::FPS_120);
+        assert_eq!(initial_display_target_fps(75, local).value(), 75);
+        assert_eq!(initial_display_target_fps(0, local), TargetFps::FPS_60);
     }
 
     #[test]
