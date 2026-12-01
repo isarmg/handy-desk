@@ -113,16 +113,29 @@ mod tests {
 
     #[hbb_common::tokio::test]
     async fn authenticated_loopback_association_retains_packet_sequences() {
+        fn stage(message: &[u8]) {
+            if cfg!(windows) {
+                use std::io::Write as _;
+                // A native process exit can lose libtest-captured output.
+                let _ = std::io::stderr().write_all(message);
+            }
+        }
+
+        stage(b"UDP association test: fixture entered\n");
         let host = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let address = host.local_addr().unwrap();
+        stage(b"UDP association test: listener ready\n");
         let seed = [1; 32];
         let sid = SessionId([7; 16]);
         let serving = hbb_common::tokio::spawn(async move {
+            stage(b"UDP association test: host crypto setup\n");
             let mut sender = DatagramSender::new(&seed, sid, Direction::HostToController).unwrap();
             let mut receiver =
                 DatagramReceiver::new(&seed, sid, Direction::ControllerToHost).unwrap();
+            stage(b"UDP association test: host crypto ready\n");
             let mut packet = [0; DEFAULT_MTU + 1];
             let (count, peer) = host.recv_from(&mut packet).await.unwrap();
+            stage(b"UDP association test: first probe received\n");
             assert!(matches!(
                 receiver.open(&packet[..count], Instant::now()).unwrap(),
                 AuthenticatedPacket::Probe {
@@ -152,7 +165,9 @@ mod tests {
             let final_challenge = sender.seal_probe(ProbeKind::Challenge, [4; 16]).unwrap();
             host.send_to(&final_challenge.bytes, peer).await.unwrap();
         });
+        stage(b"UDP association test: client association starting\n");
         let mut pending = associate(&offer(), seed, address).await.unwrap();
+        stage(b"UDP association test: first exchange complete\n");
         assert_eq!(pending.session_id, sid);
         assert_eq!(pending.mtu, DEFAULT_MTU);
         assert_eq!(pending.socket.peer_addr().unwrap(), address);
@@ -174,5 +189,6 @@ mod tests {
             }
         ));
         serving.await.unwrap();
+        stage(b"UDP association test: fixture complete\n");
     }
 }
