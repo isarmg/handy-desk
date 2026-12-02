@@ -4,6 +4,9 @@ inputs:
   cache-profile:
     description: Rust build profile used by this job
     default: dev
+  cache-rust-targets:
+    description: Cache compiled Cargo dependencies as part of setup
+    default: 'true'
   initialize-cache:
     description: Validate the native setup and save a vcpkg cache miss on main
     default: 'false'
@@ -28,6 +31,7 @@ runs:
         key: ${{ steps.native-toolchain.outputs.image_version }}-${{ inputs.cache-profile }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
         workspaces: . -> target/gpui-desktop
         cache-bin: false
+        cache-targets: ${{ inputs.cache-rust-targets }}
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Select pinned libsodium with the release CRT
       shell: pwsh

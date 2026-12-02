@@ -49,7 +49,6 @@ def required_native_jobs(workflow):
             'desktop-tests': ('Test desktop package capability gate', 'Check formatting',
                               'Lint Windows preview', 'Test Windows preview'),
             'core-tests': (
-                'Compile optional Windows VRAM reconfiguration path',
                 'Test native session and host regression coverage',
                 'Test encrypted management handshake and connection-close errors',
                 'Test TCP control and encrypted UDP streaming',
@@ -67,6 +66,7 @@ def required_native_jobs(workflow):
                 'Test framed transport wire compatibility and blocked-write isolation',
                 'Test frame-rate-aware codec budget and timestamp duration',
                 'Test Enigo parse error formatting',
+                'Compile optional Windows VRAM reconfiguration path',
             ),
             'candidate': (
                 'Prepare and verify final application manifest',
