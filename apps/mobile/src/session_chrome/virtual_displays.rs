@@ -1,76 +1,65 @@
 pub(crate) use native_ui::virtual_display_controls as form;
 
-use super::{ChromeAction, SessionChrome};
+use super::{ChromeAction, ChromeModel, SessionChrome};
 use gpui::Context;
+
+impl ChromeModel {
+    pub(super) fn virtual_display_state(&self) -> Option<&form::State> {
+        self.virtual_display_configuration
+            .as_ref()
+            .filter(|state| state.protocol_version >= 1)
+    }
+
+    fn virtual_display_action(&self, increase: bool) -> Option<ChromeAction> {
+        if !self.connected
+            || self.pending_monitor.is_some()
+            || self.virtual_display_pending
+            || !self.can_control
+            || self.view_only
+        {
+            return None;
+        }
+        if let Some(state) = self.virtual_display_state() {
+            return state
+                .configuration_step(increase, false)
+                .map(ChromeAction::ConfigureVirtualDisplays);
+        }
+        if !self.virtual_display_supported {
+            return None;
+        }
+        if increase {
+            self.can_add_virtual_display
+                .then_some(ChromeAction::AddVirtualDisplay)
+        } else {
+            self.virtual_display_ids
+                .last()
+                .copied()
+                .map(ChromeAction::RemoveVirtualDisplay)
+        }
+    }
+}
 
 impl SessionChrome {
     pub(super) fn virtual_display_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
         let model = &self.model;
-        let enabled = model.connected
-            && model.pending_monitor.is_none()
-            && !model.virtual_display_pending
-            && model.can_control
-            && !model.view_only;
-        let state = model
-            .virtual_display_configuration
-            .as_ref()
-            .filter(|state| state.protocol_version >= 1);
-        let (count, can_remove, can_add) = if let Some(state) = state {
-            (
-                Some(state.configured_count),
-                enabled && state.configuration_step(false, false).is_some(),
-                enabled && state.configuration_step(true, false).is_some(),
-            )
-        } else {
-            (
+        let count = model
+            .virtual_display_state()
+            .map(|state| state.configured_count)
+            .or_else(|| {
                 model
                     .virtual_display_supported
-                    .then_some(model.virtual_display_ids.len() as u32),
-                enabled && model.virtual_display_supported && !model.virtual_display_ids.is_empty(),
-                enabled && model.virtual_display_supported && model.can_add_virtual_display,
-            )
-        };
+                    .then_some(model.virtual_display_ids.len() as u32)
+            });
         form::count_controls(
             count,
-            can_remove,
-            can_add,
+            model.virtual_display_action(false).is_some(),
+            model.virtual_display_action(true).is_some(),
             44.,
             crate::theme::LIGHT,
             cx.listener(|view, increase: &bool, window, cx| {
-                let model = &view.model;
-                if model.connected
-                    && model.pending_monitor.is_none()
-                    && !model.virtual_display_pending
-                    && model.can_control
-                    && !model.view_only
-                {
-                    let action = if let Some(state) = model
-                        .virtual_display_configuration
-                        .as_ref()
-                        .filter(|state| state.protocol_version >= 1)
-                    {
-                        state
-                            .configuration_step(*increase, false)
-                            .map(ChromeAction::ConfigureVirtualDisplays)
-                    } else if model.virtual_display_supported {
-                        if *increase && model.can_add_virtual_display {
-                            Some(ChromeAction::AddVirtualDisplay)
-                        } else if !*increase {
-                            model
-                                .virtual_display_ids
-                                .last()
-                                .copied()
-                                .map(ChromeAction::RemoveVirtualDisplay)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(action) = action {
-                        window.dismiss_virtual_keyboard();
-                        cx.emit(action);
-                    }
+                if let Some(action) = view.model.virtual_display_action(*increase) {
+                    window.dismiss_virtual_keyboard();
+                    cx.emit(action);
                 }
                 cx.stop_propagation();
             }),
@@ -82,7 +71,7 @@ impl SessionChrome {
 mod tests {
     use super::*;
     use crate::{
-        session_chrome::{ChromeModel, MediaMenu},
+        session_chrome::MediaMenu,
         session_layout::{Panel, Rect},
     };
     use gpui::px;
@@ -137,6 +126,16 @@ mod tests {
                 events.borrow_mut().push(*action)
             })
         });
+        let update_model = |cx: &mut gpui_test_support::VisualTestContext,
+                            change: fn(&mut ChromeModel)| {
+            cx.update(|_, cx| {
+                editor.update(cx, |view, cx| {
+                    let mut model = view.model.clone();
+                    change(&mut model);
+                    view.set_model(model, cx);
+                })
+            });
+        };
         cx.simulate_resize(size(px(800.), px(1100.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         tap(cx, "virtual-count-plus");
@@ -151,17 +150,13 @@ mod tests {
                 }
             )]
         );
-        cx.update(|_, cx| {
-            editor.update(cx, |view, cx| {
-                let mut model = view.model.clone();
-                model
-                    .virtual_display_configuration
-                    .as_mut()
-                    .unwrap()
-                    .configured_count = 11;
-                model.virtual_display_pending = true;
-                view.set_model(model, cx);
-            })
+        update_model(cx, |model| {
+            model
+                .virtual_display_configuration
+                .as_mut()
+                .unwrap()
+                .configured_count = 11;
+            model.virtual_display_pending = true;
         });
         tap(cx, "virtual-count-minus");
         assert_eq!(
@@ -169,17 +164,13 @@ mod tests {
             1,
             "pending controls must not submit twice"
         );
-        cx.update(|_, cx| {
-            editor.update(cx, |view, cx| {
-                let mut model = view.model.clone();
-                model
-                    .virtual_display_configuration
-                    .as_mut()
-                    .unwrap()
-                    .configured_count = 1;
-                model.virtual_display_pending = false;
-                view.set_model(model, cx);
-            })
+        update_model(cx, |model| {
+            model
+                .virtual_display_configuration
+                .as_mut()
+                .unwrap()
+                .configured_count = 1;
+            model.virtual_display_pending = false;
         });
         tap(cx, "virtual-count-minus");
         assert_eq!(
@@ -193,5 +184,34 @@ mod tests {
         );
         assert!(cx.debug_bounds("virtual-apply").is_none());
         assert!(cx.debug_bounds("virtual-edit").is_none());
+
+        update_model(cx, |model| {
+            model.virtual_display_configuration = None;
+            model.virtual_display_supported = true;
+            model.virtual_display_ids = vec![7, 3];
+        });
+        tap(cx, "virtual-count-plus");
+        assert_eq!(emitted.borrow().len(), 2);
+        tap(cx, "virtual-count-minus");
+        assert_eq!(
+            emitted.borrow().last(),
+            Some(&ChromeAction::RemoveVirtualDisplay(3))
+        );
+
+        update_model(cx, |model| {
+            model.can_add_virtual_display = true;
+        });
+        tap(cx, "virtual-count-plus");
+        assert_eq!(
+            emitted.borrow().last(),
+            Some(&ChromeAction::AddVirtualDisplay)
+        );
+
+        update_model(cx, |model| {
+            model.view_only = true;
+        });
+        tap(cx, "virtual-count-plus");
+        tap(cx, "virtual-count-minus");
+        assert_eq!(emitted.borrow().len(), 4);
     }
 }

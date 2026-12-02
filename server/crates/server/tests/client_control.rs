@@ -171,6 +171,33 @@ async fn revoked_device_cannot_claim_or_authenticate() {
 #[tokio::test]
 async fn authorization_rotation_clears_old_host_observations_and_credentials() {
     let (_dir, manager, id, credential) = fixture().await;
+    let now = db::now_micros().unwrap();
+    let snapshot = DiagnosticSnapshot::awaiting_integration();
+    let addresses = [HostAddress {
+        host: "example.test".into(),
+        port: 21118,
+    }];
+    sqlx::query(
+        "UPDATE devices SET last_seen_at_micros=?1,health_at_micros=?1,addresses_at_micros=?1,
+         diagnostics_json=?2,addresses_json=?3 WHERE device_id=?4",
+    )
+    .bind(now)
+    .bind(serde_json::to_string(&snapshot).unwrap())
+    .bind(serde_json::to_string(&addresses).unwrap())
+    .bind(&id)
+    .execute(&manager.pool)
+    .await
+    .unwrap();
+    let before = db::get_device(&manager.pool, &id)
+        .await
+        .unwrap()
+        .view(now)
+        .unwrap();
+    assert!(before.client_online);
+    assert_eq!(before.addresses, addresses);
+    assert!(before.diagnostics.is_some());
+    assert!(before.capabilities.is_some());
+
     let secrets = SecretBox::new("test", [7; 32]).unwrap();
     let code = "b".repeat(AUTHORIZATION_CODE_LENGTH);
     db::rotate_authorization(&manager.pool, &secrets, &id, &code, "admin")
@@ -188,6 +215,10 @@ async fn authorization_rotation_clears_old_host_observations_and_credentials() {
         .unwrap();
     assert!(!view.registered);
     assert!(view.pairing_pending);
+    assert!(!view.client_online);
+    assert!(view.addresses.is_empty());
+    assert!(view.addresses_at_micros.is_none());
+    assert!(view.last_seen_at_micros.is_none());
     assert!(view.diagnostics.is_none());
     assert!(view.capabilities.is_none());
 }

@@ -48,3 +48,5 @@ HTTP 流在响应期间持续检查授权，WebSocket、WebRTC 视频/音频/Dat
 生产前端由 `web/xcss-web` Rust CSR、仓库定制的 xcss-web core/macro 和本地设计资产组成。`web/src/media.js` 提供浏览器媒体、键鼠和音频 API 适配。Opus 解码完整依赖闭包及原始归档位于 `web/vendor/opus-decoder`。
 
 `crates/management` 自包含保存复用的 Handy Desk 管理协议和原生管理组件、来源归档及许可证，构建不依赖相邻 xscc 仓库路径。来源、修改与文件校验记录见该目录 `SOURCE.json`、`FORK.md` 和前端 `STACK-SOURCE.json`。新增能力的自动化验证与真实物理设备验收需分别记录。
+
+旧配置中的 VNC 和独立 RTSP 字段可读取。媒体经 One-KVM 的 WebRTC 或获准的原生会话交付。

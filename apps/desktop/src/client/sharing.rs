@@ -55,15 +55,12 @@ impl ManagementPanel {
         }
         self.sharing.pending = true;
         self.sharing.error = None;
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let result = host
                 .sharing(request)
                 .await
                 .map_err(|error| error.to_string());
-            let _ = sender.send(Reply::Sharing(binding, result));
-            wake.notify_one();
+            Reply::Sharing(binding, result)
         });
     }
 

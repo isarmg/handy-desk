@@ -1,5 +1,7 @@
 #[path = "mtt_vdd/configuration.rs"]
 mod configuration;
+#[path = "mtt_vdd/installation.rs"]
+mod installation;
 #[path = "mtt_vdd/presentation.rs"]
 mod presentation;
 #[path = "mtt_vdd/profile.rs"]
@@ -12,48 +14,39 @@ pub(crate) use presentation::PersistentDisplayChangeGuard;
 use super::windows;
 use crate::platform::{self, win_device};
 use hbb_common::{anyhow, bail, ResultType};
+use installation::{
+    bounded, bundle_path, check_path, configuration_folder, ordinary_path, owned_folder,
+    register_configuration, registered_path, restore_configuration, verified_bundle, write_profile,
+    VerifiedBundle,
+};
 use profile::{Mode, Profile};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
-    fs::{self, OpenOptions},
-    io::Write,
-    os::windows::{ffi::OsStrExt, fs::MetadataExt},
+    fs,
+    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use winapi::{
     shared::{
         cfg::CM_PROB_DISABLED,
-        guiddef::GUID,
         minwindef::FALSE,
         winerror::{ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS},
     },
     um::{
         cfgmgr32::{CM_Get_DevNode_Status, CR_SUCCESS},
         handleapi::INVALID_HANDLE_VALUE,
-        libloaderapi::{FreeLibrary, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
         setupapi::*,
-        winbase::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH},
         wingdi::{DISPLAY_DEVICEW, DISPLAY_DEVICE_MIRRORING_DRIVER},
-        wintrust::*,
         winuser::EnumDisplayDevicesW,
     },
-};
-use winreg::{
-    enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE},
-    RegKey,
 };
 
 pub(super) const DEVICE_STRING: &str = "Virtual Display Driver\0";
 const HARDWARE_ID: &str = r"Root\MttVDD";
-const REGISTRY: &str = r"SOFTWARE\MikeTheTech\VirtualDisplayDriver";
-const OWNER: &[u8] = b"Handy Desk owns this VDD configuration v1\n";
-const LEGACY_OWNER: &[u8] = b"XSCC owns this VDD configuration v1\n";
-const MANIFEST: &str = include_str!("../../packaging/gpui-windows/virtual-display-vdd-driver.json");
 static LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn current_display_mode(
@@ -71,135 +64,6 @@ pub(crate) fn current_display_mode(
 
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
-}
-
-fn check_path(path: &Path, directory: bool) -> ResultType<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_attributes() & 0x400 != 0 || metadata.is_dir() != directory {
-        bail!(
-            "VDD path is not a physical {}: {}",
-            if directory { "directory" } else { "file" },
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-fn bounded(path: &Path, maximum: u64) -> ResultType<Vec<u8>> {
-    check_path(path, false)?;
-    if fs::metadata(path)?.len() > maximum {
-        bail!("VDD file exceeds its size bound: {}", path.display());
-    }
-    Ok(fs::read(path)?)
-}
-
-fn bundle_path() -> ResultType<PathBuf> {
-    #[cfg(feature = "gpui-host")]
-    let executable = crate::gpui_host::windows_host::installed_executable()?;
-    #[cfg(not(feature = "gpui-host"))]
-    let executable = std::env::current_exe()?;
-    let path = executable
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("VDD host directory is unavailable"))?
-        .join("mtt_vdd");
-    check_path(&path, true)?;
-    Ok(path)
-}
-
-fn verify_signature(path: &Path) -> ResultType<()> {
-    let path_wide = wide(path.as_os_str());
-    let mut file: WINTRUST_FILE_INFO = unsafe { std::mem::zeroed() };
-    file.cbStruct = std::mem::size_of::<WINTRUST_FILE_INFO>() as _;
-    file.pcwszFilePath = path_wide.as_ptr();
-    let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
-    data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as _;
-    data.dwUIChoice = WTD_UI_NONE;
-    data.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
-    data.dwUnionChoice = WTD_CHOICE_FILE;
-    unsafe {
-        *data.u.pFile_mut() = &mut file;
-    }
-    data.dwStateAction = WTD_STATEACTION_VERIFY;
-    data.dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
-    let mut action = GUID {
-        Data1: 0x00aac56b,
-        Data2: 0xcd44,
-        Data3: 0x11d0,
-        Data4: [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee],
-    };
-    let result = unsafe {
-        WinVerifyTrust(
-            INVALID_HANDLE_VALUE as _,
-            &mut action,
-            (&mut data as *mut WINTRUST_DATA).cast(),
-        )
-    };
-    data.dwStateAction = WTD_STATEACTION_CLOSE;
-    unsafe {
-        WinVerifyTrust(
-            INVALID_HANDLE_VALUE as _,
-            &mut action,
-            (&mut data as *mut WINTRUST_DATA).cast(),
-        );
-    }
-    if result != 0 {
-        bail!(
-            "VDD signature verification failed for {} (WinTrust {result:#x})",
-            path.display()
-        );
-    }
-    Ok(())
-}
-
-fn verified_bundle() -> ResultType<PathBuf> {
-    let path = bundle_path()?;
-    let expected: serde_json::Value = serde_json::from_str(MANIFEST)?;
-    let actual: serde_json::Value =
-        serde_json::from_slice(&bounded(&path.join("driver-source.json"), 65536)?)?;
-    if actual != expected {
-        bail!("VDD provenance differs from the compiled source manifest");
-    }
-    let files = expected
-        .get("files")
-        .and_then(|value| value.as_object())
-        .ok_or_else(|| anyhow::anyhow!("Invalid compiled VDD file inventory"))?;
-    for (name, expected) in files {
-        if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {
-            bail!("Invalid compiled VDD filename");
-        }
-        let bytes = bounded(&path.join(name), 16 * 1024 * 1024)?;
-        if expected.as_str() != Some(format!("{:x}", Sha256::digest(&bytes)).as_str()) {
-            bail!("VDD payload checksum differs: {name}");
-        }
-    }
-    verify_signature(&path.join("mttvdd.cat"))?;
-    verify_signature(&path.join("MttVDD.dll"))?;
-    for library in [
-        "ntdll.dll",
-        "kernel32.dll",
-        "advapi32.dll",
-        "ole32.dll",
-        "dxgi.dll",
-        "d3d11.dll",
-        "xmllite.dll",
-        "shlwapi.dll",
-        "avrt.dll",
-        "ucrtbase.dll",
-    ] {
-        let name = wide(OsStr::new(library));
-        let module =
-            unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
-        if module.is_null() {
-            bail!(
-                "VDD required Windows runtime {library} is unavailable: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-        unsafe {
-            FreeLibrary(module);
-        }
-    }
-    Ok(path)
 }
 
 struct Devices(HDEVINFO);
@@ -275,120 +139,6 @@ fn device() -> ResultType<Option<(Devices, SP_DEVINFO_DATA)>> {
         }
     }
     Ok(found.map(|data| (devices, data)))
-}
-
-fn registered_path() -> ResultType<Option<String>> {
-    let key = match RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(REGISTRY, KEY_READ) {
-        Ok(key) => key,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    match key.get_value("VDDPATH") {
-        Ok(path) => Ok(Some(path)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn ordinary_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .trim_end_matches(['\\', '/'])
-        .to_owned()
-}
-
-fn matches_registration(folder: &Path, registered: &str) -> bool {
-    ordinary_path(folder).eq_ignore_ascii_case(registered.trim_end_matches(['\\', '/']))
-}
-
-fn configuration_folder(
-    bundle: &Path,
-    present: bool,
-    registered: Option<&str>,
-) -> ResultType<Option<PathBuf>> {
-    let folder = bundle.join("config");
-    let (folder, owner) = match registered {
-        None if present => return Ok(None),
-        None => (folder, OWNER),
-        Some(path) if matches_registration(&folder, path) => (folder, OWNER),
-        Some(path) if cfg!(feature = "gpui-host") => {
-            let Some(program_files) = bundle.parent().and_then(Path::parent) else {
-                return Ok(None);
-            };
-            let legacy_root = program_files.join("XSCC");
-            let legacy_bundle = legacy_root.join("mtt_vdd");
-            let legacy_folder = legacy_bundle.join("config");
-            // The XSCC uninstaller preserved the registered profile when it removed its host.
-            if !matches_registration(&legacy_folder, path)
-                || legacy_root.join("xscc-desktop.exe").exists()
-                || !legacy_folder.exists()
-            {
-                return Ok(None);
-            }
-            check_path(&legacy_root, true)?;
-            check_path(&legacy_bundle, true)?;
-            (legacy_folder, LEGACY_OWNER)
-        }
-        Some(_) => return Ok(None),
-    };
-    if !folder.exists() {
-        return Ok(registered.is_none().then_some(folder));
-    }
-    check_path(&folder, true)?;
-    let marker = folder.join("owner.txt");
-    if !marker.exists() || bounded(&marker, 128)? != owner {
-        return Ok(None);
-    }
-    Ok(Some(folder))
-}
-
-fn owned_folder(bundle: &Path, present: bool) -> ResultType<PathBuf> {
-    let registered = registered_path()?;
-    let Some(path) = configuration_folder(bundle, present, registered.as_deref())? else {
-        bail!(
-            "The existing VDD configuration is managed outside Handy Desk; refusing to replace it"
-        );
-    };
-    if registered.is_none() && !path.exists() {
-        fs::create_dir(&path)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path.join("owner.txt"))?;
-        file.write_all(OWNER)?;
-        file.sync_all()?;
-    }
-    Ok(path)
-}
-
-fn write_profile(path: &Path, xml: &str) -> ResultType<()> {
-    if path.exists() {
-        check_path(path, false)?;
-    }
-    let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temporary = path.with_file_name(format!(".vdd-settings-{}-{time}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    file.write_all(xml.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    let from = wide(temporary.as_os_str());
-    let to = wide(path.as_os_str());
-    let result = unsafe {
-        MoveFileExW(
-            from.as_ptr(),
-            to.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if result == FALSE {
-        let cause = std::io::Error::last_os_error();
-        fs::remove_file(temporary)?;
-        bail!("Publish VDD configuration failed: {cause}");
-    }
-    Ok(())
 }
 
 fn collect_modes() -> ResultType<BTreeSet<Mode>> {
@@ -529,33 +279,10 @@ fn wait_for_count(count: usize) -> ResultType<()> {
     );
 }
 
-fn restore_configuration(
-    path: &Path,
-    previous: Option<&[u8]>,
-    registered: Option<&str>,
+fn configure_count(
+    count: u32,
+    requested: &[windows_display_control::MonitorMode],
 ) -> ResultType<()> {
-    match previous {
-        Some(bytes) => write_profile(path, std::str::from_utf8(bytes)?)?,
-        None if path.exists() => {
-            check_path(path, false)?;
-            fs::remove_file(path)?;
-        }
-        None => {}
-    }
-    let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .create_subkey_with_flags(REGISTRY, KEY_READ | KEY_WRITE)?;
-    match registered {
-        Some(value) => key.set_value("VDDPATH", &value)?,
-        None => match key.delete_value("VDDPATH") {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        },
-    }
-    Ok(())
-}
-
-fn configure_count(count: u32, requested: &[windows_display_control::MonitorMode]) -> ResultType<()> {
     let modes = requested
         .iter()
         .map(|mode| {
@@ -582,13 +309,14 @@ fn configure_count_modes(count: u32, requested: &[Mode]) -> ResultType<()> {
 }
 
 fn configure_count_modes_with_verified_bundle(
-    bundle: &Path,
+    bundle: &VerifiedBundle,
     count: u32,
     requested: &[Mode],
     started: Instant,
 ) -> ResultType<()> {
     for mode in requested {
-        mode.validate_driver_arithmetic().map_err(anyhow::Error::msg)?;
+        mode.validate_driver_arithmetic()
+            .map_err(anyhow::Error::msg)?;
     }
     let present = device()?.is_some();
     let enabled = present && problem()? != CM_PROB_DISABLED;
@@ -625,7 +353,8 @@ fn configure_count_modes_with_verified_bundle(
         }
         let wait_started = Instant::now();
         hbb_common::throttled_log!(
-            Duration::from_secs(1), info,
+            Duration::from_secs(1),
+            info,
             "vdd_config operation={started:?} count=0 stage=wait_count_begin elapsed_ms={}",
             started.elapsed().as_millis()
         );
@@ -643,10 +372,10 @@ fn configure_count_modes_with_verified_bundle(
     } else {
         None
     };
-    let xml = if count > 0 {
+    let xml = {
         let source = match &previous {
             Some(bytes) => bytes.clone(),
-            None => bounded(&bundle.join("vdd_settings.xml"), 1024 * 1024)?,
+            None => bounded(&bundle.path().join("vdd_settings.xml"), 1024 * 1024)?,
         };
         let profile = Profile::parse(String::from_utf8(source)?).map_err(anyhow::Error::msg)?;
         let mut modes = collect_modes()?;
@@ -660,67 +389,56 @@ fn configure_count_modes_with_verified_bundle(
             "vdd_config operation={started:?} count={count} stage=profile_ready elapsed_ms={} stage_ms={} xml_bytes={}",
             started.elapsed().as_millis(), profile_started.elapsed().as_millis(), xml.len()
         );
-        Some(xml)
-    } else {
-        None
+        xml
     };
     if present
         && problem()? == 0
         && previous_count == count as usize
-        && previous
-            .as_ref()
-            .zip(xml.as_ref())
-            .is_some_and(|(previous, xml)| previous.as_slice() == xml.as_bytes())
+        && previous.as_deref() == Some(xml.as_bytes())
     {
         // CCD can select an already declared mode without re-enumerating the adapter.
         return Ok(());
     }
     let apply = (|| -> ResultType<()> {
-        if let Some(xml) = xml {
-            let write_started = Instant::now();
-            write_profile(&path, &xml)?;
-            let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
-                .create_subkey_with_flags(REGISTRY, KEY_READ | KEY_WRITE)?;
-            key.set_value("VDDPATH", &ordinary_path(&folder))?;
+        let write_started = Instant::now();
+        write_profile(&path, &xml)?;
+        register_configuration(&folder)?;
+        hbb_common::throttled_log!(
+            Duration::from_secs(1), info,
+            "vdd_config operation={started:?} count={count} stage=profile_written elapsed_ms={} stage_ms={}",
+            started.elapsed().as_millis(), write_started.elapsed().as_millis()
+        );
+        if !present {
+            let mut reboot = false;
+            unsafe {
+                win_device::install_driver(
+                    bundle
+                        .path()
+                        .join("MttVDD.inf")
+                        .to_str()
+                        .ok_or_else(|| anyhow::anyhow!("VDD package path is not valid Unicode"))?,
+                    HARDWARE_ID,
+                    &mut reboot,
+                )?;
+            }
+            if reboot {
+                bail!("Windows requires a restart to start the VDD driver");
+            }
+        } else {
+            let state = profile_activation_state(enabled);
+            let device_started = Instant::now();
             hbb_common::throttled_log!(
                 Duration::from_secs(1), info,
-                "vdd_config operation={started:?} count={count} stage=profile_written elapsed_ms={} stage_ms={}",
-                started.elapsed().as_millis(), write_started.elapsed().as_millis()
+                "vdd_config operation={started:?} count={count} stage=device_call_begin state={state} elapsed_ms={}",
+                started.elapsed().as_millis()
             );
-            if !present {
-                let mut reboot = false;
-                unsafe {
-                    win_device::install_driver(
-                        bundle.join("MttVDD.inf").to_str().ok_or_else(|| {
-                            anyhow::anyhow!("VDD package path is not valid Unicode")
-                        })?,
-                        HARDWARE_ID,
-                        &mut reboot,
-                    )?;
-                }
-                if reboot {
-                    bail!("Windows requires a restart to start the VDD driver");
-                }
-            }
-            if present {
-                let state = profile_activation_state(enabled);
-                let device_started = Instant::now();
-                hbb_common::throttled_log!(
-                    Duration::from_secs(1), info,
-                    "vdd_config operation={started:?} count={count} stage=device_call_begin state={state} elapsed_ms={}",
-                    started.elapsed().as_millis()
-                );
-                let result = change_device(state);
-                hbb_common::throttled_log!(
-                    Duration::from_secs(1), info,
-                    "vdd_config operation={started:?} count={count} stage=device_call_end elapsed_ms={} stage_ms={} success={}",
-                    started.elapsed().as_millis(), device_started.elapsed().as_millis(), result.is_ok()
-                );
-                result?;
-            }
-        } else if present {
-            presentation::detach_for_removal_locked()?;
-            change_device(DICS_DISABLE)?;
+            let result = change_device(state);
+            hbb_common::throttled_log!(
+                Duration::from_secs(1), info,
+                "vdd_config operation={started:?} count={count} stage=device_call_end elapsed_ms={} stage_ms={} success={}",
+                started.elapsed().as_millis(), device_started.elapsed().as_millis(), result.is_ok()
+            );
+            result?;
         }
         let wait_started = Instant::now();
         hbb_common::throttled_log!(
@@ -752,7 +470,11 @@ fn configure_count_modes_with_verified_bundle(
                 if !enabled {
                     presentation::detach_for_removal_locked()?;
                 }
-                change_device(if enabled { DICS_PROPCHANGE } else { DICS_DISABLE })?;
+                change_device(if enabled {
+                    DICS_PROPCHANGE
+                } else {
+                    DICS_DISABLE
+                })?;
             }
             wait_for_count(previous_count)
         })();
@@ -861,6 +583,81 @@ pub(super) fn before_display_mode_change() -> ResultType<Option<PersistentDispla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuration_requires_a_matching_local_owner() -> ResultType<()> {
+        let root = std::env::temp_dir().join(format!("handy-vdd-{}", uuid::Uuid::new_v4()));
+        let bundle = root.join("Handy Desk").join("mtt_vdd");
+        let owned = bundle.join("config");
+        let external = root.join("Another App").join("config");
+
+        let result = (|| -> ResultType<()> {
+            assert_eq!(
+                configuration_folder(&bundle, false, None)?,
+                Some(owned.clone())
+            );
+            assert_eq!(configuration_folder(&bundle, true, None)?, None);
+
+            fs::create_dir_all(&owned)?;
+            fs::create_dir_all(&external)?;
+            let registration = ordinary_path(&owned).to_ascii_uppercase() + "\\";
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                None
+            );
+
+            let owner = b"Handy Desk owns this VDD configuration v1\n";
+            fs::write(owned.join("owner.txt"), owner)?;
+            fs::write(external.join("owner.txt"), owner)?;
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                Some(owned)
+            );
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&ordinary_path(&external)))?,
+                None
+            );
+            Ok(())
+        })();
+        if root.exists() {
+            fs::remove_dir_all(root)?;
+        }
+        result
+    }
+
+    #[cfg(feature = "gpui-host")]
+    #[test]
+    fn old_profile_is_reusable_only_after_the_old_host_is_removed() -> ResultType<()> {
+        let root = std::env::temp_dir().join(format!("handy-vdd-{}", uuid::Uuid::new_v4()));
+        let bundle = root.join("Handy Desk").join("mtt_vdd");
+        let legacy_host = root.join("XSCC");
+        let legacy_folder = legacy_host.join("mtt_vdd").join("config");
+        let registration = ordinary_path(&legacy_folder);
+        let marker = legacy_folder.join("owner.txt");
+        fs::create_dir_all(&legacy_folder)?;
+        let result = (|| -> ResultType<()> {
+            fs::write(&marker, b"unknown owner")?;
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                None
+            );
+            fs::write(marker, b"XSCC owns this VDD configuration v1\n")?;
+            let executable = legacy_host.join("xscc-desktop.exe");
+            fs::write(&executable, [])?;
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                None
+            );
+            fs::remove_file(executable)?;
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                Some(legacy_folder)
+            );
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
 
     #[test]
     fn profile_activation_only_restarts_an_already_enabled_adapter() {

@@ -253,7 +253,7 @@ async fn directed_permissions_are_one_relation_and_updates_are_atomic() {
 async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
     let (_dir, pool) = fixture().await;
     let (controller, token) = create(&pool, InstanceRole::Controller, "Controller", true).await;
-    let (host, _) = create(&pool, InstanceRole::Controlled, "Host", true).await;
+    let (host, host_token) = create(&pool, InstanceRole::Controlled, "Host", true).await;
     let (unbound, _) = create(&pool, InstanceRole::Controlled, "Unbound", false).await;
     let (_unrelated, _) = create(&pool, InstanceRole::Controlled, "Unrelated", true).await;
     let own = db::authenticate_device(&pool, &token).await.unwrap();
@@ -267,7 +267,7 @@ async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
     replace(&pool, &controller, &[&host, &unbound])
         .await
         .unwrap();
-    let host_device = db::get_device(&pool, &host).await.unwrap();
+    let host_device = db::authenticate_device(&pool, &host_token).await.unwrap();
     let binding = db::binding(&pool, &host_device).await.unwrap();
     let addresses = vec![
         HostAddress {
@@ -298,7 +298,7 @@ async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
     let host_policy = access::policy(
         &pool,
         &SecretBox::new("test", [7; 32]).unwrap(),
-        &db::get_device(&pool, &host).await.unwrap(),
+        &host_device,
         Some("host-session"),
     )
     .await
@@ -417,7 +417,7 @@ async fn pair_grants_match_both_ends_and_rotate_with_credentials() {
     let binding = db::enroll(
         &pool,
         &controller,
-        uuid::Uuid::parse_str(own.installation_id.as_deref().unwrap()).unwrap(),
+        before.binding.installation_id,
         &code,
         &next_token,
     )
@@ -443,12 +443,22 @@ async fn pair_grants_match_both_ends_and_rotate_with_credentials() {
 }
 
 #[tokio::test]
-async fn stored_binding_corruption_is_not_reported_as_an_unregistered_device() {
+async fn operation_admission_distinguishes_unregistered_from_corrupt_binding() {
     let (_directory, pool) = fixture().await;
     let (id, _) = create(&pool, InstanceRole::Controlled, "Binding", false).await;
-    let unregistered = db::get_device(&pool, &id).await.unwrap();
+    let manager = management_server::operations::OperationManager::new(
+        pool.clone(),
+        SecretBox::new("test", [7; 32]).unwrap(),
+    );
     assert!(matches!(
-        db::binding(&pool, &unregistered).await,
+        manager
+            .enqueue(
+                "admin",
+                &id,
+                "before-registration",
+                Command::ReadDiagnostics {}
+            )
+            .await,
         Err(management_server::AppError::Conflict(_))
     ));
     sqlx::query("UPDATE devices SET installation_id=? WHERE device_id=?")
@@ -457,15 +467,6 @@ async fn stored_binding_corruption_is_not_reported_as_an_unregistered_device() {
         .execute(&pool)
         .await
         .unwrap();
-    let corrupt = db::get_device(&pool, &id).await.unwrap();
-    assert!(matches!(
-        db::binding(&pool, &corrupt).await,
-        Err(management_server::AppError::Internal(_))
-    ));
-    let manager = management_server::operations::OperationManager::new(
-        pool.clone(),
-        SecretBox::new("test", [7; 32]).unwrap(),
-    );
     assert!(matches!(
         manager
             .enqueue("admin", &id, "corrupt-id", Command::ReadDiagnostics {})

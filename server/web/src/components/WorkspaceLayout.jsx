@@ -44,10 +44,9 @@ export default function WorkspaceLayout({ session, onLogout, onExpired, accountP
         <div className="actions topbar-actions">
           {actions}
           <ThemeButton />
-          <button type="button" className="header-icon" aria-label="退出登录" title="退出登录" disabled={busy} onClick={() => void run(async () => {
-            await request(`${ADMIN_AUTH}/logout`, { session, method: 'POST' });
-            onLogout();
-          })}><HeaderIcon path="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" /></button>
+          <button type="button" className="header-icon" aria-label="退出登录" title="退出登录" disabled={busy}
+            onClick={() => void run(signal => request(`${ADMIN_AUTH}/logout`, { session, method: 'POST', signal }), onLogout)}>
+            <HeaderIcon path="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" /></button>
           <a href="#account" className="header-icon" aria-label="账号设置" title="账号设置" aria-current={accountPage ? 'page' : undefined}>
             <HeaderIcon path="M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M4.5 21v-2a7.5 7.5 0 0 1 15 0v2" />
           </a>

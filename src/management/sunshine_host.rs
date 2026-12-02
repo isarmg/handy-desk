@@ -1,7 +1,15 @@
-use ::sunshine_host::{identity::Identity, Admin};
-use hbb_common::{anyhow::Context, bail, log, tokio, ResultType};
+use ::sunshine_host::{Admin, identity::Identity};
+use hbb_common::{
+    ResultType,
+    anyhow::Context,
+    bail, log,
+    tokio::{
+        self,
+        sync::{Semaphore, SemaphorePermit, mpsc},
+    },
+};
 use native_management::private_fs::{self, PrivateDirectory};
-use native_management::session::{is_valid_sunshine_output, MAX_SUNSHINE_OUTPUTS};
+use native_management::session::{MAX_SUNSHINE_OUTPUTS, is_valid_sunshine_output};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -42,53 +50,102 @@ struct Running {
     _child_job: std::os::windows::io::OwnedHandle,
 }
 
+pub(crate) struct StreamReservation {
+    slot: usize,
+    _permit: SemaphorePermit<'static>,
+}
+
+enum OutputRequest {
+    Inspect,
+    Stream {
+        output: Option<String>,
+        reservation: Arc<StreamReservation>,
+    },
+}
+
 enum Request {
     Ready {
-        output: Option<String>,
-        reserved: bool,
+        output: OutputRequest,
         reply: tokio::sync::oneshot::Sender<ResultType<Arc<Host>>>,
     },
     Stop(tokio::sync::oneshot::Sender<()>),
 }
 
-static OWNERS: [OnceLock<tokio::sync::mpsc::Sender<Request>>; MAX_SUNSHINE_OUTPUTS] =
-    [const { OnceLock::new() }; MAX_SUNSHINE_OUTPUTS];
-static STREAM_SLOTS: [tokio::sync::Semaphore; MAX_SUNSHINE_OUTPUTS] =
-    [const { tokio::sync::Semaphore::const_new(1) }; MAX_SUNSHINE_OUTPUTS];
+struct OutputSlot {
+    owner: OnceLock<mpsc::Sender<Request>>,
+    stream: Semaphore,
+}
+
+struct Outputs {
+    layout: Semaphore,
+    slots: [OutputSlot; MAX_SUNSHINE_OUTPUTS],
+}
+
+impl Outputs {
+    const fn new() -> Self {
+        Self {
+            layout: Semaphore::const_new(MAX_SUNSHINE_OUTPUTS),
+            slots: [const {
+                OutputSlot {
+                    owner: OnceLock::new(),
+                    stream: Semaphore::const_new(1),
+                }
+            }; MAX_SUNSHINE_OUTPUTS],
+        }
+    }
+
+    // Keep lookup and stream reservation on the same layout while allowing other slots to start.
+    async fn inspect_layout(&self) -> SemaphorePermit<'_> {
+        self.layout
+            .acquire()
+            .await
+            .expect("layout semaphore is never closed")
+    }
+
+    async fn change_layout(&self) -> SemaphorePermit<'_> {
+        self.layout
+            .acquire_many(MAX_SUNSHINE_OUTPUTS as u32)
+            .await
+            .expect("layout semaphore is never closed")
+    }
+
+    fn active_session_count(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.stream.available_permits() == 0)
+            .count()
+    }
+
+    #[cfg(any(test, windows, target_os = "macos"))]
+    async fn idle_layout(&self) -> ResultType<SemaphorePermit<'_>> {
+        let layout = self.change_layout().await;
+        if self.active_session_count() != 0 {
+            bail!("请先断开远程会话，再修改虚拟显示器。");
+        }
+        Ok(layout)
+    }
+}
+
+static OUTPUTS: Outputs = Outputs::new();
 
 pub(crate) async fn ready() -> ResultType<Arc<Host>> {
-    ready_slot(0, None, false).await
+    let _layout = OUTPUTS.inspect_layout().await;
+    ready_output(OutputRequest::Inspect).await
 }
 
 pub(crate) fn active_session_count() -> usize {
-    STREAM_SLOTS
-        .iter()
-        .filter(|slot| slot.available_permits() == 0)
-        .count()
-}
-
-#[cfg(any(test, windows, target_os = "macos"))]
-fn reserve_idle_slots(
-    slots: &[tokio::sync::Semaphore],
-) -> ResultType<Vec<tokio::sync::SemaphorePermit<'_>>> {
-    slots
-        .iter()
-        .map(|slot| {
-            slot.try_acquire()
-                .context("请先断开远程会话，再修改虚拟显示器。")
-        })
-        .collect()
+    OUTPUTS.active_session_count()
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 pub(super) async fn configure_outputs<T: Send + 'static>(
     configure: impl FnOnce() -> ResultType<T> + Send + 'static,
 ) -> ResultType<T> {
-    let idle = reserve_idle_slots(&STREAM_SLOTS)?;
-    stop().await;
+    let layout = OUTPUTS.idle_layout().await?;
+    stop_processes().await;
     tokio::task::spawn_blocking(move || {
         // The caller can close while the system is applying the display change.
-        let _idle = idle;
+        let _layout = layout;
         configure()
     })
     .await?
@@ -96,9 +153,10 @@ pub(super) async fn configure_outputs<T: Send + 'static>(
 
 pub(crate) async fn reserve_output(
     output: Option<String>,
-) -> ResultType<(Arc<Host>, tokio::sync::SemaphorePermit<'static>)> {
+) -> ResultType<(Arc<Host>, Arc<StreamReservation>)> {
+    let _layout = OUTPUTS.inspect_layout().await;
     let slot = match output.as_deref() {
-        Some(name) => ready()
+        Some(name) => ready_output(OutputRequest::Inspect)
             .await?
             .outputs
             .iter()
@@ -106,42 +164,52 @@ pub(crate) async fn reserve_output(
             .context("The requested remote display is unavailable")?,
         None => 0,
     };
-    let lease = STREAM_SLOTS[slot]
+    let permit = OUTPUTS.slots[slot]
+        .stream
         .try_acquire()
         .context("This display is already being streamed")?;
-    let host = if slot == 0 {
-        let primary = ready_slot(0, None, true).await?;
-        if output.is_some() && primary.outputs.first() != output.as_ref() {
-            bail!("The requested remote display changed during connection");
-        }
-        primary
-    } else {
-        ready_slot(slot, output, true).await?
-    };
-    Ok((host, lease))
+    let reservation = Arc::new(StreamReservation {
+        slot,
+        _permit: permit,
+    });
+    let host = ready_output(OutputRequest::Stream {
+        // The first Sunshine process captures its default display.
+        output: if slot == 0 { None } else { output.clone() },
+        reservation: Arc::clone(&reservation),
+    })
+    .await?;
+    if slot == 0 && output.is_some() && host.outputs.first() != output.as_ref() {
+        bail!("The requested remote display changed during connection");
+    }
+    Ok((host, reservation))
 }
 
-async fn ready_slot(slot: usize, output: Option<String>, reserved: bool) -> ResultType<Arc<Host>> {
-    let owner = OWNERS[slot].get_or_init(|| {
-        let (requests, receiver) = tokio::sync::mpsc::channel(16);
+async fn ready_output(output: OutputRequest) -> ResultType<Arc<Host>> {
+    let slot = match &output {
+        OutputRequest::Inspect => 0,
+        OutputRequest::Stream { reservation, .. } => reservation.slot,
+    };
+    let owner = OUTPUTS.slots[slot].owner.get_or_init(|| {
+        let (requests, receiver) = mpsc::channel(16);
         tokio::spawn(serve(slot, receiver));
         requests
     });
     let (reply, result) = tokio::sync::oneshot::channel();
     owner
-        .send(Request::Ready {
-            output,
-            reserved,
-            reply,
-        })
+        .send(Request::Ready { output, reply })
         .await
         .map_err(|_| hbb_common::anyhow::anyhow!("Managed Sunshine owner stopped"))?;
     result.await.context("Managed Sunshine owner stopped")?
 }
 
 pub(crate) async fn stop() {
+    let _layout = OUTPUTS.change_layout().await;
+    stop_processes().await;
+}
+
+async fn stop_processes() {
     let mut stopping = tokio::task::JoinSet::new();
-    for owner in OWNERS.iter().filter_map(OnceLock::get) {
+    for owner in OUTPUTS.slots.iter().filter_map(|slot| slot.owner.get()) {
         stopping.spawn(async move {
             let (reply, result) = tokio::sync::oneshot::channel();
             if owner.send(Request::Stop(reply)).await.is_ok() {
@@ -152,16 +220,12 @@ pub(crate) async fn stop() {
     while stopping.join_next().await.is_some() {}
 }
 
-async fn serve(slot: usize, mut requests: tokio::sync::mpsc::Receiver<Request>) {
+async fn serve(slot: usize, mut requests: mpsc::Receiver<Request>) {
     let mut running = None;
     while let Some(request) = requests.recv().await {
         match request {
-            Request::Ready {
-                output,
-                reserved,
-                reply,
-            } => {
-                let _ = reply.send(ensure_running(&mut running, slot, output, reserved).await);
+            Request::Ready { output, reply } => {
+                let _ = reply.send(ensure_running(&mut running, slot, output).await);
             }
             Request::Stop(reply) => {
                 if let Some(process) = running.take() {
@@ -179,9 +243,15 @@ async fn serve(slot: usize, mut requests: tokio::sync::mpsc::Receiver<Request>) 
 async fn ensure_running(
     running: &mut Option<Running>,
     slot: usize,
-    output: Option<String>,
-    reserved: bool,
+    output: OutputRequest,
 ) -> ResultType<Arc<Host>> {
+    let (output, reservation) = match output {
+        OutputRequest::Inspect => (None, None),
+        OutputRequest::Stream {
+            output,
+            reservation,
+        } => (output, Some(reservation)),
+    };
     if let Some(previous) = running {
         match previous.child.try_wait()? {
             None if previous.output == output => return Ok(Arc::clone(&previous.host)),
@@ -189,7 +259,7 @@ async fn ensure_running(
             Some(status) => log::warn!("Managed Sunshine exited with {status}"),
         }
     }
-    if !reserved && STREAM_SLOTS[slot].available_permits() == 0 {
+    if reservation.is_none() && OUTPUTS.slots[slot].stream.available_permits() == 0 {
         bail!("The previous stream is still closing");
     }
     if let Some(previous) = running.take() {
@@ -482,21 +552,30 @@ fn sunshine_executable() -> ResultType<PathBuf> {
 mod display_change_tests {
     use super::*;
 
-    #[test]
-    fn display_changes_require_idle_stream_slots() {
-        let slots = [
-            tokio::sync::Semaphore::new(1),
-            tokio::sync::Semaphore::new(1),
-        ];
-        let active = slots[1].try_acquire().unwrap();
-        assert!(reserve_idle_slots(&slots).is_err());
-        assert!(slots[0].try_acquire().is_ok());
+    #[tokio::test]
+    async fn display_changes_wait_for_output_lookup_and_require_idle_streams() {
+        let outputs = Outputs::new();
+        let lookup = outputs.inspect_layout().await;
+        assert!(
+            tokio::time::timeout(Duration::ZERO, outputs.idle_layout())
+                .await
+                .is_err()
+        );
+        let stream = outputs.slots[0].stream.try_acquire().unwrap();
+        drop(lookup);
+        assert!(outputs.idle_layout().await.is_err());
+        assert_eq!(outputs.active_session_count(), 1);
 
-        drop(active);
-        let idle = reserve_idle_slots(&slots).unwrap();
-        assert!(slots.iter().all(|slot| slot.try_acquire().is_err()));
-        drop(idle);
-        assert!(slots.iter().all(|slot| slot.try_acquire().is_ok()));
+        drop(stream);
+        let layout = outputs.idle_layout().await.unwrap();
+        assert_eq!(outputs.active_session_count(), 0);
+        assert!(
+            tokio::time::timeout(Duration::ZERO, outputs.inspect_layout())
+                .await
+                .is_err()
+        );
+        drop(layout);
+        let _lookup = outputs.inspect_layout().await;
     }
 }
 

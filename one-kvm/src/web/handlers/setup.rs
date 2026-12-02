@@ -246,24 +246,6 @@ async fn initialize_instance(
         }
     }
 
-    // Start RTSP if enabled
-    if new_config.rtsp.enabled {
-        let empty_config = crate::config::RtspConfig::default();
-        if let Err(e) = state
-            .remote_access
-            .apply_rtsp(
-                &empty_config,
-                &new_config.rtsp,
-                ConfigApplyOptions::default(),
-            )
-            .await
-        {
-            tracing::warn!("Failed to start RTSP during setup: {}", e);
-        } else {
-            tracing::info!("RTSP started during setup");
-        }
-    }
-
     // Start audio streaming if audio device was selected during setup
     if new_config.audio.enabled {
         let audio_config = crate::audio::AudioControllerConfig {

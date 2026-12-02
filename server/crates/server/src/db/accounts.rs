@@ -1,6 +1,6 @@
 use super::{
     audit, manager_id, now_micros, policy_consumers, random_authorization_code,
-    retire_operations_for_invalidation, token_hash,
+    reset_session_state_sql, retire_operations_for_invalidation, token_hash,
 };
 use crate::{AppError, AppResult, crypto::SecretBox};
 use chrono::{DateTime, Utc};
@@ -280,12 +280,10 @@ pub(crate) async fn enroll_affected(
             .map_err(|source| AppError::Internal(source.into()))?;
         if previous.credential_hash.as_deref() != Some(credential_hash.as_slice()) {
             affected = policy_consumers(&mut tx, &previous.device_id, collect).await?;
-            sqlx::query(
-                "UPDATE devices SET name=?,installation_id=?,credential_hash=?,session_id=NULL, \
-                 last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL, \
-                 diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? \
-                 WHERE device_id=?",
-            )
+            sqlx::query(reset_session_state_sql!(
+                "name=?,installation_id=?,credential_hash=?",
+                "WHERE device_id=?"
+            ))
             .bind(value.name)
             .bind(&installation_id)
             .bind(credential_hash.as_slice())

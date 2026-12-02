@@ -20,14 +20,6 @@ impl ConfigApplyOptions {
         }
     }
 
-    pub const fn preserving_service_state() -> Self {
-        Self {
-            force: false,
-            preserve_service_state: true,
-            runtime_only: false,
-        }
-    }
-
     pub const fn runtime_only() -> Self {
         Self {
             force: false,

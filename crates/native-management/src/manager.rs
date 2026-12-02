@@ -14,8 +14,8 @@ use device_management::{
     engine::Executor,
     host::{HostError, RustDeskHost},
     protocol::{
-        self, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode, HostActivation,
-        HostActivationRequest, HostAddress, InstanceRole, SessionKey,
+        self, AccessPolicy, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode,
+        HostActivation, HostActivationRequest, HostAddress, InstanceRole, SessionKey,
     },
     transport::{AccessObservation, HealthObservation, TransportError},
 };
@@ -183,18 +183,53 @@ struct Owner {
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
+#[derive(Clone, Copy)]
+enum Phase {
+    Offline,
+    Connecting,
+    Revoked,
+    Error,
+    Unbound,
+    AccountEmailRequired,
+}
+
+struct RuntimeState {
+    settings: Option<Settings>,
+    phase: Phase,
+    binding: Option<Binding>,
+    access: Option<watch::Receiver<Option<AccessObservation>>>,
+    owner: Option<Owner>,
+}
+
+impl RuntimeState {
+    fn phase(&self, online: bool) -> &'static str {
+        if online {
+            return "online";
+        }
+        match self.phase {
+            Phase::Offline => "offline",
+            Phase::Connecting => "connecting",
+            Phase::Revoked => "revoked",
+            Phase::Error => "error",
+            Phase::Unbound => "unbound",
+            Phase::AccountEmailRequired => ACCOUNT_EMAIL_REQUIRED,
+        }
+    }
+
+    fn disconnect(&mut self, phase: Phase) {
+        self.access = None;
+        self.phase = phase;
+    }
+}
+
 pub struct NativeManager {
     root: PrivateDirectory,
     store: FileBindingStore,
     installation_id: uuid::Uuid,
     host: Arc<dyn NativeHost>,
     identity: ApplicationIdentity,
-    settings: RwLock<Option<Settings>>,
-    phase: RwLock<String>,
-    binding: RwLock<Option<Binding>>,
-    access: RwLock<Option<watch::Receiver<Option<AccessObservation>>>>,
+    state: RwLock<RuntimeState>,
     gate: Mutex<()>,
-    owner: Mutex<Option<Owner>>,
     _lock: File,
 }
 impl NativeManager {
@@ -253,35 +288,36 @@ impl NativeManager {
             installation_id,
             host,
             identity,
-            settings: RwLock::new(settings),
-            phase: RwLock::new("offline".into()),
-            binding: RwLock::new(None),
-            access: RwLock::new(None),
+            state: RwLock::new(RuntimeState {
+                settings,
+                phase: Phase::Offline,
+                binding: None,
+                access: None,
+                owner: None,
+            }),
             gate: Mutex::new(()),
-            owner: Mutex::new(None),
             _lock: lock,
         }))
     }
     pub fn configured(&self) -> bool {
-        self.settings.read().unwrap().is_some()
+        self.state.read().unwrap().settings.is_some()
     }
+
     pub fn connection_phase(&self) -> String {
-        let access = self.access.read().unwrap();
-        let online = access.as_ref().is_some_and(|receiver| {
+        let state = self.state.read().unwrap();
+        let online = state.access.as_ref().is_some_and(|receiver| {
             receiver
                 .borrow()
                 .as_ref()
                 .and_then(AccessObservation::policy)
                 .is_some()
         });
-        if online {
-            "online".into()
-        } else {
-            self.phase.read().unwrap().clone()
-        }
+        state.phase(online).to_owned()
     }
+
     pub fn status(&self) -> Status {
-        let (server, account, addresses) = match &*self.settings.read().unwrap() {
+        let state = self.state.read().unwrap();
+        let (server, account, addresses) = match &state.settings {
             Some(settings) => (
                 Some(settings.server.as_str().to_owned()),
                 settings.account.clone(),
@@ -289,21 +325,16 @@ impl NativeManager {
             ),
             None => (None, None, Vec::new()),
         };
-        let access = self.access.read().unwrap();
-        let observation = access.as_ref().map(|receiver| receiver.borrow());
+        let observation = state.access.as_ref().map(|receiver| receiver.borrow());
         let observation = observation.as_ref().and_then(|slot| slot.as_ref());
         let policy = observation.and_then(AccessObservation::policy);
         Status {
             configured: server.is_some(),
             server,
             account,
-            phase: if policy.is_some() {
-                "online".into()
-            } else {
-                self.phase.read().unwrap().clone()
-            },
-            binding: self.binding.read().unwrap().clone(),
-            role: policy.map(|p| p.role),
+            phase: state.phase(policy.is_some()).to_owned(),
+            binding: state.binding.clone(),
+            role: policy.map(|policy| policy.role),
             addresses,
             peers: observation
                 .zip(policy)
@@ -326,90 +357,78 @@ impl NativeManager {
                 .unwrap_or_default(),
         }
     }
+
     pub fn target_availability(&self, id: uuid::Uuid) -> TargetAvailability {
         self.availability(id, true)
     }
+
     /// Check peer reachability within the current policy for an in-progress session.
     pub fn session_availability(&self, id: uuid::Uuid) -> TargetAvailability {
         self.availability(id, false)
     }
+
     fn availability(&self, id: uuid::Uuid, require_address: bool) -> TargetAvailability {
-        let access = self.access.read().unwrap();
-        let Some(receiver) = access.as_ref() else {
-            return TargetAvailability::ManagementUnavailable;
-        };
-        let observation = receiver.borrow();
-        let Some(observation) = observation.as_ref() else {
-            return TargetAvailability::ManagementUnavailable;
-        };
-        let Some(policy) = observation.policy() else {
-            return TargetAvailability::ManagementUnavailable;
-        };
-        if policy.role != self.identity.role || policy.role != InstanceRole::Controller {
-            return TargetAvailability::Denied;
+        match self.with_policy(InstanceRole::Controller, |observation, policy| {
+            Ok(peer_availability(
+                policy
+                    .peers
+                    .iter()
+                    .find(|peer| peer.binding.device_id == id)
+                    .map(|peer| observation.peer_status(peer)),
+                require_address,
+            ))
+        }) {
+            Ok(availability) => availability,
+            Err(Error::Unavailable) => TargetAvailability::ManagementUnavailable,
+            Err(_) => TargetAvailability::Denied,
         }
-        peer_availability(
-            policy
+    }
+
+    pub fn target(&self, id: uuid::Uuid, require_address: bool) -> Result<Target> {
+        self.with_policy(InstanceRole::Controller, |observation, policy| {
+            let peer = policy
                 .peers
                 .iter()
                 .find(|peer| peer.binding.device_id == id)
-                .map(|peer| observation.peer_status(peer)),
-            require_address,
-        )
+                .ok_or(Error::Denied)?;
+            let status = observation.peer_status(peer);
+            if peer_availability(Some(status), require_address) != TargetAvailability::Available {
+                return Err(Error::Denied);
+            }
+            Ok(Target {
+                permit: SessionPermit {
+                    controller: policy.binding.clone(),
+                    controlled: peer.binding.clone(),
+                    epoch: session::epoch(&peer.session_key),
+                },
+                addresses: status.1.to_vec(),
+            })
+        })
     }
-    pub fn target(&self, id: uuid::Uuid, require_address: bool) -> Result<Target> {
-        let access = self.access.read().unwrap();
-        let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
-        let observation = observation.as_ref().ok_or(Error::Unavailable)?;
-        let policy = observation.policy().ok_or(Error::Unavailable)?;
-        if self.identity.role != InstanceRole::Controller || policy.role != InstanceRole::Controller
-        {
-            return Err(Error::Denied);
-        }
-        let peer = policy
-            .peers
-            .iter()
-            .find(|p| p.binding.device_id == id)
-            .ok_or(Error::Denied)?;
-        let (online, addresses) = observation.peer_status(peer);
-        if !online || (require_address && addresses.is_empty()) {
-            return Err(Error::Denied);
-        }
-        Ok(Target {
-            permit: SessionPermit {
+
+    pub fn permit_to(&self, binding: &Binding) -> Result<SessionPermit> {
+        self.with_policy(InstanceRole::Controller, |observation, policy| {
+            let peer = policy
+                .peers
+                .iter()
+                .find(|peer| peer.binding == *binding && observation.peer_status(peer).0)
+                .ok_or(Error::Denied)?;
+            Ok(SessionPermit {
                 controller: policy.binding.clone(),
                 controlled: peer.binding.clone(),
                 epoch: session::epoch(&peer.session_key),
-            },
-            addresses: addresses.to_vec(),
+            })
         })
     }
-    pub fn permit_to(&self, binding: &Binding) -> Result<SessionPermit> {
-        let access = self.access.read().unwrap();
-        let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
-        let observation = observation.as_ref().ok_or(Error::Unavailable)?;
-        let policy = observation.policy().ok_or(Error::Unavailable)?;
-        if self.identity.role != InstanceRole::Controller || policy.role != InstanceRole::Controller
-        {
-            return Err(Error::Denied);
-        }
-        let peer = policy
-            .peers
-            .iter()
-            .find(|peer| peer.binding == *binding && observation.peer_status(peer).0)
-            .ok_or(Error::Denied)?;
-        Ok(SessionPermit {
-            controller: policy.binding.clone(),
-            controlled: peer.binding.clone(),
-            epoch: session::epoch(&peer.session_key),
-        })
-    }
+
     pub fn grant(&self, permit: &SessionPermit, role: InstanceRole) -> Result<SessionKey> {
         self.with_grant(permit, role, SessionKey::clone)
     }
+
     pub fn permits(&self, permit: &SessionPermit, role: InstanceRole) -> bool {
         self.with_grant(permit, role, |_| ()).is_ok()
     }
+
     fn with_grant<T>(
         &self,
         permit: &SessionPermit,
@@ -419,28 +438,42 @@ impl NativeManager {
         if cfg!(any(target_os = "android", target_os = "ios")) && role != InstanceRole::Controller {
             return Err(Error::Denied);
         }
-        let access = self.access.read().unwrap();
-        let observation = access.as_ref().ok_or(Error::Unavailable)?.borrow();
+        self.with_policy(role, |observation, policy| {
+            let (own, other) = if role == InstanceRole::Controller {
+                (&permit.controller, &permit.controlled)
+            } else {
+                (&permit.controlled, &permit.controller)
+            };
+            if policy.binding != *own {
+                return Err(Error::Denied);
+            }
+            let peer = policy
+                .peers
+                .iter()
+                .find(|peer| peer.binding == *other && observation.peer_status(peer).0)
+                .ok_or(Error::Denied)?;
+            if !session::matches_epoch(&peer.session_key, &permit.epoch) {
+                return Err(Error::Denied);
+            }
+            Ok(use_key(&peer.session_key))
+        })
+    }
+
+    fn with_policy<T>(
+        &self,
+        role: InstanceRole,
+        use_policy: impl FnOnce(&AccessObservation, &AccessPolicy) -> Result<T>,
+    ) -> Result<T> {
+        let state = self.state.read().unwrap();
+        let observation = state.access.as_ref().ok_or(Error::Unavailable)?.borrow();
         let observation = observation.as_ref().ok_or(Error::Unavailable)?;
         let policy = observation.policy().ok_or(Error::Unavailable)?;
-        let (own, other) = if role == InstanceRole::Controller {
-            (&permit.controller, &permit.controlled)
-        } else {
-            (&permit.controlled, &permit.controller)
-        };
-        if role != self.identity.role || policy.role != role || policy.binding != *own {
+        if role != self.identity.role || policy.role != role {
             return Err(Error::Denied);
         }
-        let peer = policy
-            .peers
-            .iter()
-            .find(|p| p.binding == *other && observation.peer_status(p).0)
-            .ok_or(Error::Denied)?;
-        if !session::matches_epoch(&peer.session_key, &permit.epoch) {
-            return Err(Error::Denied);
-        }
-        Ok(use_key(&peer.session_key))
+        use_policy(observation, policy)
     }
+
     pub async fn handle(self: &Arc<Self>, request: Request) -> Reply {
         let result: Result<serde_json::Value> = async {
             Ok(match request {
@@ -516,33 +549,37 @@ impl NativeManager {
             Err(error) => Reply::error(error),
         }
     }
-    async fn save_settings(&self, settings: Option<Settings>) -> Result<()> {
+    async fn persist_settings(&self, settings: Option<&Settings>) -> Result<()> {
         let root = self.root.clone();
-        let value = settings.clone();
-        tokio::task::spawn_blocking(move || match value {
-            Some(s) => root.write(
-                "active.json",
-                &serde_json::to_vec(&s).map_err(std::io::Error::other)?,
-                false,
-            ),
+        let data = settings
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(storage)?;
+        tokio::task::spawn_blocking(move || match data {
+            Some(bytes) => root.write("active.json", &bytes, false),
             None => root.remove("active.json"),
         })
         .await
         .map_err(storage)?
-        .map_err(storage)?;
-        *self.settings.write().unwrap() = settings;
-        Ok(())
+        .map_err(storage)
     }
+
     async fn stop_owner(&self) -> Result<()> {
-        let owner = self.owner.lock().await.take();
+        let owner = {
+            let mut state = self.state.write().unwrap();
+            let owner = state.owner.take();
+            if let Some(owner) = &owner {
+                owner.shutdown.send_replace(true);
+            }
+            state.disconnect(Phase::Offline);
+            owner
+        };
         if let Some(owner) = owner {
-            owner.shutdown.send_replace(true);
             owner.task.await.map_err(storage)?;
         }
-        *self.access.write().unwrap() = None;
-        *self.phase.write().unwrap() = "offline".into();
         Ok(())
     }
+
     pub async fn shutdown(&self) -> Result<()> {
         let _guard = self.gate.lock().await;
         self.stop_owner().await
@@ -571,9 +608,10 @@ impl NativeManager {
         }
         let _guard = self.gate.lock().await;
         if self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(username))
         {
@@ -594,16 +632,15 @@ impl NativeManager {
             self.store.create(&saved).await?;
         }
         self.store.mark_enrolled(&saved).await?;
-        self.save_settings(Some(Settings {
+        let settings = Settings {
             version: 1,
             server: origin,
             account: Some(username.to_owned()),
             addresses,
-        }))
-        .await?;
+        };
         self.stop_owner().await?;
-        *self.binding.write().unwrap() = Some(saved.binding().clone());
-        self.start_owner().await;
+        self.persist_settings(Some(&settings)).await?;
+        self.start_owner(Some((settings, saved.binding().clone())));
         Ok(())
     }
 
@@ -618,9 +655,10 @@ impl NativeManager {
         let origin = ServerOrigin::parse(server)?;
         let _guard = self.gate.lock().await;
         if self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .is_some_and(|s| s.server != origin)
         {
@@ -647,9 +685,10 @@ impl NativeManager {
         }
         let _guard = self.gate.lock().await;
         let origin = self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .filter(|s| s.account.is_some())
             .map(|s| s.server.clone())
@@ -673,9 +712,10 @@ impl NativeManager {
         let origin = ServerOrigin::parse(server)?;
         let _guard = self.gate.lock().await;
         if self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(account.as_str()))
         {
@@ -689,17 +729,16 @@ impl NativeManager {
         client
             .redeem_host_activation(&saved, self.installation_id, activation.ticket)
             .await?;
-        self.save_settings(Some(Settings {
+        let settings = Settings {
             version: 1,
             server: origin,
             account: Some(account),
             addresses,
-        }))
-        .await?;
+        };
         self.store.mark_enrolled(&saved).await?;
         self.stop_owner().await?;
-        *self.binding.write().unwrap() = Some(saved.binding().clone());
-        self.start_owner().await;
+        self.persist_settings(Some(&settings)).await?;
+        self.start_owner(Some((settings, saved.binding().clone())));
         Ok(())
     }
     pub async fn enroll(
@@ -715,22 +754,25 @@ impl NativeManager {
         }
         let _guard = self.gate.lock().await;
         if self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .is_some_and(|s| s.server != origin || s.account.is_some())
         {
             return Err(Error::Denied);
         }
         self.stop_owner().await?;
-        self.save_settings(Some(Settings {
+        let settings = Settings {
             version: 1,
             server: origin.clone(),
             account: None,
             addresses,
-        }))
-        .await?;
+        };
+        self.persist_settings(Some(&settings)).await?;
+        // A failed enrollment still needs the origin to retry its pending credential.
+        self.state.write().unwrap().settings = Some(settings);
         let client = EnrollmentClient::new(origin.clone(), self.identity)?;
         let binding = if self.store.load(&origin).await?.is_some() {
             client.retry_enrollment(&self.store, code).await?
@@ -739,33 +781,42 @@ impl NativeManager {
                 .enroll_new(&self.store, self.installation_id, code)
                 .await?
         };
-        *self.binding.write().unwrap() = Some(binding);
-        self.start_owner().await;
+        self.state.write().unwrap().binding = Some(binding);
+        self.start_owner(None);
         Ok(())
     }
     pub async fn resume(self: &Arc<Self>) -> Result<()> {
         let _guard = self.gate.lock().await;
         self.stop_owner().await?;
         if self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .and_then(|settings| settings.account.as_deref())
             .is_some_and(|label| !valid_email(label))
         {
-            *self.phase.write().unwrap() = ACCOUNT_EMAIL_REQUIRED.into();
+            self.state.write().unwrap().phase = Phase::AccountEmailRequired;
         } else if self.configured() {
-            self.start_owner().await;
+            self.start_owner(None);
         }
         Ok(())
     }
     pub async fn set_addresses(&self, addresses: Vec<HostAddress>) -> Result<()> {
         protocol::validate_addresses(&addresses).map_err(|_| Error::Invalid)?;
         let _guard = self.gate.lock().await;
-        let mut s = self.settings.read().unwrap().clone().ok_or(Error::Denied)?;
-        s.addresses = addresses;
-        self.save_settings(Some(s)).await
+        let mut settings = self
+            .state
+            .read()
+            .unwrap()
+            .settings
+            .clone()
+            .ok_or(Error::Denied)?;
+        settings.addresses = addresses;
+        self.persist_settings(Some(&settings)).await?;
+        self.state.write().unwrap().settings = Some(settings);
+        Ok(())
     }
     pub async fn sharing(&self) -> Result<Vec<String>> {
         let (client, saved) = self.sharing_binding().await?;
@@ -788,9 +839,10 @@ impl NativeManager {
             return Err(Error::Denied);
         }
         let origin = self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .map(|settings| settings.server.clone())
             .ok_or(Error::Denied)?;
@@ -801,12 +853,12 @@ impl NativeManager {
     }
 
     fn check_sharing_binding(&self, saved: &SavedBinding) -> Result<()> {
-        let settings = self.settings.read().unwrap();
-        let binding = self.binding.read().unwrap();
-        if settings
+        let state = self.state.read().unwrap();
+        if state
+            .settings
             .as_ref()
             .is_some_and(|settings| &settings.server == saved.server())
-            && binding.as_ref() == Some(saved.binding())
+            && state.binding.as_ref() == Some(saved.binding())
         {
             Ok(())
         } else {
@@ -815,83 +867,87 @@ impl NativeManager {
     }
 
     pub async fn unbind(&self) -> Result<()> {
-        let _guard = self.gate.lock().await;
-        self.stop_owner().await?;
-        let Some(origin) = self
-            .settings
-            .read()
-            .unwrap()
-            .as_ref()
-            .map(|s| s.server.clone())
-        else {
-            return Ok(());
-        };
-        if let Some(saved) = self.store.load(&origin).await? {
-            EnrollmentClient::new(origin.clone(), self.identity)?
-                .unbind(&saved)
-                .await?;
-            self.store.forget(&origin).await?;
-        }
-        self.save_settings(None).await?;
-        *self.binding.write().unwrap() = None;
-        *self.phase.write().unwrap() = "unbound".into();
-        Ok(())
+        self.clear_binding(true).await
     }
+
     pub async fn forget_local_binding(&self) -> Result<()> {
+        self.clear_binding(false).await
+    }
+
+    async fn clear_binding(&self, revoke_on_server: bool) -> Result<()> {
         let _guard = self.gate.lock().await;
         self.stop_owner().await?;
         let origin = self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .map(|settings| settings.server.clone());
         if let Some(origin) = origin {
+            if revoke_on_server && let Some(saved) = self.store.load(&origin).await? {
+                EnrollmentClient::new(origin.clone(), self.identity)?
+                    .unbind(&saved)
+                    .await?;
+            }
             self.store.forget(&origin).await?;
+        } else if revoke_on_server {
+            return Ok(());
         }
-        self.save_settings(None).await?;
-        *self.binding.write().unwrap() = None;
-        *self.phase.write().unwrap() = "unbound".into();
+        self.persist_settings(None).await?;
+        let mut state = self.state.write().unwrap();
+        state.settings = None;
+        state.binding = None;
+        state.phase = Phase::Unbound;
         Ok(())
     }
-    async fn start_owner(self: &Arc<Self>) {
-        *self.phase.write().unwrap() = "connecting".into();
+
+    fn start_owner(self: &Arc<Self>, binding: Option<(Settings, Binding)>) {
+        let mut state = self.state.write().unwrap();
+        if let Some((settings, binding)) = binding {
+            state.settings = Some(settings);
+            state.binding = Some(binding);
+        }
+        state.phase = Phase::Connecting;
         let (shutdown, receiver) = watch::channel(false);
         let this = self.clone();
         let task = tokio::spawn(async move {
             this.run_owner(receiver).await;
         });
-        *self.owner.lock().await = Some(Owner { shutdown, task });
+        state.owner = Some(Owner { shutdown, task });
     }
+
     async fn run_owner(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let result = self.run(&mut shutdown).await;
-        *self.access.write().unwrap() = None;
-        *self.phase.write().unwrap() = match result {
-            Ok(()) => "offline",
-            Err(Error::Enrollment(EnrollmentError::Unauthorized)) => "revoked",
-            Err(_) => "error",
-        }
-        .into();
+        let mut state = self.state.write().unwrap();
+        let phase = if *shutdown.borrow() {
+            Phase::Offline
+        } else {
+            match result {
+                Ok(()) => Phase::Offline,
+                Err(Error::Enrollment(EnrollmentError::Unauthorized)) => Phase::Revoked,
+                Err(_) => Phase::Error,
+            }
+        };
+        state.disconnect(phase);
     }
     async fn run(self: &Arc<Self>, shutdown: &mut watch::Receiver<bool>) -> Result<()> {
         let origin = self
-            .settings
+            .state
             .read()
             .unwrap()
+            .settings
             .as_ref()
             .map(|s| s.server.clone())
             .ok_or(Error::Denied)?;
         let client = EnrollmentClient::new(origin, self.identity)?;
-        let (saved, compact) = loop {
+        let (saved, binding, compact) = loop {
             let recovered = tokio::select! {
                 _=shutdown.changed()=>return Ok(()),
                 value=client.recover_with_policy_mode(&self.store)=>value
             };
             match recovered {
-                Ok((saved, binding, compact)) => {
-                    *self.binding.write().unwrap() = Some(binding);
-                    break (saved, compact);
-                }
+                Ok(value) => break value,
                 Err(EnrollmentError::Unavailable) => {}
                 Err(e) => return Err(e.into()),
             }
@@ -903,8 +959,14 @@ impl NativeManager {
         } else {
             connection
         };
-        let access = connection.access_policy();
-        *self.access.write().unwrap() = Some(access);
+        {
+            let mut state = self.state.write().unwrap();
+            if *shutdown.borrow() {
+                return Ok(());
+            }
+            state.binding = Some(binding);
+            state.access = Some(connection.access_policy());
+        }
         let root = self.root.clone();
         let binding = saved.binding().clone();
         let journal = tokio::task::spawn_blocking(move || FileJournal::open(&root, &binding))
@@ -924,9 +986,10 @@ impl NativeManager {
             loop {
                 tick.tick().await;
                 let configured = self
-                    .settings
+                    .state
                     .read()
                     .unwrap()
+                    .settings
                     .as_ref()
                     .map(|s| s.addresses.clone())
                     .unwrap_or_default();
@@ -1073,7 +1136,7 @@ mod tests {
         .unwrap();
         manager.store.create(&saved).await.unwrap();
         manager
-            .save_settings(Some(Settings {
+            .persist_settings(Some(&Settings {
                 version: 1,
                 server: origin.clone(),
                 account: None,
@@ -1116,8 +1179,16 @@ mod tests {
             "ManagementRequest(<redacted>)"
         );
         manager.resume().await.unwrap();
+        let (pending, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("identity check must start")
+            .unwrap();
         assert_eq!(manager.status().phase, "connecting");
-        manager.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), manager.shutdown())
+            .await
+            .expect("shutdown must cancel a pending identity check")
+            .unwrap();
+        drop(pending);
         assert_eq!(manager.status().phase, "offline");
         drop(manager);
         root.write("active.json", b"corrupt", false).unwrap();
@@ -1125,36 +1196,22 @@ mod tests {
     }
 
     #[test]
-    fn management_boundary_requires_account_sign_in() {
-        assert!(
-            serde_json::from_value::<Request>(serde_json::json!({
+    fn management_ipc_rejects_requests_outside_its_account_and_session_scope() {
+        for request in [
+            serde_json::json!({
                 "type": "enroll",
                 "server": "https://manager.example",
                 "authorization_code": "a".repeat(36),
                 "addresses": [],
-            }))
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn management_boundary_requires_session_permit() {
-        for request in [
+            }),
             serde_json::json!({"type": "check"}),
             serde_json::json!({"type": "check", "permit": null}),
+            serde_json::json!({
+                "type": "virtual_displays", "operation": "configure", "configuration": null
+            }),
         ] {
             assert!(serde_json::from_value::<Request>(request).is_err());
         }
-    }
-
-    #[test]
-    fn management_boundary_rejects_platform_display_commands() {
-        assert!(
-            serde_json::from_value::<Request>(serde_json::json!({
-                "type": "virtual_displays", "operation": "configure", "configuration": null
-            }))
-            .is_err()
-        );
     }
 
     #[tokio::test]
@@ -1178,7 +1235,7 @@ mod tests {
         .unwrap();
         manager.store.create(&saved).await.unwrap();
         manager
-            .save_settings(Some(Settings {
+            .persist_settings(Some(&Settings {
                 version: 1,
                 server: origin.clone(),
                 account: Some(label.into()),
@@ -1194,7 +1251,6 @@ mod tests {
         assert_eq!(status.account.as_deref(), Some(label));
         assert_eq!(status.phase, ACCOUNT_EMAIL_REQUIRED);
         assert!(status.configured && status.peers.is_empty());
-        assert!(manager.owner.lock().await.is_none());
         let retained = manager.store.load(&origin).await.unwrap().unwrap();
         assert_eq!(retained.binding(), &binding);
         assert_eq!(retained.credential(), saved.credential());
@@ -1247,12 +1303,9 @@ mod tests {
             )
             .unwrap();
             manager.store.create(&saved).await.unwrap();
-            if origin == &current {
-                *manager.binding.write().unwrap() = Some(saved.binding().clone());
-            }
         }
         manager
-            .save_settings(Some(Settings {
+            .persist_settings(Some(&Settings {
                 version: 1,
                 server: current.clone(),
                 account: None,
@@ -1260,6 +1313,9 @@ mod tests {
             }))
             .await
             .unwrap();
+        drop(manager);
+        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        assert!(manager.configured());
         tokio::time::timeout(Duration::from_secs(5), manager.forget_local_binding())
             .await
             .unwrap()
@@ -1290,5 +1346,74 @@ mod tests {
                 .binding(),
             retained.binding()
         );
+    }
+    #[tokio::test]
+    async fn failed_remote_sign_out_preserves_credentials_for_a_retry() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
+        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let saved = SavedBinding::restore(
+            origin.clone(),
+            Binding {
+                manager_id: uuid::Uuid::new_v4(),
+                device_id: uuid::Uuid::new_v4(),
+                installation_id: manager.installation_id,
+            },
+            Zeroizing::new("a".repeat(64)),
+        )
+        .unwrap();
+        manager.store.create(&saved).await.unwrap();
+        let account = "owner@example.test";
+        manager
+            .persist_settings(Some(&Settings {
+                version: 1,
+                server: origin.clone(),
+                account: Some(account.into()),
+                addresses: Vec::new(),
+            }))
+            .await
+            .unwrap();
+        drop(manager);
+
+        let server = tokio::spawn(async move {
+            let (client, _) = listener.accept().await.unwrap();
+            let mut client = BufReader::new(client);
+            let mut request = String::new();
+            client.read_line(&mut request).await.unwrap();
+            assert!(request.starts_with(&format!("POST {} ", protocol::UNBIND_PATH)));
+            client
+                .get_mut()
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        assert!(matches!(
+            manager.unbind().await,
+            Err(Error::Enrollment(EnrollmentError::Rejected))
+        ));
+        server.await.unwrap();
+
+        assert_eq!(manager.status().account.as_deref(), Some(account));
+        assert_eq!(
+            manager
+                .store
+                .load(&origin)
+                .await
+                .unwrap()
+                .unwrap()
+                .binding(),
+            saved.binding()
+        );
+        manager.forget_local_binding().await.unwrap();
+        drop(manager);
+        let reopened = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
+        assert!(!reopened.configured());
+        assert!(reopened.store.load(&origin).await.unwrap().is_none());
     }
 }

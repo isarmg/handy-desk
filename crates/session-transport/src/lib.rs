@@ -4,6 +4,7 @@ mod client;
 mod delta_repair;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod host;
+mod reliable;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod send_timer;
 #[cfg(debug_assertions)]
@@ -16,6 +17,9 @@ use crate::delta_repair::DeltaRepairs;
 use crate::host as udp_host;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::host::{HostSession, PathStatus};
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+use crate::reliable::RELIABLE_BYTES;
+use crate::reliable::{ReceivedPacket, ReliableTcp, ReliableWriter};
 #[cfg(debug_assertions)]
 use crate::video_receive_metrics::VideoReceiveMetrics;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -37,10 +41,9 @@ use hbb_common::{
     config::CONNECT_TIMEOUT,
     protobuf::Message as _,
     sodiumoxide::randombytes,
-    tcp::{FramedStreamReader, FramedStreamWriter},
     tokio::{
         self,
-        sync::{mpsc, oneshot, watch, Notify},
+        sync::{mpsc, watch},
         task::JoinHandle,
         time::{interval, timeout, MissedTickBehavior},
     },
@@ -70,8 +73,6 @@ const VIDEO_REORDER_FRAMES: usize = 16;
 const VIDEO_DELTA_REPAIR_AGE: Duration = Duration::from_millis(60);
 const CONTROL_LIMIT: usize = 128 * 1024;
 const MAX_STREAMS: usize = 65;
-const RELIABLE_BYTES: usize = 64 * 1024 * 1024;
-const INTERNAL_BYTES: usize = 1024 * 1024;
 const MAX_BITRATE_BPS: u64 = 1_000_000_000;
 type StreamKey = (MediaKind, u32);
 type MediaIdentity = (MediaKind, u32, bool, Option<u8>);
@@ -93,18 +94,6 @@ fn fail(sender: &watch::Sender<Option<String>>, error: String) {
             true
         }
     });
-}
-fn reserve(counter: &AtomicUsize, amount: usize, limit: usize) -> bool {
-    let mut used = counter.load(Ordering::Acquire);
-    loop {
-        let Some(next) = used.checked_add(amount).filter(|next| *next <= limit) else {
-            return false;
-        };
-        match counter.compare_exchange_weak(used, next, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => return true,
-            Err(current) => used = current,
-        }
-    }
 }
 
 pub struct Handshake {
@@ -155,7 +144,7 @@ impl SessionTransport {
     pub async fn send_terminal(&mut self, message: &Message) -> ResultType<()> {
         match self {
             Self::Handshake(stream) => stream.send(message).await,
-            Self::Hybrid(stream) => stream.reliable_send(message, true).await,
+            Self::Hybrid(stream) => stream.reliable_send(message).await,
             Self::Closed => bail!("Session transport is closed"),
         }
     }
@@ -185,9 +174,7 @@ impl SessionTransport {
     pub fn set_send_timeout(&mut self, ms: u64) {
         match self {
             Self::Handshake(stream) => stream.set_send_timeout(ms),
-            Self::Hybrid(stream) => {
-                stream.send_timeout.store(ms, Ordering::Release);
-            }
+            Self::Hybrid(stream) => stream.writer.set_send_timeout(ms),
             Self::Closed => {}
         }
     }
@@ -294,7 +281,7 @@ impl SessionTransport {
             Self::Handshake(stream) => stream.send_bytes(bytes).await,
             Self::Hybrid(stream) => {
                 stream.check()?;
-                stream.writer.push(bytes.to_vec(), false, false, true, None)
+                stream.writer.enqueue_sealed(bytes)
             }
             Self::Closed => bail!("Session transport is closed"),
         }
@@ -341,174 +328,6 @@ enum Command {
     Nack(KeyframeNack),
     Complete(KeyframeComplete),
     Limit(u64),
-}
-struct WritePacket {
-    bytes: Vec<u8>,
-    completion: Option<oneshot::Sender<Result<(), String>>>,
-    priority: bool,
-    internal: bool,
-    sealed: bool,
-    charged: bool,
-}
-#[derive(Default)]
-struct CoalescedNotices {
-    slots: Mutex<BTreeMap<StreamKey, (FrameMetadata, Vec<u8>)>>,
-    available: Notify,
-}
-#[derive(Default)]
-struct WriteBudget {
-    normal: AtomicUsize,
-    internal: AtomicUsize,
-    bytes: AtomicUsize,
-    control_bytes: AtomicUsize,
-}
-impl WriteBudget {
-    fn release(&self, bytes: usize, internal: bool) {
-        let (count, total) = if internal {
-            (&self.internal, &self.control_bytes)
-        } else {
-            (&self.normal, &self.bytes)
-        };
-        count.fetch_sub(1, Ordering::AcqRel);
-        total.fetch_sub(bytes, Ordering::AcqRel);
-    }
-}
-struct ReceivedPacket {
-    bytes: BytesMut,
-    charged: usize,
-    budget: Arc<AtomicUsize>,
-}
-impl Drop for ReceivedPacket {
-    fn drop(&mut self) {
-        self.budget.fetch_sub(self.charged, Ordering::AcqRel);
-    }
-}
-impl ReceivedPacket {
-    fn into_bytes(mut self) -> BytesMut {
-        std::mem::take(&mut self.bytes)
-    }
-}
-#[derive(Clone)]
-struct ReliableWriter {
-    sender: mpsc::Sender<WritePacket>,
-    priority: Arc<AtomicUsize>,
-    budget: Arc<WriteBudget>,
-    notices: Arc<CoalescedNotices>,
-}
-impl ReliableWriter {
-    fn enqueue(
-        &self,
-        bytes: Vec<u8>,
-        priority: bool,
-        completion: Option<oneshot::Sender<Result<(), String>>>,
-    ) -> ResultType<()> {
-        self.push(bytes, priority, false, false, completion)
-    }
-    fn push(
-        &self,
-        bytes: Vec<u8>,
-        priority: bool,
-        internal: bool,
-        sealed: bool,
-        completion: Option<oneshot::Sender<Result<(), String>>>,
-    ) -> ResultType<()> {
-        let (count, total, count_limit, byte_limit) = if internal {
-            (
-                &self.budget.internal,
-                &self.budget.control_bytes,
-                8,
-                INTERNAL_BYTES,
-            )
-        } else {
-            (
-                &self.budget.normal,
-                &self.budget.bytes,
-                CONTROL_QUEUE,
-                RELIABLE_BYTES,
-            )
-        };
-        let size = bytes.len();
-        if !reserve(count, 1, count_limit) {
-            bail!("TCP reliable queue is full");
-        }
-        if !reserve(total, size, byte_limit) {
-            count.fetch_sub(1, Ordering::AcqRel);
-            bail!("TCP reliable queue byte budget exhausted");
-        }
-        if priority {
-            self.priority.fetch_add(1, Ordering::AcqRel);
-        }
-        if let Err(error) = self.sender.try_send(WritePacket {
-            bytes,
-            completion,
-            priority,
-            internal,
-            sealed,
-            charged: true,
-        }) {
-            if priority {
-                self.priority.fetch_sub(1, Ordering::AcqRel);
-            }
-            self.budget.release(size, internal);
-            bail!("UDP session reliable writer unavailable: {error}");
-        }
-        Ok(())
-    }
-    fn control(
-        &self,
-        sid: SessionId,
-        union: udp_media_control::Union,
-        priority: bool,
-    ) -> ResultType<()> {
-        let control = UdpMediaControl {
-            session_id: sid.0.to_vec().into(),
-            union: Some(union),
-            ..Default::default()
-        };
-        let mut misc = Misc::new();
-        misc.set_udp_media(control);
-        let mut message = Message::new();
-        message.set_misc(misc);
-        let bytes = message.write_to_bytes()?;
-        if bytes.len() > CONTROL_LIMIT {
-            bail!("UDP media internal control exceeds its limit");
-        }
-        self.push(bytes, priority, true, false, None)
-    }
-    fn notice(&self, sid: SessionId, notice: FrameNotice) -> ResultType<()> {
-        let metadata = match notice {
-            FrameNotice::Sent(frame) => frame.metadata,
-            FrameNotice::Abandoned(metadata) => metadata,
-        };
-        if metadata.kind == MediaKind::Audio {
-            return Ok(());
-        }
-        let bytes = serde_json::to_vec(&notice)?;
-        if metadata.keyframe {
-            return self.control(sid, udp_media_control::Union::Notice(bytes.into()), false);
-        }
-        let mut misc = Misc::new();
-        misc.set_udp_media(UdpMediaControl {
-            session_id: sid.0.to_vec().into(),
-            union: Some(udp_media_control::Union::Notice(bytes.into())),
-            ..Default::default()
-        });
-        let mut message = Message::new();
-        message.set_misc(misc);
-        let key = (metadata.kind, metadata.display_id);
-        let mut slots = self.notices.slots.lock().unwrap();
-        if !slots.contains_key(&key) && slots.len() >= MAX_STREAMS {
-            bail!("Too many UDP notice streams");
-        }
-        if slots.get(&key).is_none_or(|(previous, _)| {
-            (previous.epoch, previous.frame_id) <= (metadata.epoch, metadata.frame_id)
-        }) {
-            slots.insert(key, (metadata, message.write_to_bytes()?));
-        }
-        drop(slots);
-        self.notices.available.notify_one();
-        Ok(())
-    }
 }
 struct SendStream {
     epoch: u64,
@@ -692,7 +511,6 @@ impl Outbound {
         self.writer.control(
             self.session_id,
             udp_media_control::Union::Epoch(serde_json::to_vec(&epoch)?.into()),
-            true,
         )?;
         if kind == MediaKind::Video {
             self.outgoing.discard_before_epoch(display, epoch.epoch);
@@ -808,7 +626,6 @@ pub struct HybridTransport {
     failure_sender: watch::Sender<Option<String>>,
     limits: watch::Sender<Option<usize>>,
     receive_limit: Arc<AtomicUsize>,
-    send_timeout: Arc<AtomicU64>,
     bitrate_budget: Arc<AtomicU64>,
     tasks: Vec<JoinHandle<()>>,
     outbound: MediaSender,
@@ -835,34 +652,19 @@ impl HybridTransport {
         if !stream.is_secured() {
             bail!("UDP media requires an encrypted TCP session");
         }
-        let send_timeout = Arc::new(AtomicU64::new(stream.3));
         let receive_limit = Arc::new(AtomicUsize::new(media::MAX_VIDEO_FRAME));
         let ready = Arc::new(AtomicBool::new(false));
-        let (write, writes) = mpsc::channel(CONTROL_QUEUE + 8);
-        let writer = ReliableWriter {
-            sender: write,
-            priority: Arc::new(AtomicUsize::new(0)),
-            budget: Arc::new(WriteBudget::default()),
-            notices: Arc::new(CoalescedNotices::default()),
-        };
-        let (incoming, reliable) = mpsc::channel(CONTROL_QUEUE);
         let (completed, media) = mpsc::channel(MEDIA_QUEUE + 4);
         let frames = Arc::new(video_send_queue::VideoSendQueue::default());
         let (audio, audio_rx) = mpsc::channel(16);
         let (commands, command_rx) = mpsc::channel(CONTROL_QUEUE);
         let (failed, failure) = watch::channel(None);
-        let (limits, limit_rx) = watch::channel(None);
-        let (reader, tcp_writer) = stream.into_split();
-        let tasks = vec![
-            tokio::spawn(tcp_write(
-                tcp_writer,
-                writes,
-                writer.clone(),
-                send_timeout.clone(),
-                failed.clone(),
-            )),
-            tokio::spawn(tcp_read(reader, incoming, limit_rx, failed.clone())),
-        ];
+        let ReliableTcp {
+            writer,
+            incoming: reliable,
+            limits,
+            tasks,
+        } = ReliableTcp::start(stream, failed.clone());
         Ok((
             Self {
                 outbound: MediaSender {
@@ -890,9 +692,8 @@ impl HybridTransport {
                 failure_sender: failed.clone(),
                 limits,
                 receive_limit,
-                send_timeout,
                 bitrate_budget: Arc::new(AtomicU64::new(0)),
-                tasks,
+                tasks: tasks.into(),
                 receiving: BTreeMap::new(),
                 video_recovery: Arc::new(Mutex::new(media::VideoRecovery::default())),
             },
@@ -941,31 +742,12 @@ impl HybridTransport {
         }
         Ok(())
     }
-    async fn reliable_send(&self, message: &Message, priority: bool) -> ResultType<()> {
-        if !priority {
-            self.check()?;
-            return self.writer.enqueue(message.write_to_bytes()?, false, None);
-        }
-        let (completed, written) = oneshot::channel();
-        self.writer
-            .enqueue(message.write_to_bytes()?, priority, Some(completed))?;
-        let deadline = self.send_timeout.load(Ordering::Acquire);
-        timeout(
-            Duration::from_millis(if deadline == 0 {
-                CONNECT_TIMEOUT
-            } else {
-                deadline
-            }),
-            written,
-        )
-        .await
-        .context("TCP control write timed out")?
-        .context("TCP control writer stopped")?
-        .map_err(hbb_common::anyhow::Error::msg)
+    async fn reliable_send(&self, message: &Message) -> ResultType<()> {
+        self.writer.send_confirmed(message.write_to_bytes()?).await
     }
     async fn send(&mut self, message: &Message) -> ResultType<()> {
         if terminal(message) {
-            return self.reliable_send(message, true).await;
+            return self.reliable_send(message).await;
         }
         self.check()?;
         if !self.host {
@@ -981,7 +763,8 @@ impl HybridTransport {
         if handled {
             Ok(())
         } else {
-            self.reliable_send(message, false).await
+            self.check()?;
+            self.writer.enqueue(message.write_to_bytes()?)
         }
     }
     fn control(
@@ -1002,8 +785,7 @@ impl HybridTransport {
                     misc.set_refresh_video(true);
                     let mut message = Message::new();
                     message.set_misc(misc);
-                    self.writer
-                        .enqueue(message.write_to_bytes()?, false, None)?;
+                    self.writer.enqueue(message.write_to_bytes()?)?;
                 }
             }
             udp_media_control::Union::Epoch(bytes) => {
@@ -1072,7 +854,6 @@ impl HybridTransport {
                     self.writer.control(
                         self.session_id,
                         udp_media_control::Union::Epoch(serde_json::to_vec(&ack)?.into()),
-                        true,
                     )?;
                     return Ok(epoch.format.map(|bytes| bytes.as_slice().into()));
                 }
@@ -1361,80 +1142,6 @@ impl HybridTransport {
             request_refresh(&self.writer, metadata.display_id)?;
         }
         Ok(())
-    }
-}
-
-async fn tcp_write(
-    mut writer: FramedStreamWriter,
-    mut packets: mpsc::Receiver<WritePacket>,
-    queue: ReliableWriter,
-    send_timeout: Arc<AtomicU64>,
-    failed: watch::Sender<Option<String>>,
-) {
-    loop {
-        let packet = tokio::select! {
-            biased;
-            packet = packets.recv() => match packet { Some(packet) => packet, None => return },
-            _ = queue.notices.available.notified() => {
-                let mut slots = queue.notices.slots.lock().unwrap();
-                let Some((_, (_, bytes))) = slots.pop_first() else { continue; };
-                if !slots.is_empty() { queue.notices.available.notify_one(); }
-                WritePacket { bytes, completion: None, priority: false, internal: false, sealed: false, charged: false }
-            }
-        };
-        writer.set_send_timeout(send_timeout.load(Ordering::Acquire));
-        let size = packet.bytes.len();
-        let result = if packet.sealed {
-            writer.send_bytes(packet.bytes.into()).await
-        } else {
-            writer.send_raw(packet.bytes).await
-        }
-        .map_err(|error| format!("TCP writer failed: {error:#}"));
-        if packet.charged {
-            queue.budget.release(size, packet.internal);
-        }
-        if packet.priority {
-            queue.priority.fetch_sub(1, Ordering::AcqRel);
-        }
-        if let Some(completed) = packet.completion {
-            let _ = completed.send(result.clone());
-        }
-        if let Err(error) = result {
-            fail(&failed, error);
-            return;
-        }
-    }
-}
-async fn tcp_read(
-    mut reader: FramedStreamReader,
-    incoming: mpsc::Sender<ReceivedPacket>,
-    mut limits: watch::Receiver<Option<usize>>,
-    failed: watch::Sender<Option<String>>,
-) {
-    let budget = Arc::new(AtomicUsize::new(0));
-    reader.set_max_packet_length(RELIABLE_BYTES);
-    loop {
-        tokio::select! {
-            changed = limits.changed() => {
-                if changed.is_err() { return; }
-                if let Some(limit) = *limits.borrow_and_update() { reader.set_max_packet_length(limit.min(RELIABLE_BYTES)); }
-            }
-            bytes = reader.next() => match bytes {
-                Some(Ok(bytes)) => {
-                    let charged = bytes.len();
-                    if !reserve(&budget, charged, RELIABLE_BYTES) {
-                        fail(&failed, "TCP receive queue byte budget exhausted".into()); return;
-                    }
-                    match timeout(Duration::from_secs(1), incoming.send(ReceivedPacket { bytes, charged, budget: budget.clone() })).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(_)) => return,
-                        Err(_) => { fail(&failed, "TCP receive queue admission timed out".into()); return; }
-                    }
-                }
-                Some(Err(error)) => { fail(&failed, format!("TCP reader failed: {error}")); return; }
-                None => { fail(&failed, "TCP peer closed".into()); return; }
-            }
-        }
     }
 }
 
@@ -2205,11 +1912,10 @@ mod tests {
                     _ = finish.recv() => {
                         let SessionTransport::Hybrid(transport) = host else { unreachable!() };
                         let failure = transport.failure.borrow().clone();
-                        let pending_bytes = transport.writer.budget.bytes.load(Ordering::Acquire);
-                        eprintln!("actual bounded duplex stall capacity=8192 pending_bytes={pending_bytes} failure={failure:?}");
                         assert!(failure.is_none(), "Reliable/UDP worker failed before pending check: {failure:?}");
-                        assert!(pending_bytes >= RELIABLE_BYTES / 2,
-                            "the large encrypted duplex write must still be pending, pending_bytes={pending_bytes}");
+                        let closing = close();
+                        assert!(timeout(Duration::from_millis(30), transport.reliable_send(&closing)).await.is_err(),
+                            "terminal TCP control must wait behind the blocked bulk write");
                         return;
                     }
                     bytes = host.next() => { bytes.unwrap().unwrap(); }
@@ -2357,56 +2063,6 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-    }
-    #[test]
-    fn coalesced_notice_keeps_a_newer_unsent_frame_watermark() {
-        let (sender, _receiver) = mpsc::channel(CONTROL_QUEUE + 8);
-        let writer = ReliableWriter {
-            sender,
-            priority: Arc::new(AtomicUsize::new(0)),
-            budget: Arc::new(WriteBudget::default()),
-            notices: Arc::new(CoalescedNotices::default()),
-        };
-        let metadata = FrameMetadata {
-            kind: MediaKind::Video,
-            display_id: 0,
-            epoch: 1,
-            frame_id: 3,
-            keyframe: false,
-        };
-        writer
-            .notice(SessionId([1; 16]), FrameNotice::Abandoned(metadata))
-            .unwrap();
-        for frame_id in [1, 2] {
-            writer
-                .notice(
-                    SessionId([1; 16]),
-                    FrameNotice::Sent(media::FrameDescriptor {
-                        metadata: FrameMetadata {
-                            frame_id,
-                            ..metadata
-                        },
-                        total_size: 100,
-                        fragment_count: 1,
-                    }),
-                )
-                .unwrap();
-        }
-        let (_, (_, bytes)) = writer.notices.slots.lock().unwrap().pop_first().unwrap();
-        let message = Message::parse_from_bytes(&bytes).unwrap();
-        let Some(message::Union::Misc(misc)) = message.union else {
-            panic!("expected media control");
-        };
-        let Some(misc::Union::UdpMedia(control)) = misc.union else {
-            panic!("expected media control");
-        };
-        let Some(udp_media_control::Union::Notice(bytes)) = control.union else {
-            panic!("expected frame notice");
-        };
-        assert_eq!(
-            bounded_json::<FrameNotice>(&bytes).unwrap(),
-            FrameNotice::Abandoned(metadata)
-        );
     }
     #[tokio::test]
     async fn tcp_eof_or_revoke_unregisters_udp_before_transport_drop() {
@@ -2811,7 +2467,7 @@ fn request_refresh(writer: &ReliableWriter, display: u32) -> ResultType<()> {
     misc.set_refresh_video_display(display.try_into().context("Invalid UDP display")?);
     let mut message = Message::new();
     message.set_misc(misc);
-    writer.enqueue(message.write_to_bytes()?, false, None)
+    writer.enqueue(message.write_to_bytes()?)
 }
 async fn recovery(
     writer: &ReliableWriter,
@@ -2836,7 +2492,6 @@ async fn recovery(
                 writer.control(
                     sid,
                     udp_media_control::Union::Nack(serde_json::to_vec(&nack)?.into()),
-                    false,
                 )?;
                 #[cfg(debug_assertions)]
                 {
@@ -2846,7 +2501,6 @@ async fn recovery(
             Recovery::KeyframeComplete(complete) => writer.control(
                 sid,
                 udp_media_control::Union::Complete(serde_json::to_vec(&complete)?.into()),
-                false,
             )?,
         }
     }
@@ -3469,7 +3123,7 @@ async fn host_media(
                     let status = *path.borrow_and_update();
                     match status {
                         PathStatus::Ready(_) => {
-                            if !ready.swap(true, Ordering::AcqRel) { writer.control(sid, udp_media_control::Union::Ready(true), true)?; }
+                            if !ready.swap(true, Ordering::AcqRel) { writer.control(sid, udp_media_control::Union::Ready(true))?; }
                         }
                         PathStatus::Closed => bail!("UDP host path closed"),
                         PathStatus::Pending => {}

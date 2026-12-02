@@ -6,7 +6,7 @@ use crate::{
     model::{DeviceView, validate_instance_name},
 };
 use device_management_protocol::{
-    AUTHORIZATION_CODE_LENGTH, Backend, Binding, Capabilities, DiagnosticSnapshot,
+    AUTHORIZATION_CODE_LENGTH, Backend, Binding, Capabilities, DiagnosticSnapshot, InstanceRole,
     is_valid_authorization_code,
 };
 use rand::TryRng;
@@ -22,13 +22,25 @@ pub use crate::database_schema::{initialize_empty, open_or_initialize};
 
 type PairingStateRow = (Option<Vec<u8>>, Option<String>, Option<i64>);
 
+// Rebinding and unbinding both retire every observation tied to the old session.
+macro_rules! reset_session_state_sql {
+    ($identity_assignments:literal, $predicate:literal) => {
+        concat!(
+            "UPDATE devices SET ", $identity_assignments,
+            ",session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,",
+            "diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? ",
+            $predicate,
+        )
+    };
+}
+pub(crate) use reset_session_state_sql;
+
 #[derive(Clone, sqlx::FromRow)]
 pub struct Device {
     pub device_id: String,
     pub name: String,
     pub role: String,
     pub backend: String,
-    pub(crate) desktop_controller_id: Option<String>,
     pub installation_id: Option<String>,
     pub credential_hash: Option<Vec<u8>>,
     pub enrollment_hash: Option<Vec<u8>>,
@@ -48,13 +60,7 @@ pub struct Device {
 }
 impl Device {
     pub fn backend(&self) -> AppResult<Backend> {
-        match self.backend.as_str() {
-            "rustdesk" => Ok(Backend::Rustdesk),
-            "one_kvm" => Ok(Backend::OneKvm),
-            _ => Err(AppError::Internal(anyhow::anyhow!(
-                "invalid stored instance backend"
-            ))),
-        }
+        stored_backend(&self.backend)
     }
     pub(crate) fn is_online(&self, now: i64) -> bool {
         session_is_online(
@@ -63,17 +69,6 @@ impl Device {
             self.last_seen_at_micros,
             now,
         )
-    }
-    pub(crate) fn endpoint_binding(&self, manager_id: Uuid) -> AppResult<Binding> {
-        let installation = self
-            .installation_id
-            .as_deref()
-            .ok_or_else(|| AppError::Conflict("设备尚未注册".into()))?;
-        Ok(Binding {
-            manager_id,
-            device_id: Uuid::parse_str(&self.device_id).map_err(anyhow::Error::from)?,
-            installation_id: Uuid::parse_str(installation).map_err(anyhow::Error::from)?,
-        })
     }
     pub fn view(&self, now: i64) -> AppResult<DeviceView> {
         let backend = self.backend()?;
@@ -304,13 +299,11 @@ pub(crate) async fn rotate_authorization_affected(
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let affected = policy_consumers(&mut tx, id, collect).await?;
-    let changed = sqlx::query(
-        "UPDATE devices SET enrollment_hash=?,authorization_code_enc=?,installation_id=NULL,\
-        credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,\
-         capabilities_json=NULL,diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? \
-         WHERE device_id=? AND revoked_at_micros IS NULL \
-         AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
-    )
+    let changed = sqlx::query(reset_session_state_sql!(
+        "enrollment_hash=?,authorization_code_enc=?,installation_id=NULL,credential_hash=NULL",
+        "WHERE device_id=? AND revoked_at_micros IS NULL \
+         AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)"
+    ))
     .bind(token_hash(authorization_code).as_slice())
     .bind(encrypted)
     .bind(now)
@@ -340,7 +333,7 @@ async fn retire_operations_for_invalidation(
     // Credential invalidation fences delivery in the same write transaction that clears the
     // old credential. Pending work did not run; running work needs review.
     let (start, end) = crate::operations::device_namespace_range(device_id);
-    // Each branch uses its own partial index and includes earlier installations.
+    // The active-state predicate selects SQLite's partial index for the running branch.
     let operations: Vec<(String, String)> = sqlx::query_as(
         "SELECT operation_id,state FROM _common_operations \
          WHERE target_key=?1 AND namespace>=?2 AND namespace<?3 AND state='pending' \
@@ -398,18 +391,20 @@ pub async fn resolve_pairing(
     token: &str,
 ) -> AppResult<device_management_protocol::PairingResponse> {
     validate_authorization_code(token).map_err(|_| AppError::Unauthorized)?;
-    let id: Option<String> = sqlx::query_scalar(
-        "SELECT device_id FROM devices WHERE enrollment_hash=? AND installation_id IS NULL AND revoked_at_micros IS NULL \
+    let (id, role, backend): (String, String, String) = sqlx::query_as(
+        "SELECT device_id,role,backend FROM devices WHERE enrollment_hash=? AND installation_id IS NULL \
+         AND revoked_at_micros IS NULL AND desktop_controller_id IS NULL \
          AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
     )
-        .bind(token_hash(token).as_slice()).fetch_optional(pool).await?;
-    let id = id.ok_or(AppError::Unauthorized)?;
-    let device = get_device(pool, &id).await?;
+    .bind(token_hash(token).as_slice())
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
     Ok(device_management_protocol::PairingResponse {
         manager_id: manager_id(pool).await?,
-        device_id: uuid::Uuid::parse_str(&id).map_err(|error| AppError::Internal(error.into()))?,
-        role: crate::access::role(&device)?,
-        backend: device.backend()?,
+        device_id: Uuid::parse_str(&id).map_err(anyhow::Error::from)?,
+        role: crate::access::stored_role(&role)?,
+        backend: stored_backend(&backend)?,
     })
 }
 pub async fn cancel_pairing(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
@@ -579,25 +574,126 @@ pub async fn enroll(
         installation_id: installation,
     })
 }
-pub async fn authenticate_device(pool: &SqlitePool, credential: &str) -> AppResult<Device> {
-    validate_token(credential).map_err(|_| AppError::Unauthorized)?;
-    sqlx::query_as("SELECT * FROM devices WHERE credential_hash=? AND revoked_at_micros IS NULL AND installation_id IS NOT NULL")
-        .bind(token_hash(credential).as_slice()).fetch_optional(pool).await?.ok_or(AppError::DeviceCredentialRejected)
+// A credential lookup carries only immutable identity and the verified digest.
+pub struct AuthenticatedDevice {
+    pub device_id: String,
+    pub(crate) installation_id: String,
+    pub(crate) desktop_controller_id: Option<String>,
+    pub(crate) role: InstanceRole,
+    pub(crate) backend: Backend,
+    pub(crate) credential_hash: [u8; 32],
 }
-pub async fn unbind(pool: &SqlitePool, device: &Device) -> AppResult<()> {
+
+#[derive(sqlx::FromRow)]
+struct EndpointIdentity {
+    device_id: String,
+    installation_id: String,
+    desktop_controller_id: Option<String>,
+    role: String,
+    backend: String,
+}
+
+fn stored_backend(value: &str) -> AppResult<Backend> {
+    match value {
+        "rustdesk" => Ok(Backend::Rustdesk),
+        "one_kvm" => Ok(Backend::OneKvm),
+        _ => Err(AppError::Internal(anyhow::anyhow!(
+            "invalid stored instance backend"
+        ))),
+    }
+}
+
+pub async fn authenticate_device(
+    pool: &SqlitePool,
+    credential: &str,
+) -> AppResult<AuthenticatedDevice> {
+    validate_token(credential).map_err(|_| AppError::Unauthorized)?;
+    let credential_hash = token_hash(credential);
+    let identity: EndpointIdentity = sqlx::query_as(
+        "SELECT device_id,installation_id,desktop_controller_id,role,backend FROM devices \
+         WHERE credential_hash=? AND revoked_at_micros IS NULL AND installation_id IS NOT NULL",
+    )
+    .bind(credential_hash.as_slice())
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::DeviceCredentialRejected)?;
+    Ok(AuthenticatedDevice {
+        device_id: identity.device_id,
+        installation_id: identity.installation_id,
+        desktop_controller_id: identity.desktop_controller_id,
+        role: crate::access::stored_role(&identity.role)?,
+        backend: stored_backend(&identity.backend)?,
+        credential_hash,
+    })
+}
+
+impl AuthenticatedDevice {
+    pub(crate) fn endpoint_binding(&self, manager_id: Uuid) -> AppResult<Binding> {
+        stored_binding(manager_id, &self.device_id, &self.installation_id)
+    }
+
+    pub(crate) async fn open_session(
+        &self,
+        pool: &SqlitePool,
+        session: &str,
+        capabilities: &Capabilities,
+    ) -> AppResult<i64> {
+        let now = now_micros()?;
+        let capabilities_json = serde_json::to_string(capabilities).map_err(anyhow::Error::from)?;
+        let changed = sqlx::query(
+            "UPDATE devices SET session_id=?,last_seen_at_micros=?,capabilities_json=?, \
+             addresses_json=NULL,addresses_at_micros=NULL WHERE device_id=? AND installation_id=? \
+             AND revoked_at_micros IS NULL AND credential_hash=?",
+        )
+        .bind(session)
+        .bind(now)
+        .bind(capabilities_json)
+        .bind(&self.device_id)
+        .bind(&self.installation_id)
+        .bind(self.credential_hash.as_slice())
+        .execute(pool)
+        .await?
+        .rows_affected();
+        if changed != 1 {
+            return Err(AppError::Unauthorized);
+        }
+        Ok(now)
+    }
+
+    pub(crate) async fn close_session(&self, pool: &SqlitePool, session: &str) -> AppResult<bool> {
+        let result =
+            sqlx::query("UPDATE devices SET session_id=NULL WHERE device_id=? AND session_id=?")
+                .bind(&self.device_id)
+                .bind(session)
+                .execute(pool)
+                .await?;
+        Ok(result.rows_affected() == 1)
+    }
+}
+
+pub async fn unbind(pool: &SqlitePool, device: &AuthenticatedDevice) -> AppResult<()> {
     unbind_affected(pool, device, false).await.map(|_| ())
 }
 
 pub(crate) async fn unbind_affected(
     pool: &SqlitePool,
-    device: &Device,
+    device: &AuthenticatedDevice,
     collect: bool,
 ) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut affected = policy_consumers(&mut tx, &device.device_id, collect).await?;
-    let changed = sqlx::query("UPDATE devices SET installation_id=NULL,credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? WHERE device_id=? AND installation_id=? AND credential_hash=? AND revoked_at_micros IS NULL")
-        .bind(now).bind(&device.device_id).bind(&device.installation_id).bind(&device.credential_hash).execute(&mut *tx).await?.rows_affected();
+    let changed = sqlx::query(reset_session_state_sql!(
+        "installation_id=NULL,credential_hash=NULL",
+        "WHERE device_id=? AND installation_id=? AND credential_hash=? AND revoked_at_micros IS NULL"
+    ))
+    .bind(now)
+    .bind(&device.device_id)
+    .bind(&device.installation_id)
+    .bind(device.credential_hash.as_slice())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     if changed != 1 {
         return Err(AppError::Unauthorized);
     }
@@ -641,11 +737,10 @@ async fn clear_desktop_host(
         return Ok(Vec::new());
     };
     let affected = policy_consumers(tx, &host, collect).await?;
-    sqlx::query(
-        "UPDATE devices SET installation_id=NULL,credential_hash=NULL,session_id=NULL, \
-         last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,diagnostics_json=NULL, \
-         addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? WHERE device_id=?",
-    )
+    sqlx::query(reset_session_state_sql!(
+        "installation_id=NULL,credential_hash=NULL",
+        "WHERE device_id=?"
+    ))
     .bind(now)
     .bind(&host)
     .execute(&mut **tx)
@@ -653,7 +748,7 @@ async fn clear_desktop_host(
     retire_operations_for_invalidation(tx, &host, now, "device_unbound").await?;
     Ok(affected)
 }
-pub async fn binding(pool: &SqlitePool, device: &Device) -> AppResult<Binding> {
+pub async fn binding(pool: &SqlitePool, device: &AuthenticatedDevice) -> AppResult<Binding> {
     let manager_id = manager_id(pool).await?;
     let Some(controller_id) = device.desktop_controller_id.as_deref() else {
         return device.endpoint_binding(manager_id);
@@ -666,10 +761,14 @@ pub async fn binding(pool: &SqlitePool, device: &Device) -> AppResult<Binding> {
     .fetch_optional(pool)
     .await?
     .ok_or(AppError::DeviceCredentialRejected)?;
+    stored_binding(manager_id, controller_id, &installation)
+}
+
+fn stored_binding(manager_id: Uuid, device_id: &str, installation_id: &str) -> AppResult<Binding> {
     Ok(Binding {
         manager_id,
-        device_id: Uuid::parse_str(controller_id).map_err(anyhow::Error::from)?,
-        installation_id: Uuid::parse_str(&installation).map_err(anyhow::Error::from)?,
+        device_id: Uuid::parse_str(device_id).map_err(anyhow::Error::from)?,
+        installation_id: Uuid::parse_str(installation_id).map_err(anyhow::Error::from)?,
     })
 }
 pub fn random_token() -> String {

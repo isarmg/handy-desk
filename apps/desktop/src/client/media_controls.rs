@@ -1,8 +1,8 @@
-use super::{ManagementPanel, toolbar_controls::ToolbarMenu, virtual_display_controls::form};
+use super::{ViewerToolbar, toolbar_controls::ToolbarMenu, virtual_display_controls::form};
 use crate::{remote_video::MediaRequest, theme};
 use gpui::{Context, Window};
 
-impl ManagementPanel {
+impl ViewerToolbar {
     pub(super) fn render_bitrate_dropdown(
         &self,
         window: &Window,

@@ -2,22 +2,32 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, request } from './request.js';
 
 export function useAction(onExpired) {
-  const inFlight = useRef(false);
+  const active = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  async function run(action) {
-    if (inFlight.current) return;
-    inFlight.current = true;
+  useEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+  }, []);
+
+  async function run(action, onSuccess) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
     setBusy(true);
     setError(null);
     try {
-      await action();
+      const result = await action(controller.signal);
+      if (!controller.signal.aborted) onSuccess(result);
     } catch (failure) {
+      if (controller.signal.aborted) return;
       if (failure instanceof ApiError && failure.status === 401 && onExpired) onExpired();
       else setError(failure);
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   }
   return { run, busy, error };

@@ -26,12 +26,10 @@ function UserEditor({ user, session, onExpired, onSaved, onCancel }) {
     <form className="stack narrow" onSubmit={event => {
       event.preventDefault();
       if (!valid) return;
-      void run(async () => {
-        const created = user
-          ? await request(`${userPath(user.account_id)}/password`, { session, method: 'PUT', body: { password } })
-          : await request(ADMIN_USERS, { session, method: 'POST', body: { username, password }, valid: isUser });
-        onSaved(created);
-      });
+      void run(signal => user
+        ? request(`${userPath(user.account_id)}/password`, { session, method: 'PUT', body: { password }, signal })
+        : request(ADMIN_USERS, { session, method: 'POST', body: { username, password }, signal, valid: isUser }),
+      onSaved);
     }}>
       {!user && <label>账号邮箱<input name="username" autoComplete="off" autoCapitalize="none" inputMode="email"
         maxLength={65} required disabled={busy} aria-describedby="user-editor-rules"
@@ -67,8 +65,7 @@ function UserList({ users, session, onExpired, editing, onResetPassword, onRemov
           <small id="delete-user-effect">删除会撤销此用户的会话与设备绑定。</small>
           <button type="button" disabled={disabled} onClick={() => setCandidate(null)}>取消</button>
           <button type="button" className="danger" aria-label={`确认删除 ${user.username}`} aria-describedby="delete-user-effect" disabled={disabled}
-            onClick={() => void run(async () => {
-              await request(userPath(user.account_id), { session, method: 'DELETE' });
+            onClick={() => void run(signal => request(userPath(user.account_id), { session, method: 'DELETE', signal }), () => {
               setCandidate(null);
               onRemoved(user.account_id);
             })}>确认删除</button>
@@ -96,14 +93,11 @@ function AdminAccount({ session, onExpired }) {
     <form className="stack narrow" onSubmit={event => {
       event.preventDefault();
       if (!valid) return;
-      void run(async () => {
-        await request('/api/v1/platform/administrators/self', {
-          session, method: 'POST', body: {
-            username: name, current_password: currentPassword, ...(newPassword ? { new_password: newPassword } : {}),
-          },
-        });
-        onExpired();
-      });
+      void run(signal => request('/api/v1/platform/administrators/self', {
+        session, method: 'POST', signal, body: {
+          username: name, current_password: currentPassword, ...(newPassword ? { new_password: newPassword } : {}),
+        },
+      }), onExpired);
     }}>
       <label>管理员邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" required maxLength={65} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
       <label>当前密码<input type="password" autoComplete="current-password" required maxLength={1025} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>

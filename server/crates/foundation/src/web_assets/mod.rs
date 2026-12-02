@@ -9,8 +9,6 @@ use bytes::Bytes;
 use http::{HeaderMap, Method, Response, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-#[cfg(not(unix))]
-use std::fs;
 use std::{
     fs::File,
     io::Read,
@@ -19,7 +17,6 @@ use std::{
 };
 
 pub mod build;
-pub mod wasm;
 
 /// Inventory format identity. Its canonical compact JSON bytes are hashed verbatim.
 pub const MANIFEST_FORMAT: &str = "web-assets-v1";
@@ -149,16 +146,13 @@ pub fn response(
     )
 }
 
-/// Descriptor-bound development root, with no-follow reads on Unix.
+/// Descriptor-bound development root with no-follow reads.
 /// File changes are visible on the next request. Symlinks, hardlinks, special files,
 /// unsafe paths, and oversized reads are rejected instead of being served.
 #[derive(Clone, Debug)]
 pub struct DirectoryAssets {
     root: PathBuf,
-    #[cfg(unix)]
     directory: Arc<File>,
-    #[cfg(not(unix))]
-    directory: Arc<()>,
 }
 
 impl DirectoryAssets {
@@ -167,27 +161,11 @@ impl DirectoryAssets {
         let root = root.as_ref();
         ensure!(root.is_absolute(), "web directory must be absolute");
         ensure!(
-            root.components().all(|component| matches!(
-                component,
-                Component::RootDir | Component::Prefix(_) | Component::Normal(_)
-            )),
+            root.components()
+                .all(|component| matches!(component, Component::RootDir | Component::Normal(_))),
             "unsafe web directory"
         );
-        #[cfg(unix)]
         let directory = Arc::new(open_directory(root)?);
-        #[cfg(not(unix))]
-        let directory = {
-            let mut current = PathBuf::new();
-            for component in root.components() {
-                current.push(component);
-                let metadata = fs::symlink_metadata(&current)?;
-                ensure!(
-                    metadata.is_dir() && !metadata.file_type().is_symlink(),
-                    "unsafe web directory"
-                );
-            }
-            Arc::new(())
-        };
         // Fail configuration early for unsafe initial trees; later reads still
         // validate descriptors because the development tree can change.
         build::collect_paths(root, false)?;
@@ -225,45 +203,29 @@ impl DirectoryAssets {
 
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>> {
         ensure!(safe_relative(path), "unsafe web asset path");
-        #[cfg(unix)]
-        {
-            use rustix::fs::{FileType, Mode, OFlags, fstat, openat};
-            let mut parent = self.directory.try_clone()?;
-            let mut components = Path::new(path).components().peekable();
-            while let Some(Component::Normal(name)) = components.next() {
-                if components.peek().is_some() {
-                    parent = File::from(openat(&parent, name, directory_flags(), Mode::empty())?);
-                } else {
-                    let file = File::from(openat(
-                        &parent,
-                        name,
-                        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                        Mode::empty(),
-                    )?);
-                    let metadata = fstat(&file)?;
-                    ensure!(
-                        FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile
-                            && metadata.st_nlink == 1,
-                        "unsafe web asset file"
-                    );
-                    return read_bounded(file);
-                }
+        use rustix::fs::{FileType, Mode, OFlags, fstat, openat};
+        let mut parent = self.directory.try_clone()?;
+        let mut components = Path::new(path).components().peekable();
+        while let Some(Component::Normal(name)) = components.next() {
+            if components.peek().is_some() {
+                parent = File::from(openat(&parent, name, directory_flags(), Mode::empty())?);
+            } else {
+                let file = File::from(openat(
+                    &parent,
+                    name,
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?);
+                let metadata = fstat(&file)?;
+                ensure!(
+                    FileType::from_raw_mode(metadata.st_mode) == FileType::RegularFile
+                        && metadata.st_nlink == 1,
+                    "unsafe web asset file"
+                );
+                return read_bounded(file);
             }
-            bail!("empty web asset path");
         }
-        #[cfg(not(unix))]
-        {
-            let _ = &self.directory;
-            let mut current = self.root.clone();
-            for component in Path::new(path).components() {
-                current.push(component);
-                let metadata = fs::symlink_metadata(&current)?;
-                ensure!(!metadata.file_type().is_symlink(), "unsafe web asset link");
-            }
-            let metadata = fs::symlink_metadata(&current)?;
-            ensure!(metadata.is_file(), "unsafe web asset file");
-            read_bounded(File::open(current)?)
-        }
+        bail!("empty web asset path");
     }
 }
 
@@ -281,13 +243,11 @@ fn read_bounded(file: File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-#[cfg(unix)]
 fn directory_flags() -> rustix::fs::OFlags {
     use rustix::fs::OFlags;
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
-#[cfg(unix)]
 fn open_directory(path: &Path) -> Result<File> {
     use rustix::fs::{Mode, open, openat};
     let mut fd = open("/", directory_flags(), Mode::empty())?;

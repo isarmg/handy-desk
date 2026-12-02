@@ -1,26 +1,29 @@
 use axum::{extract::State, Json};
 
-use crate::error::Result;
+use crate::config::{AppConfig, VncConfig};
+use crate::error::{AppError, Result};
 use crate::web::state::RemoteAccessApiState;
 
 use super::types::{VncConfigResponse, VncConfigUpdate, VncStatusResponse};
-use crate::runtime::{try_apply_lock, ConfigApplyOptions};
+use crate::runtime::try_apply_lock;
 
-fn validate_candidate(
-    state: &RemoteAccessApiState,
-    config: &crate::config::VncConfig,
-) -> Result<()> {
-    let mut candidate = state.config.get().as_ref().clone();
+const UNAVAILABLE: &str = "VNC is unavailable in the XSCC managed KVM product";
+
+fn validate_update(current: &AppConfig, config: &VncConfig) -> Result<()> {
+    let mut candidate = current.clone();
     candidate.vnc = config.clone();
-    crate::video::codec_constraints::validate_third_party_codec_compatibility(&candidate)
+    crate::video::codec_constraints::validate_third_party_codec_compatibility(&candidate)?;
+    if config.enabled {
+        return Err(AppError::Config(UNAVAILABLE.into()));
+    }
+    Ok(())
 }
 
 async fn persist_and_apply(
     state: &RemoteAccessApiState,
-    old_config: crate::config::VncConfig,
-    new_config: crate::config::VncConfig,
-) -> Result<crate::config::VncConfig> {
-    validate_candidate(state, &new_config)?;
+    new_config: VncConfig,
+) -> Result<VncConfig> {
+    validate_update(&state.config.get(), &new_config)?;
     state
         .config
         .update(|config| {
@@ -30,17 +33,9 @@ async fn persist_and_apply(
     let stored_config = state.config.get().vnc.clone();
     state
         .coordinator
-        .apply_vnc(
-            &old_config,
-            &stored_config,
-            ConfigApplyOptions::preserving_service_state(),
-        )
+        .apply_disabled_vnc(&stored_config, false)
         .await?;
     Ok(stored_config)
-}
-
-async fn current_status(state: &RemoteAccessApiState) -> (crate::vnc::VncServiceStatus, usize) {
-    state.coordinator.vnc_status().await
 }
 
 pub async fn get_vnc_config(State(state): State<RemoteAccessApiState>) -> Json<VncConfigResponse> {
@@ -48,10 +43,7 @@ pub async fn get_vnc_config(State(state): State<RemoteAccessApiState>) -> Json<V
 }
 
 pub async fn get_vnc_status(State(state): State<RemoteAccessApiState>) -> Json<VncStatusResponse> {
-    let config = state.config.get().vnc.clone();
-    let (status, connection_count) = current_status(&state).await;
-
-    Json(VncStatusResponse::new(&config, status, connection_count))
+    Json(VncStatusResponse::stopped(&state.config.get().vnc))
 }
 
 pub async fn update_vnc_config(
@@ -61,11 +53,10 @@ pub async fn update_vnc_config(
     req.validate()?;
 
     let _apply_guard = try_apply_lock(&state.vnc_apply_lock, "vnc")?;
-    let old_config = state.config.get().vnc.clone();
-    let mut merged_config = old_config.clone();
+    let mut merged_config = state.config.get().vnc.clone();
     req.apply_to(&mut merged_config);
     req.validate_merged(&merged_config)?;
-    let new_config = persist_and_apply(&state, old_config, merged_config).await?;
+    let new_config = persist_and_apply(&state, merged_config).await?;
 
     Ok(Json(VncConfigResponse::from(&new_config)))
 }
@@ -74,50 +65,40 @@ pub async fn start_vnc_service(
     State(state): State<RemoteAccessApiState>,
 ) -> Result<Json<VncStatusResponse>> {
     let _apply_guard = try_apply_lock(&state.vnc_apply_lock, "vnc")?;
-    let stored_config = state.config.get().vnc.clone();
-    let runtime_config = state.coordinator.runtime_config().await.vnc;
-    let mut start_config = stored_config.clone();
-    start_config.enabled = true;
-    if start_config.password.as_deref().unwrap_or("").is_empty() {
-        start_config.password = stored_config.password.clone();
-    }
-    state
-        .coordinator
-        .apply_vnc(
-            &runtime_config,
-            &start_config,
-            ConfigApplyOptions::runtime_only(),
-        )
-        .await?;
-    let (status, connection_count) = current_status(&state).await;
-
-    Ok(Json(VncStatusResponse::new(
-        &stored_config,
-        status,
-        connection_count,
-    )))
+    Err(AppError::Config(UNAVAILABLE.into()))
 }
 
 pub async fn stop_vnc_service(
     State(state): State<RemoteAccessApiState>,
 ) -> Result<Json<VncStatusResponse>> {
     let _apply_guard = try_apply_lock(&state.vnc_apply_lock, "vnc")?;
-    let stored_config = state.config.get().vnc.clone();
-    let runtime_config = state.coordinator.runtime_config().await.vnc;
-    let mut stop_config = stored_config.clone();
-    stop_config.enabled = false;
+    let config = state.config.get().vnc.clone();
+    let mut disabled = config.clone();
+    disabled.enabled = false;
     state
         .coordinator
-        .apply_vnc(
-            &runtime_config,
-            &stop_config,
-            ConfigApplyOptions::runtime_only(),
-        )
+        .apply_disabled_vnc(&disabled, true)
         .await?;
+    Ok(Json(VncStatusResponse::stopped(&config)))
+}
 
-    Ok(Json(VncStatusResponse::new(
-        &stored_config,
-        crate::vnc::VncServiceStatus::Stopped,
-        0,
-    )))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_settings_stay_readable_but_cannot_enable_retired_service() {
+        let current = AppConfig::default();
+        let mut settings = current.vnc.clone();
+        settings.port += 1;
+        validate_update(&current, &settings).unwrap();
+
+        let response = serde_json::to_value(VncStatusResponse::stopped(&settings)).unwrap();
+        assert_eq!(response["service_status"], "stopped");
+        assert_eq!(response["config"]["port"], settings.port);
+        assert_eq!(response["config"]["enabled"], false);
+
+        settings.enabled = true;
+        assert!(validate_update(&current, &settings).is_err());
+    }
 }

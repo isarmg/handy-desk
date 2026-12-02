@@ -1,6 +1,6 @@
 use native_ui::bitrate_controls as bitrate;
 
-use super::ManagementPanel;
+use super::ViewerToolbar;
 use crate::{
     remote_video::{MediaRequest, VideoState},
     theme,
@@ -21,7 +21,7 @@ pub(super) struct BitrateEditor {
 }
 
 impl BitrateEditor {
-    pub(super) fn new(cx: &mut Context<ManagementPanel>) -> Self {
+    pub(super) fn new(cx: &mut Context<ViewerToolbar>) -> Self {
         Self {
             focus: cx.focus_handle(),
             bounds: Rc::new(Cell::new(Bounds::default())),
@@ -31,7 +31,7 @@ impl BitrateEditor {
     }
 }
 
-impl ManagementPanel {
+impl ViewerToolbar {
     fn bitrate_range(&self) -> Option<BitrateRange> {
         BitrateRange::for_host(self.video_state.media_controls.max_bitrate_kbps)
     }
@@ -64,7 +64,7 @@ impl ManagementPanel {
         cx.notify();
     }
 
-    pub(super) fn sync_bitrate_editor(&mut self, state: &VideoState, cx: &mut Context<Self>) {
+    pub(super) fn sync_bitrate_editor(&mut self, state: &VideoState) {
         if !state.connected
             || !state.media_controls.bitrate_supported
             || state.switching_monitor
@@ -80,14 +80,6 @@ impl ManagementPanel {
             return;
         }
         self.bitrate.preview = None;
-        if let Some(range) = BitrateRange::for_host(state.media_controls.max_bitrate_kbps) {
-            let kbps = match state.media_controls.bitrate_mode {
-                BitrateMode::Auto => 8000,
-                BitrateMode::LimitKbps(kbps) => kbps,
-            }
-            .clamp(range.min_kbps(), range.max_kbps());
-            self.set_bitrate_preview(kbps, cx);
-        }
     }
 
     fn preview_bitrate_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {

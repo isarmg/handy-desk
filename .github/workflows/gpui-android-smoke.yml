@@ -220,12 +220,23 @@ jobs:
 
       - name: Test account login validation and the device enrollment contract
         if: ${{ !inputs.build_only }}
+        shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/${{ matrix.workspace }}/target
           CARGO_BUILD_JOBS: '4'
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test --locked -p native-management --lib account_
+        run: |
+          account_tests=(
+            account::tests::accepts_only_complete_email_addresses_without_normalizing_input
+            account::tests::accepts_any_printable_ascii_nonspace_password_within_the_original_limits
+            enrollment::tests::account_sign_in_reuses_the_role_scoped_device_credential
+          )
+          log="$RUNNER_TEMP/account-tests.log"
+          cargo test --locked -p native-management --lib -- --exact "${account_tests[@]}" 2>&1 | tee "$log"
+          for test in "${account_tests[@]}"; do
+            grep -Fx "test $test ... ok" "$log"
+          done
 
       - name: Test MediaCodec Surface scheduling
         if: ${{ matrix.flavor == 'management' && !inputs.build_only }}

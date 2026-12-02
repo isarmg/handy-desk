@@ -38,8 +38,6 @@ pub mod platform;
 #[cfg(feature = "desktop")]
 pub mod redfish;
 #[cfg(feature = "desktop")]
-pub mod rtsp;
-#[cfg(feature = "desktop")]
 pub mod runtime;
 #[cfg(feature = "desktop")]
 pub mod rustdesk;
@@ -55,8 +53,6 @@ pub mod update;
 pub mod utils;
 #[cfg(feature = "desktop")]
 pub mod video;
-#[cfg(feature = "desktop")]
-pub mod vnc;
 #[cfg(feature = "desktop")]
 pub mod watchdog;
 #[cfg(feature = "desktop")]

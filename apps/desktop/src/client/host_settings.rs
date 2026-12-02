@@ -138,18 +138,15 @@ impl ManagementPanel {
             return;
         }
         host.port_pending = true;
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let result = match requested {
                 Some(port) => connection.set_listen_port(port).await,
                 None => connection.listen_port().await,
             };
-            let _ = sender.send(Reply::ListenPort {
+            Reply::ListenPort {
                 saved: requested.is_some(),
                 result: result.map_err(|error| error.to_string()),
-            });
-            wake.notify_one();
+            }
         });
     }
 

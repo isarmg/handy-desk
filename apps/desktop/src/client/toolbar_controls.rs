@@ -1,4 +1,4 @@
-use super::ManagementPanel;
+use super::ViewerToolbar;
 use crate::{dashboard as ui, remote_video::MediaRequest, theme};
 use gpui::{
     Anchor, AnchoredPositionMode, Bounds, Context, Div, Focusable, KeyDownEvent, Pixels, Window,
@@ -20,9 +20,25 @@ impl ToolbarMenu {
     fn toggle(self, current: Option<Self>) -> Option<Self> {
         (current != Some(self)).then_some(self)
     }
+
+    fn enabled(self, view: &ViewerToolbar) -> bool {
+        match self {
+            Self::Display => view.display_switch_enabled(),
+            Self::Resolution => view.resolution_edit_enabled(),
+            Self::RefreshRate => {
+                let controls = &view.video_state.media_controls;
+                view.resolution_edit_enabled()
+                    && supported_refresh_modes(controls.current_resolution, &controls.resolutions)
+                        .next()
+                        .is_some()
+            }
+            Self::Bitrate => view.video_state.connected,
+            Self::VirtualDisplays => view.virtual_display_menu_enabled(),
+        }
+    }
 }
 
-impl ManagementPanel {
+impl ViewerToolbar {
     pub(super) fn toolbar_menu_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -51,7 +67,7 @@ impl ManagementPanel {
         let open = self.toolbar_menu == Some(menu);
         let trigger_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
         let measured_trigger_bounds = trigger_bounds.clone();
-        let (id, label, width, enabled) = match menu {
+        let (id, label, width) = match menu {
             ToolbarMenu::Display => (
                 "session-display-dropdown",
                 self.video_state
@@ -70,13 +86,11 @@ impl ManagementPanel {
                         },
                     ),
                 360_f32,
-                self.display_switch_enabled(),
             ),
             ToolbarMenu::Resolution => (
                 "session-resolution-dropdown",
                 "分辨率  ▾".to_owned(),
                 360_f32,
-                self.resolution_edit_enabled(),
             ),
             ToolbarMenu::RefreshRate => (
                 "session-refresh-rate-dropdown",
@@ -89,19 +103,8 @@ impl ManagementPanel {
                         |mode| format!("刷新率 · {} Hz  ▾", mode.refresh_rate),
                     ),
                 168_f32,
-                self.resolution_edit_enabled()
-                    && !refresh_modes(
-                        self.video_state.media_controls.current_resolution,
-                        &self.video_state.media_controls.resolutions,
-                    )
-                    .is_empty(),
             ),
-            ToolbarMenu::Bitrate => (
-                "session-bitrate-dropdown",
-                "码率  ▾".to_owned(),
-                440_f32,
-                self.video_state.connected,
-            ),
+            ToolbarMenu::Bitrate => ("session-bitrate-dropdown", "码率  ▾".to_owned(), 440_f32),
             ToolbarMenu::VirtualDisplays => (
                 "session-virtual-displays-dropdown",
                 "虚拟显示器  ▾".to_owned(),
@@ -110,10 +113,9 @@ impl ManagementPanel {
                 } else {
                     128.
                 },
-                self.virtual_display_menu_enabled(),
             ),
         };
-        let trigger = ui::button(id, &label, open, enabled, palette)
+        let trigger = ui::button(id, &label, open, menu.enabled(self), palette)
             .when(!fullscreen, |button| {
                 button
                     .min_h(px(28.))
@@ -127,21 +129,7 @@ impl ManagementPanel {
                 button.w(px(width))
             })
             .on_click(cx.listener(move |view, _, _, cx| {
-                let enabled = match menu {
-                    ToolbarMenu::Display => view.display_switch_enabled(),
-                    ToolbarMenu::Resolution => view.resolution_edit_enabled(),
-                    ToolbarMenu::VirtualDisplays => view.virtual_display_menu_enabled(),
-                    ToolbarMenu::RefreshRate => {
-                        view.resolution_edit_enabled()
-                            && !refresh_modes(
-                                view.video_state.media_controls.current_resolution,
-                                &view.video_state.media_controls.resolutions,
-                            )
-                            .is_empty()
-                    }
-                    ToolbarMenu::Bitrate => view.video_state.connected,
-                };
-                if enabled {
+                if menu.enabled(view) {
                     view.toolbar_menu = menu.toggle(view.toolbar_menu);
                     if view.toolbar_menu == Some(ToolbarMenu::VirtualDisplays) {
                         view.query_virtual_displays(cx);
@@ -312,8 +300,11 @@ impl ManagementPanel {
                         let controls = &view.video_state.media_controls;
                         if view.resolution_edit_enabled()
                             && controls.current_resolution != Some(mode)
-                            && refresh_modes(controls.current_resolution, &controls.resolutions)
-                                .contains(&mode)
+                            && supported_refresh_modes(
+                                controls.current_resolution,
+                                &controls.resolutions,
+                            )
+                            .any(|supported| supported == mode)
                         {
                             view.video.update(cx, |video, cx| {
                                 video.request_media(MediaRequest::Resolution(mode), cx)
@@ -336,19 +327,26 @@ fn refresh_modes(
     current: Option<ResolutionMode>,
     supported: &[ResolutionMode],
 ) -> Vec<ResolutionMode> {
-    let Some(current) = current.filter(|mode| mode.refresh_rate > 0) else {
-        return Vec::new();
-    };
-    let mut modes: Vec<_> = supported
-        .iter()
-        .copied()
-        .filter(|mode| {
-            mode.width == current.width && mode.height == current.height && mode.refresh_rate > 0
-        })
-        .collect();
+    let mut modes: Vec<_> = supported_refresh_modes(current, supported).collect();
     modes.sort_unstable_by_key(|mode| mode.refresh_rate);
     modes.dedup();
     modes
+}
+
+fn supported_refresh_modes(
+    current: Option<ResolutionMode>,
+    supported: &[ResolutionMode],
+) -> impl Iterator<Item = ResolutionMode> + '_ {
+    current
+        .filter(|mode| mode.refresh_rate > 0)
+        .into_iter()
+        .flat_map(move |current| {
+            supported.iter().copied().filter(move |mode| {
+                mode.width == current.width
+                    && mode.height == current.height
+                    && mode.refresh_rate > 0
+            })
+        })
 }
 
 #[cfg(test)]

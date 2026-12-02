@@ -7,6 +7,9 @@ const password = 'Testing-only-password!';
 const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin@example.test', role: 'admin', csrf_token: 'C'.repeat(43) };
 const existing = { account_id: '7de87d4a-415e-413d-96e6-c4faf916b540', username: 'alice@example.test', created_at: '2026-11-29T12:00:00Z' };
 const created = { account_id: 'db9c581c-5992-4ef1-902c-345ca0010061', username: 'bob@example.test', created_at: '2026-11-30T12:00:00Z' };
+const renamed = { ...admin, username: 'renamed@example.test' };
+const newPassword = 'Changed-admin-password!';
+const userPassword = 'Changed-user-password!';
 const jsonError = (status, code) => ({ status, json: { code } });
 const maxEmail = 'a'.repeat(60) + '@b.c';
 const maxPassword = 'A1!@'.repeat(256);
@@ -24,77 +27,101 @@ async function checkCredentialBoundary(page, input, submit, limit, suffix) {
   await expect(submit).toBeDisabled();
 }
 
-async function adminScenario(page, url) {
-  const renamed = { ...admin, username: 'renamed@example.test' };
-  const newPassword = 'Changed-admin-password!';
-  const userPassword = 'Changed-user-password!';
-  let session = null, identity = admin, adminPassword = password;
-  let users = [existing], unavailable = true, deleteRequests = 0, resetRequests = 0;
+async function mockAdminApi(page, authenticated = false) {
+  const state = {
+    session: authenticated ? admin : null,
+    identity: admin,
+    adminPassword: password,
+    users: [existing],
+    unavailable: false,
+    deleteRequests: 0,
+    resetRequests: 0,
+  };
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const method = request.method();
     assert.equal(request.headers().authorization, undefined);
-    if (path === '/api/v1/auth/session') return route.fulfill(session ? { json: session } : jsonError(401, 'auth.session_required'));
+    if (path === '/api/v1/auth/session') {
+      return route.fulfill(state.session ? { json: state.session } : jsonError(401, 'auth.session_required'));
+    }
     if (path === '/api/v1/auth/login') {
       assert.equal(method, 'POST');
       assert.equal(request.headers()['x-csrf-token'], undefined);
       const credentials = request.postDataJSON();
-      if (credentials.username !== identity.username || credentials.password !== adminPassword) {
+      if (credentials.username !== state.identity.username || credentials.password !== state.adminPassword) {
         return route.fulfill(jsonError(401, 'auth.invalid_credentials'));
       }
-      session = identity;
-      return route.fulfill({ json: session });
+      state.session = state.identity;
+      return route.fulfill({ json: state.session });
     }
-    assert.ok(session);
-    if (method !== 'GET') assert.equal(request.headers()['x-csrf-token'], admin.csrf_token);
+    assert.ok(state.session);
+    if (method !== 'GET') assert.equal(request.headers()['x-csrf-token'], state.session.csrf_token);
     if (path === '/api/v1/users' && method === 'GET') {
-      return route.fulfill(unavailable ? jsonError(503, 'unavailable') : { json: users });
+      return route.fulfill(state.unavailable ? jsonError(503, 'unavailable') : { json: state.users });
     }
     if (path === '/api/v1/users' && method === 'POST') {
       const body = request.postDataJSON();
       assert.equal(body.password, password);
       if (body.username === existing.username) return route.fulfill(jsonError(409, 'conflict'));
       assert.deepEqual(body, { username: created.username, password });
-      users = [...users, created];
-      unavailable = true;
+      state.users.push(created);
+      state.unavailable = true;
       return route.fulfill({ status: 201, json: created });
     }
     if (path === `/api/v1/users/${created.account_id}` && method === 'DELETE') {
-      deleteRequests++;
-      users = users.filter(user => user.account_id !== created.account_id);
-      unavailable = true;
+      state.deleteRequests++;
+      state.users = state.users.filter(user => user.account_id !== created.account_id);
+      state.unavailable = true;
       return route.fulfill({ status: 204 });
     }
     if (path === `/api/v1/users/${created.account_id}/password` && method === 'PUT') {
       assert.deepEqual(request.postDataJSON(), { password: userPassword });
-      if (++resetRequests === 1) return route.fulfill(jsonError(400, 'invalid_request'));
+      if (++state.resetRequests === 1) return route.fulfill(jsonError(400, 'invalid_request'));
       return route.fulfill({ status: 204 });
     }
     if (path === '/api/v1/platform/administrators/self' && method === 'POST') {
       assert.deepEqual(request.postDataJSON(), {
         username: renamed.username, current_password: password, new_password: newPassword,
       });
-      identity = renamed;
-      adminPassword = newPassword;
-      session = null;
+      state.identity = renamed;
+      state.adminPassword = newPassword;
+      state.session = null;
       return route.fulfill({ status: 204 });
     }
     if (path === '/api/v1/auth/logout' && method === 'POST') {
-      session = null;
+      state.session = null;
       return route.fulfill({ status: 204 });
     }
     throw new Error(`Unexpected admin request ${method} ${path}`);
   });
+  return state;
+}
 
+function loginControls(page) {
+  const card = page.getByRole('region', { name: 'Handy Desk Server' });
+  const form = card.locator('form');
+  return {
+    card, form,
+    email: form.getByLabel('管理员邮箱'),
+    password: form.getByLabel('密码'),
+    submit: form.getByRole('button', { name: '登录', exact: true }),
+  };
+}
+
+async function signIn(page, username, password) {
+  const fields = loginControls(page);
+  await fields.email.fill(username);
+  await fields.password.fill(password);
+  await fields.submit.click();
+}
+
+async function checkLogin(page, url) {
+  const api = await mockAdminApi(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(url);
   await expect(page).toHaveTitle('Handy Desk Server');
-  const loginCard = page.getByRole('region', { name: 'Handy Desk Server' });
-  const loginForm = loginCard.locator('form');
-  const loginEmail = loginForm.getByLabel('管理员邮箱');
-  const loginPassword = loginForm.getByLabel('密码');
-  const login = loginForm.getByRole('button', { name: '登录', exact: true });
+  const { card: loginCard, form: loginForm, email: loginEmail, password: loginPassword, submit: login } = loginControls(page);
   await expect(loginCard.getByRole('button')).toHaveCount(1);
   await expect(loginEmail).toHaveAttribute('placeholder', '邮箱');
   await expect(loginPassword).toHaveAttribute('placeholder', '密码');
@@ -124,20 +151,26 @@ async function adminScenario(page, url) {
   await loginPassword.fill(password);
   await login.click();
   await expect(loginCard.getByRole('alert')).toContainText('账号或密码错误');
-  assert.equal(session, null);
+  assert.equal(api.session, null);
   await loginEmail.fill(admin.username);
   await login.click();
 
   const heading = page.getByRole('heading', { name: '用户管理' });
-  const refresh = page.getByRole('button', { name: '刷新' });
   await expect(heading).toBeVisible();
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
   await page.reload();
   await expect(heading).toBeVisible();
+}
+
+async function checkUserManagement(page, url) {
+  const api = await mockAdminApi(page, true);
+  api.unavailable = true;
+  await page.goto(url);
+  await expect(page.getByRole('heading', { name: '用户管理' })).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByText('正在读取用户…')).toHaveCount(0);
-  unavailable = false;
-  await refresh.click();
+  api.unavailable = false;
+  await page.getByRole('button', { name: '刷新' }).click();
   const list = page.getByRole('table', { name: '用户' });
   await expect(list.getByRole('row', { name: /alice@example\.test/ })).toHaveCSS('height', '36px');
 
@@ -174,7 +207,7 @@ async function adminScenario(page, url) {
   await expect(applyReset).toBeDisabled();
   await passwordEditor.getByRole('button', { name: '取消' }).click();
   await expect(passwordEditor).toHaveCount(0);
-  assert.equal(resetRequests, 0);
+  assert.equal(api.resetRequests, 0);
 
   await reset.click();
   await expect(resetPassword).toHaveValue('');
@@ -185,7 +218,7 @@ async function adminScenario(page, url) {
   await applyReset.click();
   await expect(passwordEditor).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: '密码已重置。' })).toBeVisible();
-  assert.equal(resetRequests, 2);
+  assert.equal(api.resetRequests, 2);
   await expect(createdRow).toBeVisible();
 
   const remove = createdRow.getByRole('button', { name: '删除 bob@example.test' });
@@ -194,14 +227,17 @@ async function adminScenario(page, url) {
   await expect(confirm).toBeVisible();
   await expect(confirm).toHaveAccessibleDescription('删除会撤销此用户的会话与设备绑定。');
   await createdRow.getByRole('button', { name: '取消' }).click();
-  assert.equal(deleteRequests, 0);
+  assert.equal(api.deleteRequests, 0);
   await remove.click();
   await confirm.click();
   await expect(createdRow).toHaveCount(0);
-  assert.equal(deleteRequests, 1);
+  assert.equal(api.deleteRequests, 1);
   await expect(list).toContainText(existing.username);
-  unavailable = false;
+}
 
+async function checkAdminAccount(page, url) {
+  const api = await mockAdminApi(page, true);
+  await page.goto(url);
   await page.getByRole('link', { name: '账号设置' }).click();
   const settings = page.getByRole('region', { name: '修改管理员账号' });
   const adminEmail = settings.getByLabel('管理员邮箱');
@@ -218,17 +254,57 @@ async function adminScenario(page, url) {
   await confirmation.fill(newPassword);
   await save.click();
 
+  const { card: loginCard } = loginControls(page);
   await expect(loginCard.getByRole('status')).toContainText('登录已过期');
-  await loginEmail.fill(renamed.username);
-  await loginPassword.fill(newPassword);
-  await login.click();
-  await expect(heading).toBeVisible();
+  await signIn(page, renamed.username, newPassword);
+  await expect(page.getByRole('heading', { name: '用户管理' })).toBeVisible();
   await page.getByRole('link', { name: '账号设置' }).click();
   await expect(adminEmail).toHaveValue(renamed.username);
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(loginCard).toBeVisible();
-  assert.equal(session, null);
+  assert.equal(api.session, null);
 }
+
+async function checkSessionReplacement(page, url) {
+  const api = await mockAdminApi(page, true);
+  const savePath = '**/api/v1/platform/administrators/self';
+  let release;
+  const heldResponse = new Promise(resolve => { release = resolve; });
+  await page.route(savePath, async route => {
+    await heldResponse;
+    await route.fulfill(jsonError(401, 'auth.session_required'));
+  });
+  await page.goto(url);
+  await page.getByRole('link', { name: '账号设置' }).click();
+  await page.getByLabel('当前密码').fill(password);
+  const pending = page.waitForRequest(savePath);
+  await page.getByRole('button', { name: '保存账号设置' }).click();
+  const oldRequest = await pending;
+  const aborted = page.waitForEvent('requestfailed', {
+    predicate: request => request === oldRequest,
+    timeout: 5000,
+  });
+  try {
+    await page.getByRole('button', { name: '退出登录' }).click();
+    await expect(loginControls(page).card).toBeVisible();
+    api.identity = { ...admin, csrf_token: 'N'.repeat(43) };
+    await signIn(page, admin.username, password);
+    await expect(page.getByRole('heading', { name: '用户管理' })).toBeVisible();
+    release();
+    await aborted;
+    await expect(page.getByRole('heading', { name: '用户管理' })).toBeVisible();
+    await expect(page.getByText('登录已过期，请重新登录。')).toHaveCount(0);
+  } finally {
+    release();
+  }
+}
+
+const scenarios = [
+  ['login layout, theme, and credentials', checkLogin],
+  ['user list, retries, and mutations', checkUserManagement],
+  ['administrator account rotation', checkAdminAccount],
+  ['session replacement during a request', checkSessionReplacement],
+];
 
 const font = await stat(new URL('../dist/fonts/MapleMonoWeb-Regular.woff2', import.meta.url));
 assert.ok(font.size <= 64 * 1024, 'Maple Web font must be at most 64 KiB');
@@ -240,12 +316,20 @@ try {
   for (const engine of externalBrowser ? [chromium] : [chromium, firefox]) {
     const browser = await engine.launch(externalBrowser ? { executablePath: externalBrowser } : {});
     try {
-      const page = await browser.newPage({ locale: 'zh-CN' });
-      const pageErrors = [];
-      page.on('pageerror', error => pageErrors.push(error.message));
-      await adminScenario(page, url);
-      assert.deepEqual(pageErrors, []);
-      console.log(`${engine.name()}: administrator workflow passed`);
+      for (const [name, run] of scenarios) {
+        const page = await browser.newPage({ locale: 'zh-CN' });
+        const pageErrors = [];
+        page.on('pageerror', error => pageErrors.push(error.message));
+        try {
+          await run(page, url);
+          assert.deepEqual(pageErrors, []);
+          console.log(`${engine.name()}: ${name} passed`);
+        } catch (error) {
+          throw new Error(`${engine.name()}: ${name} failed`, { cause: error });
+        } finally {
+          await page.close();
+        }
+      }
     } finally {
       await browser.close();
     }

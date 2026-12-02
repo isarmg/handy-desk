@@ -1,15 +1,7 @@
-//! Neutral, portable logging leaf. It has no Server target gate, HTTP layer,
-//! product logic or online service requirement. Both Server and Client
-//! products can consume the same event contract and implementation.
+//! Structured Server logs and their rotating file sink.
 
-#[cfg(unix)]
 mod rotating;
-#[cfg(unix)]
 pub use rotating::RotatingLogFile;
-#[cfg(windows)]
-mod windows_rotating;
-#[cfg(windows)]
-pub use windows_rotating::{RotatingLogFile, WindowsLogAccess};
 
 #[cfg(feature = "tracing")]
 mod tracing_layer;
@@ -41,13 +33,11 @@ impl Default for LogRetention {
     }
 }
 
-#[cfg(any(unix, windows))]
 static PROCESS_SINK: std::sync::OnceLock<std::sync::Mutex<RotatingLogFile>> =
     std::sync::OnceLock::new();
 
 /// Install one typed persistent sink after the application's state preflight.
 /// A second installation is rejected, rather than silently replacing a writer.
-#[cfg(any(unix, windows))]
 pub fn install_rotating_file(sink: RotatingLogFile) -> Result<(), LogError> {
     PROCESS_SINK
         .set(std::sync::Mutex::new(sink))
@@ -379,7 +369,6 @@ impl LogRecord {
     /// Emit to the explicitly installed process sink, or to stderr when absent.
     /// Native background services install their persistent sink before work.
     pub fn emit(&self) -> Result<(), LogError> {
-        #[cfg(any(unix, windows))]
         if let Some(sink) = PROCESS_SINK.get() {
             return sink
                 .lock()
@@ -853,7 +842,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn file_rotation_has_bounded_capacity_one_writer_and_safe_path_failures() {
         use std::{

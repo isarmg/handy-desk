@@ -21,3 +21,5 @@ python3 crates/foundation/tools/schema_compose.py --profile server-control-plane
 ```
 
 DDL 的 `sqlite_schema` 指纹、schema revision、`release.json` 和安装测试数据须同步更新。正式打包要求干净源码和指向当前提交的对应 annotated tag。输入验证、实时授权和错误传播见 [服务端编码规则](defensive-programming.md)。
+
+`crates/state-contracts` 提供服务进程和安装工具共用的 SQLite 指纹与密文格式。修改时同时验证运行、安装和离线恢复。

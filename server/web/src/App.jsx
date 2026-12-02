@@ -12,7 +12,9 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     request(`${ADMIN_AUTH}/session`, { valid: isAdminSession, signal: controller.signal })
-      .then(setSession)
+      .then(value => {
+        if (!controller.signal.aborted) setSession(value);
+      })
       .catch(error => {
         if (controller.signal.aborted) return;
         if (error.status !== 401) setInitialError(error);

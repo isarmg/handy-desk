@@ -8,7 +8,6 @@ One-KVM 作为 `xscc/one-kvm` 独立模块维护，直接部署在 Linux 或 Win
 
 - [构建、裸机安装、实例绑定与维护](docs/managed-kvm-operations.md)
 - [架构与授权边界](docs/managed-kvm.md)
-- [本次多实例与裸机验证](docs/multi-instance-validation.md) · [历史验收记录](docs/managed-kvm-validation.md)
 - [导入来源](SOURCE.json) · [前端来源](web/STACK-SOURCE.json) · [管理协议来源](crates/management/FORK.md)
 - [上游中文介绍](docs/upstream-README.md) / [Upstream introduction](docs/upstream-README.en.md)
 

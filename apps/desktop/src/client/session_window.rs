@@ -83,20 +83,17 @@ impl ManagementPanel {
 
     pub(super) fn request_outputs(&mut self, device_id: String, endpoint: Option<String>) {
         self.output_query = Some(device_id.clone());
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
         let low_bandwidth = self.low_bandwidth;
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let result = librustdesk::gpui_session::remote_outputs(&device_id, endpoint.as_deref())
                 .await
                 .map_err(|error| error.to_string());
-            let _ = sender.send(Reply::Outputs {
+            Reply::Outputs {
                 device_id,
                 endpoint,
                 low_bandwidth,
                 result,
-            });
-            wake.notify_one();
+            }
         });
     }
 
@@ -129,9 +126,7 @@ impl ManagementPanel {
         if !self.viewers.insert(key.clone()) {
             return;
         }
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let launch = async {
                 let mut command = tokio::process::Command::new(std::env::current_exe()?);
                 command
@@ -159,8 +154,7 @@ impl ManagementPanel {
             let result = launch
                 .await
                 .map_err(|error: std::io::Error| error.to_string());
-            let _ = sender.send(Reply::ViewerClosed(key, result));
-            wake.notify_one();
+            Reply::ViewerClosed(key, result)
         });
     }
 }

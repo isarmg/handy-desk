@@ -27,11 +27,11 @@ use server_foundation::{
     admin_sqlite::SqliteAdministratorStore,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Notify, Semaphore};
 
 fn bearer_token(headers: &HeaderMap) -> AppResult<&str> {
     let authorization = headers.get_all(header::AUTHORIZATION);
@@ -59,9 +59,9 @@ pub struct WorkerState {
     compact_policy: bool,
     compact_wakes: CompactWakes,
     web_directory: Option<Arc<server_foundation::web_assets::DirectoryAssets>>,
-    client_slots: HistoryReads,
-    history_reads: HistoryReads,
-    task_writes: HistoryReads,
+    client_slots: DeviceAdmission,
+    history_reads: DeviceAdmission,
+    task_writes: DeviceAdmission,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct InternalIdentity {
@@ -91,9 +91,9 @@ impl WorkerState {
                 .map(server_foundation::web_assets::DirectoryAssets::new)
                 .transpose()?
                 .map(Arc::new),
-            client_slots: HistoryReads::with_capacity(256),
-            history_reads: HistoryReads::new(),
-            task_writes: HistoryReads::new(),
+            client_slots: DeviceAdmission::new(256),
+            history_reads: DeviceAdmission::new(4),
+            task_writes: DeviceAdmission::new(4),
         })
     }
     /// Explicit opt-in for current compact policy confirmations with a 30-second lease.
@@ -269,53 +269,49 @@ async fn authenticate(
     next.run(request).await
 }
 
-// Do not queue readers behind a busy device. The permits follow the database task and
-// response body, so a timed-out query or a slow reader cannot allocate another page.
+// The permit follows the socket, worker or response bytes that own the resource.
 #[derive(Clone)]
-struct HistoryReads {
-    global: Arc<Semaphore>,
-    devices: Arc<Mutex<HashMap<String, Weak<Semaphore>>>>,
+struct DeviceAdmission {
+    capacity: usize,
+    active: Arc<Mutex<HashSet<Arc<str>>>>,
 }
-struct HistoryReadPermit {
-    _global: OwnedSemaphorePermit,
-    _device: OwnedSemaphorePermit,
+
+struct DevicePermit {
+    active: Arc<Mutex<HashSet<Arc<str>>>>,
+    device: Arc<str>,
 }
-impl HistoryReads {
-    fn new() -> Self {
-        Self::with_capacity(4)
-    }
-    fn with_capacity(capacity: usize) -> Self {
+
+impl DeviceAdmission {
+    fn new(capacity: usize) -> Self {
         Self {
-            global: Arc::new(Semaphore::new(capacity)),
-            devices: Arc::new(Mutex::new(HashMap::new())),
+            capacity,
+            active: Arc::new(Mutex::new(HashSet::new())),
         }
     }
-    fn acquire(&self, device: &str) -> AppResult<HistoryReadPermit> {
-        let busy = || AppError::TooManyRequests { retry_after: 1 };
-        let global = self
-            .global
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| busy())?;
-        let semaphore = {
-            let mut devices = self
-                .devices
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            devices.retain(|_, value| value.strong_count() > 0);
-            if let Some(value) = devices.get(device).and_then(Weak::upgrade) {
-                value
-            } else {
-                let value = Arc::new(Semaphore::new(1));
-                devices.insert(device.to_owned(), Arc::downgrade(&value));
-                value
-            }
-        };
-        let device = semaphore.try_acquire_owned().map_err(|_| busy())?;
-        Ok(HistoryReadPermit {
-            _global: global,
-            _device: device,
+
+    fn acquire(&self, device: &str) -> AppResult<DevicePermit> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if active.len() == self.capacity || active.contains(device) {
+            return Err(AppError::TooManyRequests { retry_after: 1 });
+        }
+        let device = Arc::<str>::from(device);
+        active.insert(Arc::clone(&device));
+        Ok(DevicePermit {
+            active: Arc::clone(&self.active),
+            device,
         })
+    }
+}
+
+impl Drop for DevicePermit {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.device);
     }
 }
 

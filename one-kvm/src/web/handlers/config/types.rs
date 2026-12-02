@@ -1,8 +1,6 @@
 use crate::config::*;
 use crate::error::AppError;
-use crate::rtsp::RtspServiceStatus;
 use crate::rustdesk::config::RustDeskConfig;
-use crate::vnc::VncServiceStatus;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
@@ -1099,10 +1097,10 @@ pub struct RtspStatusResponse {
 }
 
 impl RtspStatusResponse {
-    pub fn new(config: &RtspConfig, status: RtspServiceStatus) -> Self {
+    pub fn stopped(config: &RtspConfig) -> Self {
         Self {
             config: RtspConfigResponse::from(config),
-            service_status: status.to_string(),
+            service_status: "stopped".into(),
         }
     }
 }
@@ -1153,11 +1151,11 @@ pub struct VncStatusResponse {
 }
 
 impl VncStatusResponse {
-    pub fn new(config: &VncConfig, status: VncServiceStatus, connection_count: usize) -> Self {
+    pub fn stopped(config: &VncConfig) -> Self {
         Self {
             config: VncConfigResponse::from(config),
-            service_status: status.to_string(),
-            connection_count: connection_count as u32,
+            service_status: "stopped".into(),
+            connection_count: 0,
         }
     }
 }

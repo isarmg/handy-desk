@@ -676,14 +676,16 @@ impl OperationManager {
         command: Command,
     ) -> AppResult<StoredOperation> {
         let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
-        let device: db::Device = sqlx::query_as(
-            "SELECT * FROM devices WHERE device_id=? AND desktop_controller_id IS NULL",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
-        if device.revoked_at_micros.is_some() {
+        let (installation, capabilities, revoked): (Option<String>, Option<String>, Option<i64>) =
+            sqlx::query_as(
+                "SELECT installation_id,capabilities_json,revoked_at_micros FROM devices \
+                 WHERE device_id=? AND desktop_controller_id IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
+        if revoked.is_some() {
             return Err(AppError::Conflict("设备凭据已撤销".into()));
         }
         // Resolve the identity in the same transaction to fence enrollment/revocation.
@@ -694,16 +696,14 @@ impl OperationManager {
         let binding = Binding {
             manager_id: Uuid::parse_str(&manager).map_err(internal)?,
             device_id: Uuid::parse_str(id).map_err(internal)?,
-            installation_id: device
-                .installation_id
+            installation_id: installation
                 .as_deref()
                 .map(Uuid::parse_str)
                 .transpose()
                 .map_err(internal)?
                 .ok_or_else(|| AppError::Conflict("请先注册 Client".into()))?,
         };
-        let capabilities: Capabilities = device
-            .capabilities_json
+        let capabilities: Capabilities = capabilities
             .as_deref()
             .ok_or_else(|| AppError::Conflict("Client 尚未上报管理能力".into()))
             .and_then(|value| serde_json::from_str(value).map_err(internal))?;

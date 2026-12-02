@@ -4,9 +4,7 @@
 compile_error!("installation support requires x86_64-unknown-linux-gnu");
 pub mod contracts;
 pub mod fs_safety;
-pub mod schema_identity;
-pub mod secret;
-pub mod secret_envelope;
+pub use server_state_contracts::{schema_identity, secret, secret_envelope};
 pub mod sqlite;
 #[cfg(test)]
 pub(crate) fn assert_one_subprocess_test(output: &std::process::Output) {

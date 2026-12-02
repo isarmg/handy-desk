@@ -1,6 +1,6 @@
 //! Live directed permissions for account devices and provisioned instances.
 use crate::{
-    db::{self, Device, accounts::account_access_sql},
+    db::{self, AuthenticatedDevice, Device, accounts::account_access_sql},
     error::{AppError, AppResult},
 };
 use device_management_protocol::{
@@ -14,7 +14,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 pub fn role(device: &Device) -> AppResult<InstanceRole> {
     stored_role(&device.role)
 }
-fn stored_role(role: &str) -> AppResult<InstanceRole> {
+pub(crate) fn stored_role(role: &str) -> AppResult<InstanceRole> {
     match role {
         "controller" => Ok(InstanceRole::Controller),
         "controlled" => Ok(InstanceRole::Controlled),
@@ -301,12 +301,8 @@ impl PolicyShape {
     pub(crate) fn materialize(
         self,
         secrets: &crate::crypto::SecretBox,
-        authenticated: &Device,
+        own_credential: &[u8; 32],
     ) -> AppResult<AccessPolicy> {
-        let own_credential = authenticated
-            .credential_hash
-            .as_deref()
-            .ok_or(AppError::Unauthorized)?;
         let mut peers = Vec::with_capacity(self.peers.len());
         for peer in self.peers {
             let session_key = if self.role == InstanceRole::Controller {
@@ -349,56 +345,43 @@ impl PolicyShape {
 pub async fn policy(
     pool: &SqlitePool,
     secrets: &crate::crypto::SecretBox,
-    authenticated: &Device,
+    authenticated: &AuthenticatedDevice,
     session: Option<&str>,
 ) -> AppResult<AccessPolicy> {
-    let (installation, credential) = policy_authentication(authenticated)?;
     let mut tx = pool.begin().await?;
     let view = read_policy(
         &mut tx,
         &authenticated.device_id,
-        installation,
-        credential,
+        &authenticated.installation_id,
+        &authenticated.credential_hash,
         session,
         false,
     )
     .await?;
-    let full = view.shape.materialize(secrets, authenticated)?;
+    let full = view
+        .shape
+        .materialize(secrets, &authenticated.credential_hash)?;
     tx.commit().await?;
     Ok(full)
 }
 
 pub(crate) async fn policy_projection(
     pool: &SqlitePool,
-    authenticated: &Device,
+    authenticated: &AuthenticatedDevice,
     session: &str,
 ) -> AppResult<PolicyProjection> {
-    let (installation, credential) = policy_authentication(authenticated)?;
     let mut tx = pool.begin().await?;
     let view = read_policy(
         &mut tx,
         &authenticated.device_id,
-        installation,
-        credential,
+        &authenticated.installation_id,
+        &authenticated.credential_hash,
         Some(session),
         true,
     )
     .await?;
     tx.commit().await?;
     Ok(view)
-}
-
-fn policy_authentication(authenticated: &Device) -> AppResult<(&str, &[u8])> {
-    Ok((
-        authenticated
-            .installation_id
-            .as_deref()
-            .ok_or(AppError::Unauthorized)?,
-        authenticated
-            .credential_hash
-            .as_deref()
-            .ok_or(AppError::Unauthorized)?,
-    ))
 }
 
 fn freshness_remaining_ms(seen: Option<i64>, now: i64) -> u16 {

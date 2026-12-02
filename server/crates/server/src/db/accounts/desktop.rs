@@ -1,11 +1,11 @@
 use super::{
     check_device_capacity, check_peer_capacity, manager_id, now_micros, policy_consumers,
-    token_hash,
+    reset_session_state_sql, token_hash,
 };
 use crate::{
     AppError, AppResult,
     crypto::SecretBox,
-    db::{audit, random_authorization_code, random_token},
+    db::{audit, random_authorization_code, random_token, stored_binding},
 };
 use device_management_protocol::{Binding, HostActivation, InstanceRole};
 use sqlx::SqlitePool;
@@ -37,7 +37,7 @@ pub(crate) async fn issue_host_activation(
             "被控服务必须使用独立的安装身份和凭据".into(),
         ));
     }
-    let binding = binding(manager_id, &controller, &installation)?;
+    let binding = stored_binding(manager_id, &controller, &installation)?;
     let ticket = random_token();
     sqlx::query(
         "INSERT INTO desktop_host_activations(controller_id,controller_credential_hash,ticket_hash, \
@@ -103,7 +103,7 @@ pub(crate) async fn redeem_host_activation(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::Unauthorized)?;
-    let public_binding = binding(
+    let public_binding = stored_binding(
         manager_id,
         &activation.controller_id,
         &activation.controller_installation_id,
@@ -145,12 +145,10 @@ pub(crate) async fn redeem_host_activation(
         }
         let host_id = if let Some(host) = existing {
             affected = policy_consumers(&mut tx, &host.device_id, true).await?;
-            let changed = sqlx::query(
-                "UPDATE devices SET installation_id=?,credential_hash=?,session_id=NULL, \
-                 last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL, \
-                 diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? \
-                 WHERE device_id=? AND revoked_at_micros IS NULL",
-            )
+            let changed = sqlx::query(reset_session_state_sql!(
+                "installation_id=?,credential_hash=?",
+                "WHERE device_id=? AND revoked_at_micros IS NULL"
+            ))
             .bind(&installation)
             .bind(credential.as_slice())
             .bind(now)
@@ -209,12 +207,4 @@ pub(crate) async fn redeem_host_activation(
         .await?;
     tx.commit().await?;
     Ok((public_binding, affected))
-}
-
-fn binding(manager_id: Uuid, device_id: &str, installation_id: &str) -> AppResult<Binding> {
-    Ok(Binding {
-        manager_id,
-        device_id: Uuid::parse_str(device_id).map_err(anyhow::Error::from)?,
-        installation_id: Uuid::parse_str(installation_id).map_err(anyhow::Error::from)?,
-    })
 }

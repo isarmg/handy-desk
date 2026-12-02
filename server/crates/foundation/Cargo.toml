@@ -20,6 +20,7 @@ publish = false
 "getrandom" = { "version" = "0.4" }
 "hmac" = { "version" = "0.13.0" }
 "sha2" = { "version" = "0.11.0" }
+server-state-contracts = { path = "../state-contracts" }
 "subtle" = { "version" = "2.6" }
 "thiserror" = { "version" = "2" }
 "axum" = { "version" = "0.8.9" }
@@ -49,8 +50,6 @@ publish = false
 "tracing" = { "version" = "0.1" }
 "tracing-subscriber" = { "version" = "0.3", "default-features" = false, "features" = ["registry"] }
 "zeroize" = { "version" = "1.8" }
-"aes-gcm" = { "version" = "0.11.1" }
-"hkdf" = { "version" = "0.13.0" }
 "url" = { "version" = "2" }
 "uuid" = { "version" = "1", "features" = ["v4"] }
 "anyhow" = { "version" = "1" }

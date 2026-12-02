@@ -2076,7 +2076,6 @@ dependencies = [
 name = "server-foundation"
 version = "1.0.0"
 dependencies = [
- "aes-gcm",
  "anyhow",
  "argon2",
  "async-trait",
@@ -2087,7 +2086,6 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "getrandom 0.4.3",
- "hkdf",
  "hmac",
  "http",
  "http-body",
@@ -2103,6 +2101,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "server-state-contracts",
  "sha2",
  "socket2",
  "sqlx",
@@ -2117,6 +2116,20 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "server-state-contracts"
+version = "1.0.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.4.3",
+ "hkdf",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
  "zeroize",
 ]
 

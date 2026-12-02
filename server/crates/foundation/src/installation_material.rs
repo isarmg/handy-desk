@@ -201,8 +201,8 @@ fn authority_sources() -> Vec<Value> {
             include_bytes!("../schemas/admin/persistent-v1.sql").as_slice(),
         ),
         (
-            "crates/foundation/src/schema_identity/mod.rs",
-            include_bytes!("schema_identity/mod.rs").as_slice(),
+            "crates/state-contracts/src/schema_identity/mod.rs",
+            include_bytes!("../../state-contracts/src/schema_identity/mod.rs").as_slice(),
         ),
         (
             "crates/foundation/src/platform_db/mod.rs",
@@ -213,8 +213,8 @@ fn authority_sources() -> Vec<Value> {
             include_bytes!("../schemas/platform/v1.sql").as_slice(),
         ),
         (
-            "crates/foundation/src/secret_envelope/mod.rs",
-            include_bytes!("secret_envelope/mod.rs").as_slice(),
+            "crates/state-contracts/src/secret_envelope/mod.rs",
+            include_bytes!("../../state-contracts/src/secret_envelope/mod.rs").as_slice(),
         ),
         (
             "crates/foundation/src/installation_material.rs",

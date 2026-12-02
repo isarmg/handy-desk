@@ -1,43 +1,16 @@
-# 开发验证
+# 开发与验证
 
-根工作区包含 Rust 核心、`device-management` 内部管理模块和桌面与移动 GPUI 应用，共用根目录 `Cargo.lock`。`server/` 包含服务端、React 网页和共用设备协议，使用自己的 Cargo 锁文件。Rust 工具链版本为 1.100.0。
-
-输入边界、类型保证、错误传播与热路径简化遵循[避免过度防御性编程](defensive-programming.md)。
-
-管理库检查从仓库根目录运行：
-
-```sh
-cargo fmt -p device-management -p native-management -- --check
-cargo clippy --locked -p device-management -p native-management --all-targets -- -D warnings
-cargo test --locked -p device-management -p native-management
-```
-
-`server/crates/protocol` 是原生应用和服务端使用的设备协议源码。服务端与网页的开发命令见 [服务端验证](../../server/docs/development.md)。
-
-管理库测试覆盖宿主回调、持久结果重放、摘要确认、绑定隔离、授权观察失效、地址上报和严格 TLS 入口。原生管理库还覆盖平台存储、身份恢复及双向会话证明。Windows、Linux、macOS 26 CI 均明确运行两个管理包的测试；移动 CI 使用实际 aarch64 iOS/Android target 检查管理库，Android 使用 API 29 的 NDK 编译器，iOS 最低版本 26。桌面 GPUI 应用 CI 在 `main`、`feat/management-prep` 与 PR 触发对应原生检查；Linux 被控端另编译 DRM 与显示唤醒可选路径。完整构建与实际运行验收应分别记录。
-
-原生应用从 GPUI manifest 构建，复用根工作区的 Rust 核心及 `.cargo/config.toml`。桌面应用默认启用 `native-host`，移动控制端启用 `mobile-management,mobile-session`。工具链见 [原生构建](build-toolchain.md)，入口见 [项目首页](../../README.md)，来源见 [源码整合](source-provenance.md)。
-
-管理层的历史联调验证了 HTTPS 注册、WSS 列表、地址上报、双向配对证明、状态脱敏、撤权与解绑。当前 GPUI UI 直接调用同一原生管理所有者；这些管理测试仍不替代捕获、媒体、输入和物理设备串流验收。
-
-macOS 离线 DMG 更新必须同时提供签名元数据：`--update update.dmg --metadata rustdesk-update.json --signature rustdesk-update.json.sig`。裸 DMG 参数会被拒绝；当前在线更新入口继续使用自己的发行校验流程。
-
-Linux DRM 光标 IPC 的每条 `DrmCursor` 消息必须明确携带布尔字段 `hot_measured`；缺失字段会被拒绝。生产者测量与接收端推断的热点继续分别按显式 `true` / `false` 处理。
-
-## GPUI 产品构建
+使用 Rust 1.100.0 和[原生构建依赖](build-toolchain.md)。桌面应用默认启用被控功能，从仓库根目录运行。
 
 ```sh
 cargo run --locked -p desktop-app
+cargo fmt --manifest-path apps/desktop/Cargo.toml -- --check
+cargo clippy --locked -p desktop-app --all-targets --no-deps -- -D warnings
+cargo test --locked -p desktop-app -p device-management -p native-management
 ```
 
-移动应用在 `apps/mobile` 构建，安装包需要对应平台的打包和验证流程。见 [移动维护说明](../platforms/mobile.md)。
+[移动端](../platforms/mobile.md)启用 `mobile-management,mobile-session`。Windows 安装与驱动测试、Linux Wayland 捕获和 macOS 屏幕录制分别使用对应的[平台流程](../README.md)。账号服务和 One-KVM 各自使用独立的 Cargo 锁文件。[服务端验证](../../server/docs/development.md) · [One-KVM 构建](../../one-kvm/docs/managed-kvm-operations.md)
 
-## GPUI 桌面应用
+测试从公开操作验证连接、权限、持久化和恢复。提交前执行[实机验收](../testing/readiness.md)中受改动影响的项目。实机记录需注明系统、设备及构建提交。
 
-桌面主窗口同时显示远程设备和本机被控设置。控制端和被控端共用服务器上的一个设备 ID，各自使用独立的本地凭据。
-
-- [Windows 11 构建与打包](../platforms/windows.md)
-- [Linux Wayland 构建与运行](../platforms/linux.md)
-- [macOS 26 Apple Silicon 构建与运行](../platforms/macos.md)
-
-Linux/macOS 被控端在已登录的桌面会话中运行。原生 CI 检查编译、单元测试和打包后的命令行入口；图形会话、捕获授权及真实串流另做实机验收。
+共享设备协议位于 `server/crates/protocol`。修改字段、设备绑定或授权时，同时核对独立 Server、内嵌 Server 和原生应用。[编码规则](defensive-programming.md)

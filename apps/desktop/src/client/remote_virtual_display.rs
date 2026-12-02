@@ -63,16 +63,13 @@ impl ManagementPanel {
         editor.result = None;
         let device_id = editor.device_id.clone();
         let endpoint = editor.endpoint.clone();
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let result =
                 gpui_session::remote_virtual_displays(&device_id, endpoint.as_deref(), count)
                     .await
                     .map(|state| project(&state))
                     .map_err(|error| format!("{error:#}"));
-            let _ = sender.send(Reply::RemoteVirtualDisplay(result));
-            wake.notify_one();
+            Reply::RemoteVirtualDisplay(result)
         });
     }
 

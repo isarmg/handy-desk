@@ -43,7 +43,10 @@ pub(super) async fn client_unbind(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn authenticate_device(state: &WorkerState, headers: &HeaderMap) -> AppResult<db::Device> {
+async fn authenticate_device(
+    state: &WorkerState,
+    headers: &HeaderMap,
+) -> AppResult<db::AuthenticatedDevice> {
     require_client_channel(headers)?;
     db::authenticate_device(&state.pool, bearer_token(headers)?).await
 }
@@ -94,7 +97,7 @@ pub(super) async fn client_identity(
         Json(db::binding(&state.pool, &device).await?),
     )
         .into_response();
-    if state.compact_policy && device.backend()? == Backend::Rustdesk {
+    if state.compact_policy && device.backend == Backend::Rustdesk {
         response.headers_mut().insert(
             MANAGEMENT_SUBPROTOCOL_HEADER,
             HeaderValue::from_static(COMPACT_WEBSOCKET_SUBPROTOCOL),
@@ -108,13 +111,9 @@ pub(super) async fn client_connect(
     upgrade: WebSocketUpgrade,
 ) -> AppResult<Response> {
     let device = authenticate_device(&state, &headers).await?;
-    let authenticated_credential_hash = device
-        .credential_hash
-        .clone()
-        .ok_or(AppError::Unauthorized)?;
     let binding = db::binding(&state.pool, &device).await?;
     let endpoint = device.endpoint_binding(binding.manager_id)?;
-    let backend = device.backend()?;
+    let backend = device.backend;
     let (subprotocol, compact) = match headers
         .get("sec-websocket-protocol")
         .and_then(|v| v.to_str().ok())
@@ -142,7 +141,7 @@ pub(super) async fn client_connect(
             let mut pending = None;
             let session = uuid::Uuid::new_v4().to_string();
             tracing::info!(event = "management.instance.connected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
-            if let Err(error) = serve_client(&state, socket, device, &binding, &authenticated_credential_hash, SocketSession { id: &session, compact, endpoint: &endpoint }, &mut pending).await {
+            if let Err(error) = serve_client(&state, socket, &device, &binding, SocketSession { id: &session, compact, endpoint: &endpoint }, &mut pending).await {
                 tracing::warn!(event = "management.instance.connection_failed", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str(), error = ?error, "client session ended with an error");
             }
             if let Some(operation) = pending
@@ -152,16 +151,9 @@ pub(super) async fn client_connect(
                     request_id = request_id.as_str(), error = ?error,
                     "pending operation cleanup failed");
             }
-            let id = endpoint.device_id.to_string();
-            match sqlx::query(
-                "UPDATE devices SET session_id=NULL WHERE device_id=? AND session_id=?",
-            )
-            .bind(&id)
-            .bind(&session)
-            .execute(&state.pool)
-            .await {
-                Ok(result) if state.compact_policy && result.rows_affected() == 1 => {
-                    wake_presence_peers(&state, &id).await;
+            match device.close_session(&state.pool, &session).await {
+                Ok(true) if state.compact_policy => {
+                    wake_presence_peers(&state, &device.device_id).await;
                 }
                 Err(error) => {
                     tracing::warn!(event = "management.instance.cleanup_failed", phase = "session_clear",
@@ -256,7 +248,7 @@ impl CompactPolicy {
 async fn read_compact_policy(
     state: &WorkerState,
     socket: &mut WebSocket,
-    identity: &db::Device,
+    identity: &db::AuthenticatedDevice,
     session: &str,
 ) -> AppResult<crate::access::PolicyProjection> {
     match crate::access::policy_projection(&state.pool, identity, session).await {
@@ -271,11 +263,13 @@ async fn read_compact_policy(
 async fn send_compact_snapshot(
     state: &WorkerState,
     socket: &mut WebSocket,
-    identity: &db::Device,
+    identity: &db::AuthenticatedDevice,
     compact: &mut CompactPolicy,
     shape: PolicyShape,
 ) -> AppResult<()> {
-    let policy = shape.clone().materialize(&state.secrets, identity)?;
+    let policy = shape
+        .clone()
+        .materialize(&state.secrets, &identity.credential_hash)?;
     let snapshot = compact.install(shape, Instant::now())?;
     send(
         socket,
@@ -290,7 +284,7 @@ async fn send_compact_snapshot(
 async fn confirm_policy(
     state: &WorkerState,
     socket: &mut WebSocket,
-    identity: &db::Device,
+    identity: &db::AuthenticatedDevice,
     session: &str,
     compact: &mut CompactPolicy,
     request: RenewalRequest,
@@ -364,9 +358,8 @@ async fn wake_presence_peers(state: &WorkerState, device: &str) {
 async fn serve_client(
     state: &WorkerState,
     mut socket: WebSocket,
-    policy_identity: db::Device,
+    policy_identity: &db::AuthenticatedDevice,
     binding: &Binding,
-    authenticated_credential_hash: &[u8],
     socket_session: SocketSession<'_>,
     pending: &mut Option<server_foundation::operations::StoredOperation>,
 ) -> AppResult<()> {
@@ -384,34 +377,26 @@ async fn serve_client(
         return Err(AppError::Unauthorized);
     }
     let endpoint = socket_session.endpoint;
-    let id = endpoint.device_id.to_string();
+    let id = policy_identity.device_id.as_str();
     let desktop_host = policy_identity.desktop_controller_id.is_some();
     if desktop_host && active_operation.is_some() {
         return Err(AppError::Unauthorized);
     }
-    if capabilities.backend != policy_identity.backend()? {
+    let instance_role = policy_identity.role;
+    if capabilities.backend != policy_identity.backend || capabilities.role != instance_role {
         return Err(AppError::Unauthorized);
     }
-    let instance_role = crate::access::role(&policy_identity)?;
-    if capabilities.role != instance_role {
-        return Err(AppError::Unauthorized);
-    }
-    let capabilities_json =
-        serde_json::to_string(&capabilities).map_err(|error| AppError::Internal(error.into()))?;
-    let wake = state.operations.wake_for_device(&id);
-    let hello_at = db::now_micros()?;
-    let changed=sqlx::query("UPDATE devices SET session_id=?,last_seen_at_micros=?,capabilities_json=?,addresses_json=NULL,addresses_at_micros=NULL WHERE device_id=? AND installation_id=? AND revoked_at_micros IS NULL AND credential_hash=?")
-        .bind(session).bind(hello_at).bind(capabilities_json).bind(&id).bind(endpoint.installation_id.to_string()).bind(authenticated_credential_hash).execute(&state.pool).await?.rows_affected();
-    if changed != 1 {
-        return Err(AppError::Unauthorized);
-    }
+    let wake = state.operations.wake_for_device(id);
+    let hello_at = policy_identity
+        .open_session(&state.pool, session, &capabilities)
+        .await?;
     let _registration = socket_session
         .compact
-        .then(|| state.compact_wakes.register(&id, &wake));
+        .then(|| state.compact_wakes.register(id, &wake));
     let mut reported = state
         .compact_policy
         .then(|| ReportedPresence::new(hello_at));
-    let initial = read_compact_policy(state, &mut socket, &policy_identity, session).await?;
+    let initial = read_compact_policy(state, &mut socket, policy_identity, session).await?;
     for peer in initial.shape.online_endpoints() {
         state.operations.wake_for_device(peer).notify_one();
     }
@@ -419,14 +404,14 @@ async fn serve_client(
         let policy = initial
             .shape
             .clone()
-            .materialize(&state.secrets, &policy_identity)?;
+            .materialize(&state.secrets, &policy_identity.credential_hash)?;
         let revision = compact.install(initial.shape, Instant::now())?;
         (policy, Some(revision))
     } else {
         (
             initial
                 .shape
-                .materialize(&state.secrets, &policy_identity)?,
+                .materialize(&state.secrets, &policy_identity.credential_hash)?,
             None,
         )
     };
@@ -495,7 +480,7 @@ async fn serve_client(
                         return Err(AppError::BadRequest("Client compact message invalid".into()));
                     };
                     // This request does not touch the independent heartbeat or presence clocks.
-                    confirm_policy(state, &mut socket, &policy_identity, session, trial, request).await?;
+                    confirm_policy(state, &mut socket, policy_identity, session, trial, request).await?;
                     continue;
                 }
                 let message = match &frame {
@@ -578,16 +563,16 @@ async fn serve_client(
                     _=>return Err(AppError::Unauthorized),
                 }
                 if presence_changed {
-                    wake_presence_peers(state, &id).await;
+                    wake_presence_peers(state, id).await;
                 }
             }
             notified=async {tokio::select!{_=poll.tick()=>false,_=wake.notified()=>true}}=>{
                 if last_seen.elapsed()>Duration::from_micros(db::SESSION_FRESH_WINDOW_MICROS as u64)||(pending.is_some()&&dispatched.elapsed()>Duration::from_secs(110)){return Err(AppError::Unauthorized);}
                 if let Some(compact) = compact.as_mut() {
                     if notified {
-                        let projection = read_compact_policy(state, &mut socket, &policy_identity, session).await?;
+                        let projection = read_compact_policy(state, &mut socket, policy_identity, session).await?;
                         if compact.shape_changed(&projection.shape) {
-                            send_compact_snapshot(state, &mut socket, &policy_identity, compact, projection.shape).await?;
+                            send_compact_snapshot(state, &mut socket, policy_identity, compact, projection.shape).await?;
                         }
                     } else if !db::current_session(&state.pool, endpoint, session).await? {
                         let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
@@ -595,7 +580,7 @@ async fn serve_client(
                     }
                 } else {
                     let policy = match crate::access::policy(
-                        &state.pool, &state.secrets, &policy_identity, Some(session),
+                        &state.pool, &state.secrets, policy_identity, Some(session),
                     ).await {
                         Err(AppError::Unauthorized) => {
                             let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
@@ -606,13 +591,13 @@ async fn serve_client(
                     send(&mut socket, ManagerMessage::AccessPolicy { policy: Box::new(policy) }).await?;
                 }
                 if pending.is_none() && !desktop_host {
-                    let (operation,mode)=if let Some(unknown)=state.operations.uncertain(&id, &endpoint.installation_id).await?{
+                    let (operation,mode)=if let Some(unknown)=state.operations.uncertain(id, &endpoint.installation_id).await?{
                         if inspected.insert(unknown.operation.operation_id.clone()) {
                             (Some(unknown),DeliveryMode::InspectOnly)
                         } else {
-                            (state.operations.next(&id,session).await?,DeliveryMode::Execute)
+                            (state.operations.next(id,session).await?,DeliveryMode::Execute)
                         }
-                    }else{(state.operations.next(&id,session).await?,DeliveryMode::Execute)};
+                    }else{(state.operations.next(id,session).await?,DeliveryMode::Execute)};
                     if let Some(operation)=operation{
                         let task=state.operations.task(&operation)?;
                         *pending=Some(operation);dispatched=Instant::now();

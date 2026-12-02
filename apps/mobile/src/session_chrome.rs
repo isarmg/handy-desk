@@ -54,8 +54,6 @@ pub struct ChromeModel {
     pub virtual_display_configuration: Option<virtual_displays::form::State>,
     pub virtual_display_pending: bool,
     pub virtual_display_supported: bool,
-    pub virtual_display_driver: String,
-    pub virtual_display_remove_latest_only: bool,
     pub can_add_virtual_display: bool,
     pub virtual_display_ids: Vec<u32>,
     pub current_monitor: Option<usize>,
@@ -593,11 +591,7 @@ impl SessionChrome {
                                 view.bitrate.cancel();
                                 view.media_menu = (view.media_menu != Some(menu)).then_some(menu);
                                 if view.media_menu == Some(MediaMenu::VirtualDisplays)
-                                    && view
-                                        .model
-                                        .virtual_display_configuration
-                                        .as_ref()
-                                        .is_some_and(|state| state.protocol_version >= 1)
+                                    && view.model.virtual_display_state().is_some()
                                 {
                                     cx.emit(ChromeAction::QueryVirtualDisplays);
                                 }

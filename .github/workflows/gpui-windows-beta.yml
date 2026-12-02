@@ -163,22 +163,17 @@ jobs:
       - uses: ./.github/actions/setup-gpui-windows
       - name: Test Windows preview
         run: |
-          cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc
+          & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc 2>&1 |
+            Tee-Object -Variable desktopTests
           if ($LASTEXITCODE -ne 0) { throw 'Desktop application tests failed' }
+          foreach ($test in @(
+            'input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events',
+            'input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta'
+          )) {
+            if ("test $test ... ok" -cnotin $desktopTests) { throw "Required test did not pass: $test" }
+          }
           cargo test --locked -p native-ui --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Shared UI tests failed' }
-      - name: Test pointer click positioning
-        run: |
-          $pointerTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1
-          $pointerExit = $LASTEXITCODE
-          $pointerTests | Write-Output
-          if ($pointerExit -ne 0 -or ($pointerTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Pointer click regression did not run' }
-      - name: Test scroll positioning
-        run: |
-          $scrollTests = & cargo test --locked --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta 2>&1
-          $scrollExit = $LASTEXITCODE
-          $scrollTests | Write-Output
-          if ($scrollExit -ne 0 -or ($scrollTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Scroll position regression did not run' }
   core-tests:
     runs-on: windows-2025
     timeout-minutes: 180

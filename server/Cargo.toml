@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/server", "crates/protocol", "crates/foundation"]
+members = ["crates/server", "crates/protocol", "crates/foundation", "crates/state-contracts"]
 default-members = ["crates/server"]
 resolver = "3"
 

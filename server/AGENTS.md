@@ -29,4 +29,4 @@ Run `cargo fmt --all -- --check`, the affected tests, and
 Server tests use `--test-threads=2` for the shared password-hashing fixtures.
 Record any environment limitations and the existing runtime paths changed.
 
-See [the simplification rules and implementation record](docs/defensive-programming.md).
+See [the implementation rules](docs/defensive-programming.md).

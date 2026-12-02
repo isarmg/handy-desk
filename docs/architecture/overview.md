@@ -19,6 +19,6 @@ Handy Desk Server 提供管理员用户管理、客户端登录、设备地址�
 3. 控制端与被控端通过加密连接相互验证许可。权限撤销或连接中断结束会话。
 4. 桌面会话使用 Sunshine 采集和编码，Moonlight 解码并返回输入。连接及媒体通道均在控制端与被控端之间建立。
 
-服务端沿用 schema revision 6。被控端配置连接地址及共享用户。控制端也可为已授权设备指定手动地址，设备身份验证沿用同一会话许可。
+服务端沿用 schema revision 7。被控端配置连接地址及共享用户。控制端也可为已授权设备指定手动地址，设备身份验证沿用同一会话许可。
 
 [直连设置和验收](../testing/lan-direct.md) · [串流实现](streaming.md) · [账号 API](../../server/docs/access-control.md)

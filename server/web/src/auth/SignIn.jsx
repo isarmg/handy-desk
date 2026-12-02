@@ -14,12 +14,9 @@ export default function SignIn({ onLogin, expired }) {
   function submit(event) {
     event.preventDefault();
     if (!valid) return;
-    void run(async () => {
-      const session = await request(`${ADMIN_AUTH}/login`, {
-        method: 'POST', body: { username, password }, valid: isAdminSession,
-      });
-      onLogin(session);
-    });
+    void run(signal => request(`${ADMIN_AUTH}/login`, {
+      method: 'POST', body: { username, password }, signal, valid: isAdminSession,
+    }), onLogin);
   }
 
   return <main className="login-layout">

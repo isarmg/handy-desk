@@ -1275,8 +1275,6 @@ impl SessionView {
             virtual_display_pending: self.pending_virtual.is_some()
                 || media.virtual_display_pending,
             virtual_display_supported: media.virtual_display_supported,
-            virtual_display_driver: media.virtual_display_driver,
-            virtual_display_remove_latest_only: media.virtual_display_remove_latest_only,
             can_add_virtual_display: media.can_add_virtual_display && !self.view_only,
             virtual_display_ids: media.virtual_display_ids,
             current_monitor: self.current_monitor,

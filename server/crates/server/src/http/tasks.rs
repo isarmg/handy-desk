@@ -1,4 +1,4 @@
-use super::{HistoryReadPermit, InternalIdentity, WorkerState};
+use super::{DevicePermit, InternalIdentity, WorkerState};
 use crate::{
     AppError, AppResult,
     model::OperationResolutionRequest,
@@ -39,14 +39,14 @@ pub(super) fn routes() -> Router<WorkerState> {
 
 struct TaskPageOwner {
     bytes: Vec<u8>,
-    _permit: HistoryReadPermit,
+    _permit: DevicePermit,
 }
 impl AsRef<[u8]> for TaskPageOwner {
     fn as_ref(&self) -> &[u8] {
         &self.bytes
     }
 }
-pub(super) fn task_page_response(bytes: Vec<u8>, permit: HistoryReadPermit) -> Response {
+pub(super) fn task_page_response(bytes: Vec<u8>, permit: DevicePermit) -> Response {
     let bytes = Bytes::from_owner(TaskPageOwner {
         bytes,
         _permit: permit,
@@ -190,7 +190,7 @@ async fn submit_task(
     ))
 }
 pub(super) async fn run_admitted_task_write<T: Send + 'static>(
-    admission: HistoryReadPermit,
+    admission: DevicePermit,
     write: impl std::future::Future<Output = AppResult<T>> + Send + 'static,
 ) -> AppResult<T> {
     // HTTP cancellation cannot release a write slot while its SQLite worker is

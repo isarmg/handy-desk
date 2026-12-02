@@ -7,7 +7,6 @@ compile_error!("Handy Desk Server foundation supports only x86_64-unknown-linux-
 pub mod admin_auth;
 pub mod admin_axum;
 pub mod admin_core;
-pub mod admin_hyper;
 pub mod admin_sqlite;
 pub mod config;
 pub mod configuration_contract;
@@ -18,9 +17,7 @@ pub mod installation_material;
 pub mod log;
 pub mod operations;
 pub mod platform_db;
-pub mod schema_identity;
-pub mod secret;
-pub mod secret_envelope;
+pub use server_state_contracts::{schema_identity, secret, secret_envelope};
 pub mod secure_http;
 pub mod server_cli;
 pub mod server_layout;
@@ -29,5 +26,6 @@ pub mod server_secrets;
 pub mod server_target;
 pub mod sqlite;
 pub mod state_file;
-pub mod testkit;
+#[cfg(test)]
+mod testkit;
 pub mod web_assets;

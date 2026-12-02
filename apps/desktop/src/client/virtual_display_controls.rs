@@ -1,7 +1,8 @@
 pub(super) use native_ui::virtual_display_controls as form;
 
 use super::{
-    ManagementPanel, Reply, compact_form_button, compact_form_row, toolbar_controls::ToolbarMenu,
+    ManagementPanel, Reply, ViewerToolbar, compact_form_button, compact_form_row,
+    toolbar_controls::ToolbarMenu,
 };
 use crate::theme;
 use base::session_protocol::virtual_display::PROTOCOL_VERSION;
@@ -47,7 +48,7 @@ fn local_configuration(state: &form::State, increase: bool) -> Option<VirtualDis
     })
 }
 
-impl ManagementPanel {
+impl ViewerToolbar {
     pub(super) fn virtual_display_menu_enabled(&self) -> bool {
         remote_virtual_display_menu_enabled(
             self.video_state.connected,
@@ -61,7 +62,9 @@ impl ManagementPanel {
             && self.video_state.pending_media.is_none()
             && !self.video_state.virtual_display_pending
     }
+}
 
+impl ManagementPanel {
     fn can_query_local_virtual_displays(&self) -> bool {
         self.host.is_some()
             && gpui_management::local_virtual_display_supported()
@@ -85,8 +88,7 @@ impl ManagementPanel {
         let host = self.host_management().filter(|host| !host.is_closed());
         self.local_virtual_pending = true;
         let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        self.runtime.spawn(async move {
+        self.spawn_reply(async move {
             let operation = async {
                 #[cfg(windows)]
                 if matches!(&request, LocalRequest::Query) {
@@ -101,7 +103,6 @@ impl ManagementPanel {
                             .await
                             .map_err(|error| error.to_string())?;
                         let _ = sender.send(Reply::HostOpened(Ok(host.clone())));
-                        wake.notify_one();
                         host
                     }
                 };
@@ -121,8 +122,7 @@ impl ManagementPanel {
                     Err(_) => Err("尚未确认操作结果，请刷新虚拟显示器状态。".into()),
                 }
             };
-            let _ = sender.send(Reply::VirtualDisplay(result.map(|state| project(&state))));
-            wake.notify_one();
+            Reply::VirtualDisplay(result.map(|state| project(&state)))
         });
     }
 
@@ -215,7 +215,9 @@ impl ManagementPanel {
                 controls.child(div().text_color(rgb(palette.muted)).child(status))
             })
     }
+}
 
+impl ViewerToolbar {
     pub(super) fn query_virtual_displays(&mut self, cx: &mut Context<Self>) {
         if self.remote_virtual_display_idle()
             && remote_configuration(&self.video_state.media_controls).is_some()

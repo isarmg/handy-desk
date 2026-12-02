@@ -1418,20 +1418,32 @@ dependencies = [
 name = "server-install-support"
 version = "1.0.0"
 dependencies = [
- "aes-gcm",
  "futures-executor",
  "getrandom 0.4.3",
- "hkdf",
  "libc",
  "libsqlite3-sys",
  "rustix",
  "serde",
  "serde_json",
+ "server-state-contracts",
  "sha2",
  "sqlx",
  "tempfile",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "server-state-contracts"
+version = "1.0.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.4.3",
+ "hkdf",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
  "zeroize",
 ]
 

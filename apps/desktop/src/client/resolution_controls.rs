@@ -1,4 +1,4 @@
-use super::{ManagementPanel, toolbar_controls::ToolbarMenu};
+use super::{ViewerToolbar, toolbar_controls::ToolbarMenu};
 use crate::{
     dashboard as ui,
     remote_video::{MediaRequest, controller_resolution},
@@ -18,7 +18,7 @@ pub(super) struct ResolutionEditor {
 }
 
 impl ResolutionEditor {
-    pub(super) fn new(cx: &mut Context<ManagementPanel>) -> Self {
+    pub(super) fn new(cx: &mut Context<ViewerToolbar>) -> Self {
         Self {
             width: cx.new(|cx| TextField::new("宽度（像素）", false, cx)),
             height: cx.new(|cx| TextField::new("高度（像素）", false, cx)),
@@ -28,7 +28,7 @@ impl ResolutionEditor {
     }
 }
 
-impl ManagementPanel {
+impl ViewerToolbar {
     pub(super) fn resolution_edit_enabled(&self) -> bool {
         let state = &self.video_state;
         state.connected
@@ -163,7 +163,7 @@ impl ManagementPanel {
     }
 }
 
-impl ManagementPanel {
+impl ViewerToolbar {
     pub(super) fn render_resolution_dropdown(
         &self,
         window: &Window,

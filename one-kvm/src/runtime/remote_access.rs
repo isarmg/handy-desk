@@ -6,7 +6,6 @@ use crate::audio::AudioController;
 use crate::config::{AppConfig, ConfigStore, RtspConfig, VncConfig};
 use crate::error::{AppError, Result};
 use crate::hid::HidController;
-use crate::rtsp::{RtspService, RtspServiceStatus};
 use crate::rustdesk::config::RustDeskConfig;
 use crate::rustdesk::RustDeskService;
 use crate::video::codec_constraints::{
@@ -14,7 +13,6 @@ use crate::video::codec_constraints::{
     StreamCodecConstraints,
 };
 use crate::video::VideoStreamManager;
-use crate::vnc::{VncService, VncServiceStatus};
 
 use super::ConfigApplyOptions;
 
@@ -34,8 +32,6 @@ pub struct RemoteAccessCoordinator {
     hid: Arc<HidController>,
     audio: Arc<AudioController>,
     rustdesk: RwLock<Option<Arc<RustDeskService>>>,
-    vnc: RwLock<Option<Arc<VncService>>>,
-    rtsp: RwLock<Option<Arc<RtspService>>>,
 }
 
 impl RemoteAccessCoordinator {
@@ -53,15 +49,13 @@ impl RemoteAccessCoordinator {
             hid,
             audio,
             rustdesk: RwLock::new(None),
-            vnc: RwLock::new(None),
-            rtsp: RwLock::new(None),
         })
     }
 
     pub async fn start_configured(&self, config: &AppConfig) {
         if let Err(error) = validate_third_party_codec_compatibility(config) {
             tracing::warn!(
-                "Third-party access codec configuration is invalid; RustDesk/VNC/RTSP will not start: {}",
+                "Managed transport codec configuration is invalid; RustDesk will not start: {}",
                 error
             );
             return;
@@ -86,36 +80,6 @@ impl RemoteAccessCoordinator {
             tracing::info!("RustDesk disabled in configuration");
         }
 
-        if config.vnc.enabled {
-            if let Err(error) = self
-                .apply_vnc(
-                    &VncConfig::default(),
-                    &config.vnc,
-                    ConfigApplyOptions::default(),
-                )
-                .await
-            {
-                tracing::error!("Failed to start VNC service: {}", error);
-            }
-        } else {
-            tracing::info!("VNC disabled in configuration");
-        }
-
-        if config.rtsp.enabled {
-            if let Err(error) = self
-                .apply_rtsp(
-                    &RtspConfig::default(),
-                    &config.rtsp,
-                    ConfigApplyOptions::default(),
-                )
-                .await
-            {
-                tracing::error!("Failed to start RTSP service: {}", error);
-            }
-        } else {
-            tracing::info!("RTSP disabled in configuration");
-        }
-
         if let Err(error) = self.enforce_codec_constraints().await {
             tracing::warn!("Failed to enforce startup codec constraints: {}", error);
         }
@@ -124,24 +88,10 @@ impl RemoteAccessCoordinator {
     pub async fn runtime_config(&self) -> AppConfig {
         let mut config = self.config.get().as_ref().clone();
         let rustdesk = self.rustdesk.read().await.clone();
-        let vnc = self.vnc.read().await.clone();
-        let rtsp = self.rtsp.read().await.clone();
 
         config.rustdesk.enabled = rustdesk.is_some_and(|service| service.is_running());
-        config.vnc.enabled = match vnc {
-            Some(service) => matches!(
-                service.status().await,
-                VncServiceStatus::Starting | VncServiceStatus::Running
-            ),
-            None => false,
-        };
-        config.rtsp.enabled = match rtsp {
-            Some(service) => matches!(
-                service.status().await,
-                RtspServiceStatus::Starting | RtspServiceStatus::Running
-            ),
-            None => false,
-        };
+        config.vnc.enabled = false;
+        config.rtsp.enabled = false;
         config
     }
 
@@ -162,22 +112,6 @@ impl RemoteAccessCoordinator {
                 listening: false,
                 listen_port: None,
             },
-        }
-    }
-
-    pub async fn vnc_status(&self) -> (VncServiceStatus, usize) {
-        let service = self.vnc.read().await.clone();
-        match service {
-            Some(service) => (service.status().await, service.connection_count()),
-            None => (VncServiceStatus::Stopped, 0),
-        }
-    }
-
-    pub async fn rtsp_status(&self) -> RtspServiceStatus {
-        let service = self.rtsp.read().await.clone();
-        match service {
-            Some(service) => service.status().await,
-            None => RtspServiceStatus::Stopped,
         }
     }
 
@@ -315,187 +249,28 @@ impl RemoteAccessCoordinator {
         Ok(())
     }
 
-    pub async fn apply_vnc(
-        &self,
-        old_config: &VncConfig,
-        new_config: &VncConfig,
-        options: ConfigApplyOptions,
-    ) -> Result<()> {
-        if new_config.enabled {
-            return Err(AppError::Config(
-                "VNC is unavailable in the XSCC managed KVM product".into(),
-            ));
-        }
-        tracing::info!("Applying VNC config changes...");
-        self.validate_vnc_candidate(new_config, options.runtime_only)
-            .await?;
-
-        let runtime_config = self.runtime_config().await;
-        let will_run = if options.preserve_service_state {
-            runtime_config.vnc.enabled
-        } else {
-            new_config.enabled
-        };
-        if will_run {
-            let mut candidate = runtime_config;
-            candidate.vnc = new_config.clone();
-            candidate.vnc.enabled = true;
-            let constraints = StreamCodecConstraints::from_config(&candidate);
-            match enforce_constraints_with_stream_manager(&self.stream_manager, &constraints).await
-            {
-                Ok(result) if result.changed => {
-                    if let Some(message) = result.message {
-                        tracing::info!("{}", message);
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => tracing::warn!(
-                    "Failed to enforce VNC stream constraints before start: {}",
-                    error
-                ),
-            }
-        }
-
-        let need_restart = options.force
-            || old_config.bind != new_config.bind
-            || old_config.port != new_config.port
-            || old_config.encoding != new_config.encoding
-            || old_config.password != new_config.password
-            || old_config.allow_one_client != new_config.allow_one_client;
-        let current = self.vnc.read().await.clone();
-
-        if !options.preserve_service_state && !new_config.enabled {
-            if let Some(service) = current.as_ref() {
-                service.stop().await?;
-            }
-            *self.vnc.write().await = None;
-        } else if !options.preserve_service_state && new_config.enabled {
-            match current {
-                None => {
-                    let service = Arc::new(VncService::new(
-                        new_config.clone(),
-                        self.stream_manager.clone(),
-                        self.hid.clone(),
-                    ));
-                    *self.vnc.write().await = Some(service.clone());
-                    service.start().await?;
-                    tracing::info!("VNC service started");
-                }
-                Some(service) => {
-                    if matches!(service.status().await, VncServiceStatus::Running) {
-                        if need_restart {
-                            service.restart(new_config.clone()).await?;
-                            tracing::info!("VNC service restarted");
-                        }
-                    } else {
-                        service.update_config(new_config.clone()).await;
-                        service.start().await?;
-                    }
-                }
-            }
-        } else if options.preserve_service_state && need_restart {
-            if let Some(service) = current {
-                let mut runtime_config = new_config.clone();
-                runtime_config.enabled = true;
-                service.restart(runtime_config).await?;
-            }
-        }
-
-        self.log_enforced_constraints().await?;
-        Ok(())
+    pub async fn apply_disabled_vnc(&self, config: &VncConfig, runtime_only: bool) -> Result<()> {
+        let mut candidate = self.candidate_config(runtime_only).await;
+        candidate.vnc = config.clone();
+        validate_third_party_codec_compatibility(&candidate)?;
+        self.log_enforced_constraints().await
     }
 
-    pub async fn apply_rtsp(
-        &self,
-        old_config: &RtspConfig,
-        new_config: &RtspConfig,
-        options: ConfigApplyOptions,
-    ) -> Result<()> {
-        if new_config.enabled {
-            return Err(AppError::Config(
-                "RTSP is unavailable in the XSCC managed KVM product".into(),
-            ));
-        }
-        tracing::info!("Applying RTSP config changes...");
-        self.validate_rtsp_candidate(new_config, options.runtime_only)
-            .await?;
-
-        let need_restart = options.force
-            || old_config.bind != new_config.bind
-            || old_config.port != new_config.port
-            || old_config.path != new_config.path
-            || old_config.codec != new_config.codec
-            || old_config.username != new_config.username
-            || old_config.password != new_config.password
-            || old_config.allow_one_client != new_config.allow_one_client;
-        let current = self.rtsp.read().await.clone();
-
-        if !options.preserve_service_state && !new_config.enabled {
-            if let Some(service) = current.as_ref() {
-                service.stop().await.map_err(|error| {
-                    AppError::Config(format!("Failed to stop RTSP service: {error}"))
-                })?;
-            }
-            *self.rtsp.write().await = None;
-        } else if !options.preserve_service_state && new_config.enabled {
-            match current {
-                None => {
-                    let service = Arc::new(RtspService::new(
-                        new_config.clone(),
-                        self.stream_manager.clone(),
-                    ));
-                    *self.rtsp.write().await = Some(service.clone());
-                    service.start().await?;
-                    tracing::info!("RTSP service started");
-                }
-                Some(service) => {
-                    if matches!(service.status().await, RtspServiceStatus::Running) {
-                        if need_restart {
-                            service.restart(new_config.clone()).await?;
-                            tracing::info!("RTSP service restarted");
-                        }
-                    } else {
-                        service.update_config(new_config.clone()).await;
-                        service.start().await?;
-                    }
-                }
-            }
-        } else if options.preserve_service_state && need_restart {
-            if let Some(service) = current {
-                let mut runtime_config = new_config.clone();
-                runtime_config.enabled = true;
-                service.restart(runtime_config).await?;
-            }
-        }
-
-        self.log_enforced_constraints().await?;
-        Ok(())
+    pub async fn apply_disabled_rtsp(&self, config: &RtspConfig, runtime_only: bool) -> Result<()> {
+        let mut candidate = self.candidate_config(runtime_only).await;
+        candidate.rtsp = config.clone();
+        validate_third_party_codec_compatibility(&candidate)?;
+        self.log_enforced_constraints().await
     }
 
     pub async fn shutdown(&self) {
         let rustdesk = self.rustdesk.write().await.take();
-        let vnc = self.vnc.write().await.take();
-        let rtsp = self.rtsp.write().await.take();
 
         if let Some(service) = rustdesk {
             if let Err(error) = service.stop().await {
                 tracing::warn!("Failed to stop RustDesk service: {}", error);
             } else {
                 tracing::info!("RustDesk service stopped");
-            }
-        }
-        if let Some(service) = vnc {
-            if let Err(error) = service.stop().await {
-                tracing::warn!("Failed to stop VNC service: {}", error);
-            } else {
-                tracing::info!("VNC service stopped");
-            }
-        }
-        if let Some(service) = rtsp {
-            if let Err(error) = service.stop().await {
-                tracing::warn!("Failed to stop RTSP service: {}", error);
-            } else {
-                tracing::info!("RTSP service stopped");
             }
         }
     }
@@ -507,26 +282,6 @@ impl RemoteAccessCoordinator {
     ) -> Result<()> {
         let mut candidate = self.candidate_config(runtime_only).await;
         candidate.rustdesk = new_config.clone();
-        validate_third_party_codec_compatibility(&candidate)
-    }
-
-    async fn validate_vnc_candidate(
-        &self,
-        new_config: &VncConfig,
-        runtime_only: bool,
-    ) -> Result<()> {
-        let mut candidate = self.candidate_config(runtime_only).await;
-        candidate.vnc = new_config.clone();
-        validate_third_party_codec_compatibility(&candidate)
-    }
-
-    async fn validate_rtsp_candidate(
-        &self,
-        new_config: &RtspConfig,
-        runtime_only: bool,
-    ) -> Result<()> {
-        let mut candidate = self.candidate_config(runtime_only).await;
-        candidate.rtsp = new_config.clone();
         validate_third_party_codec_compatibility(&candidate)
     }
 

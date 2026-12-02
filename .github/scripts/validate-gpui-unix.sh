@@ -6,6 +6,10 @@ features=$2
 core_features=$3
 manifest=apps/desktop/Cargo.toml
 
+test_passed() {
+    grep -Fxq "test $2 ... ok" "$1" || { echo "Required test did not pass: $2" >&2; return 1; }
+}
+
 check_codec_only() {
     cargo check --locked -p scrap --lib --no-default-features --target "$target"
     cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
@@ -36,47 +40,51 @@ case $4 in
     tests) ;;
     *) echo 'Expected lint, tests or app' >&2; exit 2 ;;
 esac
-cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target"
+test_logs=$(mktemp -d)
+trap 'rm -rf -- "$test_logs"' EXIT
+desktop_tests="$test_logs/desktop.log"
+cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" 2>&1 | tee "$desktop_tests"
+test_passed "$desktop_tests" input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events
+test_passed "$desktop_tests" input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta
 cargo test --locked -p native-ui --target "$target"
-pointer_tests=$(cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1) || { printf '%s\n' "$pointer_tests"; exit 1; }
-printf '%s\n' "$pointer_tests"
-grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$pointer_tests" || { echo 'Pointer click regression did not run' >&2; exit 1; }
-scroll_tests=$(cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" input::tests::scroll_position_matches_pointer_coordinates_and_keeps_delta 2>&1) || { printf '%s\n' "$scroll_tests"; exit 1; }
-printf '%s\n' "$scroll_tests"
-grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$scroll_tests" || { echo 'Scroll position regression did not run' >&2; exit 1; }
-# Test the same native role feature set that ships. Keep every test enabled.
 if [[ $target == x86_64-unknown-linux-gnu ]]; then
     pipewire_tests=$(cargo test --locked -p scrap --lib --no-default-features --features wayland --target "$target" pixel_layout_tests:: 2>&1) || { printf '%s\n' "$pipewire_tests"; exit 1; }
     printf '%s\n' "$pipewire_tests"
     grep -Eq '^test result: ok\. 2 passed; 0 failed;' <<< "$pipewire_tests" || { echo 'PipeWire frame layout regressions did not both run' >&2; exit 1; }
-    source_test=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" pulse_sources::tests::default_input_uses_the_recording_source 2>&1) || { printf '%s\n' "$source_test"; exit 1; }
-    printf '%s\n' "$source_test"
-    grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$source_test" || { echo 'Default audio input regression did not run' >&2; exit 1; }
-    # Identify the last native test if the process exits through a signal rather than a Rust panic.
-    RUST_BACKTRACE=1 cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" -- --test-threads=1 --nocapture
-    # Keep the original parallel coverage and Cargo's dynamic-library environment.
-    # Trace only the test child; retain ASLR and the runner's existing ptrace policy.
-    command -v gdb >/dev/null
-    native_gdb_commands=$(mktemp /tmp/native-core-tests.XXXXXX)
-    trap 'rm -f -- "$native_gdb_commands"' EXIT
-    cat > "$native_gdb_commands" <<'GDB'
+fi
+
+# Reuse Cargo's dynamic library environment when collecting a failure backtrace.
+core_command=(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target")
+core_tests="${NATIVE_CORE_TEST_LOG:-"$test_logs/core.log"}"
+core_exit=0
+RUST_BACKTRACE=1 "${core_command[@]}" 2>&1 | tee "$core_tests" || core_exit=$?
+if (( core_exit != 0 )); then
+    if [[ $target == x86_64-unknown-linux-gnu ]] && command -v gdb >/dev/null; then
+        native_gdb_commands="$test_logs/diagnose.gdb"
+        cat > "$native_gdb_commands" <<'GDB'
 set disable-randomization off
 set print thread-events off
-set follow-fork-mode parent
 set detach-on-fork on
 run
 thread apply all bt
 quit
 GDB
-    timeout --preserve-status --kill-after=10s 10m env RUST_BACKTRACE=1 \
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="gdb -nx -batch --return-child-result -x $native_gdb_commands --args" \
-        cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" -- --nocapture
-else
-    cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target"
+        timeout --preserve-status --kill-after=10s 10m env RUST_BACKTRACE=1 \
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="gdb -nx -batch --return-child-result -x $native_gdb_commands --args" \
+            "${core_command[@]}" -- --nocapture || true
+    fi
+    exit "$core_exit"
 fi
-modifier_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" server::input_service::modifier_keys::tests:: 2>&1) || { printf '%s\n' "$modifier_tests"; exit 1; }
-printf '%s\n' "$modifier_tests"
-grep -Eq '^test result: ok\. 3 passed; 0 failed;' <<< "$modifier_tests" || { echo 'Modifier ownership regressions did not run all three tests' >&2; exit 1; }
+for test in mixed_modifier_owners_release_only_the_last_owner \
+    queued_revocation_disconnect_and_reconnect_have_balanced_edges \
+    timeout_and_forced_reset_do_not_leave_stale_owners_or_repeat_commands; do
+    test_passed "$core_tests" "server::input_service::modifier_keys::tests::$test"
+done
+test_passed "$core_tests" management::sunshine_session::tests::admission_caps_pending_connections_and_evicts_only_the_oldest
+test_passed "$core_tests" gpui_session::connection::tests::connected_without_video_still_reports_a_failed_address
+if [[ $target == x86_64-unknown-linux-gnu ]]; then
+    test_passed "$core_tests" platform::linux::pulse_sources::tests::default_input_uses_the_recording_source
+fi
 decode_tests=$(cargo test --locked -p hardware-video-codecs --lib --target "$target" ffmpeg_ram:: -- --nocapture 2>&1) || { printf '%s\n' "$decode_tests"; exit 1; }
 printf '%s\n' "$decode_tests"
 grep -Eq '^test result: ok\. 8 passed; 0 failed;' <<< "$decode_tests" || { echo 'Native RAM codec tests did not run all eight tests' >&2; exit 1; }
@@ -84,13 +92,10 @@ mux_test=$(cargo test --locked -p hardware-video-codecs --lib --target "$target"
 printf '%s\n' "$mux_test"
 grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$mux_test" || { echo 'Native MP4 mux test did not run' >&2; exit 1; }
 if [[ $target == aarch64-apple-darwin ]]; then
-    audio_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" client::audio_state_tests::playback_sessions_shrink_backlogs_independently 2>&1) || { printf '%s\n' "$audio_tests"; exit 1; }
-    printf '%s\n' "$audio_tests"
-    grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$audio_tests" || { echo 'Audio playback backlog regression did not run' >&2; exit 1; }
+    test_passed "$core_tests" client::audio_state_tests::playback_sessions_shrink_backlogs_independently
     if [[ ,$core_features, == *,gpui-host,* ]]; then
-        virtual_display_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" virtual_display_manager::tests:: 2>&1) || { printf '%s\n' "$virtual_display_tests"; exit 1; }
-        printf '%s\n' "$virtual_display_tests"
-        grep -Eq '^test result: ok\. 2 passed; 0 failed;' <<< "$virtual_display_tests" || { echo 'macOS virtual display tests did not all run' >&2; exit 1; }
+        test_passed "$core_tests" virtual_display_manager::tests::accepts_a_temporary_custom_display_and_removal
+        test_passed "$core_tests" virtual_display_manager::tests::rejects_persistent_or_unbounded_display_operations
     fi
 fi
 parse_tests=$(cargo test --locked -p enigo --lib --target "$target" dsl::tests::parse_error_display_describes_the_invalid_input 2>&1) || { printf '%s\n' "$parse_tests"; exit 1; }
@@ -122,8 +127,3 @@ if [[ $target == x86_64-unknown-linux-gnu ]]; then
         grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing upload tests: $filter" >&2; exit 1; }
     done
 fi
-for filter in management::sunshine_session::tests gpui_session::connection::tests; do
-    output=$(cargo test --locked --lib --no-default-features --features "$core_features" --target "$target" "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
-    printf '%s\n' "$output"
-    grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing streaming tests: $filter" >&2; exit 1; }
-done
