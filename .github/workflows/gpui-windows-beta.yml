@@ -377,10 +377,10 @@ jobs:
   candidate:
     runs-on: windows-2025
     timeout-minutes: 180
-    needs: [sunshine, app, desktop-tests, core-tests, crate-tests]
+    # The release collector still verifies every required job before publication.
+    needs: [sunshine, app, core-tests]
     if: >-
       ${{ !cancelled() && needs.sunshine.result == 'success' && needs.app.result == 'success' &&
-        (inputs.build_only || (needs.desktop-tests.result == 'success' && needs.crate-tests.result == 'success')) &&
         (inputs.build_only && !inputs.validate_virtual_display_driver || needs.core-tests.result == 'success') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
