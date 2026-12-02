@@ -46,8 +46,9 @@ def required_native_jobs(workflow):
         return {
             'sunshine': ('Build vendored Windows Sunshine host',),
             'app': ('Build standalone executable',),
-            'desktop-tests': ('Test desktop package capability gate', 'Check formatting',
-                              'Lint Windows preview', 'Test Windows preview'),
+            'desktop-lint': ('Test desktop package capability gate', 'Check formatting',
+                             'Lint Windows preview'),
+            'desktop-tests': ('Test Windows preview',),
             'core-tests': (
                 'Test native session and host regression coverage',
                 'Test encrypted management handshake and connection-close errors',
