@@ -81,8 +81,20 @@ jobs:
 
       - name: Install native build prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev cmake ninja-build pkg-config
+          missing=()
+          for tool in clang:clang cmake:cmake ninja:ninja-build pkg-config:pkg-config; do
+            command -v "${tool%%:*}" >/dev/null || missing+=("${tool#*:}")
+          done
+          if ! ldconfig -p | grep -E 'libclang(-[0-9]+)?\.so(\.|[[:space:]])' >/dev/null; then
+            missing+=(libclang-dev)
+          fi
+          if [[ "$FLAVOR" == management ]] && ! command -v nasm >/dev/null; then
+            missing+=(nasm)
+          fi
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
 
       - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
         id: ndk
@@ -92,9 +104,7 @@ jobs:
 
       - name: Prepare management codec build tools
         if: matrix.flavor != 'smoke'
-        run: |
-          sudo apt-get install -y nasm
-          mkdir -p "$GITHUB_WORKSPACE/.vcpkg-binary-cache"
+        run: mkdir -p "$GITHUB_WORKSPACE/.vcpkg-binary-cache"
 
       - name: Setup pinned management codec dependencies
         if: matrix.flavor != 'smoke'
