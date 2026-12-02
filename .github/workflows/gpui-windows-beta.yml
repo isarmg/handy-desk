@@ -256,7 +256,9 @@ jobs:
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "ipc::ipc_auth::tests"
       - name: Test host management authorization policy
         if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "management::host_tests"
+        run: |
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "management::host_tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui_host::windows_management::tests::bridge_startup_ack_survives_framed_ipc" -ExpectedPassed 1
       - name: Test native codec probe parser and failure handling
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::hwcodec::tests"

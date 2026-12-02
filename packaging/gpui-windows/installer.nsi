@@ -22,7 +22,7 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk"
-!define MUI_WELCOMEPAGE_TEXT "This unsigned build installs Handy Desk and registers a LocalSystem service for hosting. The controller starts with standard user permissions. Open host settings with administrator approval. Signed virtual display driver files are included; the driver is installed on demand for an authorized virtual display request or headless session. Program-scoped inbound TCP and UDP firewall rules are installed and removed with the host. Close the application before removal. Device identity and configuration are preserved on uninstall."
+!define MUI_WELCOMEPAGE_TEXT "This unsigned build installs Handy Desk and registers a LocalSystem service for hosting. The controller and settings open with standard user permissions. Managing the LocalSystem host service requires administrator approval. Signed virtual display driver files are included; the driver is installed on demand for an authorized virtual display request or headless session. Program-scoped inbound TCP and UDP firewall rules are installed and removed with the host. Close the application before removal. Device identity and configuration are preserved on uninstall."
 !macro AddSunshineFirewall Protocol
   ClearErrors
   StrCpy $0 -1

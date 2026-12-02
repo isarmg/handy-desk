@@ -10,6 +10,7 @@ use hbb_common::{
     bail,
     tokio::{
         self,
+        io::{AsyncRead, AsyncWrite},
         sync::{mpsc, oneshot},
         task::JoinHandle,
     },
@@ -135,10 +136,17 @@ async fn forward(mut connection: Connection, mut receiver: mpsc::Receiver<Pendin
     }
 }
 
-async fn read_reply(connection: &mut Connection) -> ResultType<Reply> {
-    match connection.next().await? {
+async fn read_reply<T: AsyncRead + AsyncWrite + Unpin>(
+    connection: &mut ConnectionTmpl<T>,
+) -> ResultType<Reply> {
+    match connection
+        .next()
+        .await
+        .context("The host settings helper connection ended while reading its reply")?
+    {
         Some(Data::ManagedReply(reply)) => Ok(reply),
-        _ => bail!("Invalid host settings response"),
+        Some(_) => bail!("Unexpected host settings response"),
+        None => bail!("Malformed host settings response"),
     }
 }
 
@@ -146,7 +154,7 @@ fn decode_reply(reply: Reply) -> ResultType<Value> {
     match (reply.value, reply.error) {
         (Some(value), None) => Ok(value),
         (None, Some(error)) => bail!("{error}"),
-        _ => bail!("Invalid host settings response"),
+        _ => bail!("Malformed host settings response"),
     }
 }
 
@@ -200,12 +208,10 @@ async fn serve(id: Uuid, controller_pid: u32) -> ResultType<()> {
     ipc::ensure_peer_executable_matches_current_by_pid_opt(Some(peer_pid), "")?;
     let mut connection = ConnectionTmpl::new(pipe);
     connection.set_max_packet_length(MAX_PACKET_LENGTH);
-    let startup = super::initialize(true)
-        .map(|()| Value::Null)
-        .map_err(hbb_common::anyhow::Error::msg);
+    let startup = super::initialize(true);
     let ready = startup.is_ok();
     connection
-        .send(&Data::ManagedReply(make_reply(startup)))
+        .send(&Data::ManagedReply(startup_reply(startup)))
         .await?;
     if !ready {
         return Ok(());
@@ -218,6 +224,15 @@ async fn serve(id: Uuid, controller_pid: u32) -> ResultType<()> {
         connection.send(&Data::ManagedReply(reply)).await?;
     }
     Ok(())
+}
+
+fn startup_reply(initialized: Result<(), String>) -> Reply {
+    // A JSON null would deserialize as None in Reply.value.
+    make_reply(
+        initialized
+            .map(|()| Value::Bool(true))
+            .map_err(hbb_common::anyhow::Error::msg),
+    )
 }
 
 fn make_reply(result: ResultType<Value>) -> Reply {
@@ -233,6 +248,34 @@ fn make_reply(result: ResultType<Value>) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bridge_startup_ack_survives_framed_ipc() -> ResultType<()> {
+        let (controller, helper) = tokio::io::duplex(1024);
+        let mut controller = ConnectionTmpl::new(controller);
+        let mut helper = ConnectionTmpl::new(helper);
+
+        helper
+            .send(&Data::ManagedReply(startup_reply(Ok(()))))
+            .await?;
+        assert_eq!(
+            decode_reply(read_reply(&mut controller).await?)?,
+            Value::Bool(true)
+        );
+
+        helper
+            .send(&Data::ManagedReply(startup_reply(Err(
+                "Host service is unavailable".into(),
+            ))))
+            .await?;
+        assert_eq!(
+            decode_reply(read_reply(&mut controller).await?)
+                .unwrap_err()
+                .to_string(),
+            "Host service is unavailable"
+        );
+        Ok(())
+    }
 
     #[test]
     fn bridge_accepts_settings_and_rejects_controller_session_requests() {

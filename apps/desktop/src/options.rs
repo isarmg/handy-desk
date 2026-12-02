@@ -168,7 +168,7 @@ impl Default for Options {
 fn help_text() -> String {
     let (name, normal) = if cfg!(feature = "native-host") {
         let normal = if cfg!(windows) {
-            "handy-desk.exe opens the controller. Switch to host settings in the same window or start there with --host. Host settings require administrator approval and use the installed SYSTEM service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)"
+            "handy-desk.exe opens the controller. Switch to host settings in the same window or start there with --host. Select 管理被控 to request administrator approval for the installed SYSTEM service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)"
         } else if crate::virtual_display_cli::SUPPORTED_BUILD {
             "handy-desk opens the controller. Switch to host settings in the same window or start there with --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
         } else {

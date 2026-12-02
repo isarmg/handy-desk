@@ -2,7 +2,11 @@ use super::{
     ManagementAction, ManagementPanel, Reply, compact_form_button, compact_form_card,
     compact_form_row,
 };
-use crate::{host_address, text_field::TextField, theme::Palette};
+use crate::{
+    host_address,
+    text_field::TextField,
+    theme::{self, Palette},
+};
 use base::direct_transport::client::DIRECT_PORT;
 use gpui::{
     App, AppContext, Context, Entity, EntityInputHandler, Window, div, prelude::*, px, rgb,
@@ -76,6 +80,53 @@ impl HostSettings {
 }
 
 impl ManagementPanel {
+    pub(super) fn render_locked_host_settings(
+        &self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let placeholder = |text: &str| {
+            div()
+                .relative()
+                .h(px(theme::COMPACT_CONTROL_HEIGHT))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_color(rgb(palette.muted))
+                .child(theme::surface(
+                    rgb(palette.panel),
+                    Some(rgb(palette.border)),
+                    theme::CONTROL_EXTENT,
+                ))
+                .child(div().truncate().child(text.to_owned()))
+        };
+        compact_form_card(palette)
+            .child(
+                compact_form_row("监听端口")
+                    .child(placeholder("—").w(px(72.)).flex_shrink_0())
+                    .child(
+                        compact_form_button(
+                            "manage-host",
+                            if self.status_pending {
+                                "等待确认…"
+                            } else {
+                                "管理被控"
+                            },
+                            true,
+                            !self.status_pending,
+                            palette,
+                        )
+                        .role(gpui::Role::Button)
+                        .accessibility_id("host-manage")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.open_host_management();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(compact_form_row("被控地址").child(placeholder("IP 或域名").flex_1().min_w_0()))
+    }
+
     pub(super) fn request_host_port(&mut self, requested: Option<u16>) {
         let (Some(connection), Some(host)) = (self.host_management(), &mut self.host) else {
             return;

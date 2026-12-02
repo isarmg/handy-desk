@@ -139,6 +139,9 @@ impl EventEmitter<ManagementPage> for ManagementPanel {}
 
 impl ManagementPanel {
     fn open_host_management(&mut self) {
+        if !self.needs_host_management() || self.status_pending || self.action_pending {
+            return;
+        }
         self.management_connection = None;
         self.status_pending = true;
         self.manual_refresh_pending = true;
@@ -156,12 +159,13 @@ impl ManagementPanel {
         if self.action_pending {
             return;
         }
-        if self.host.is_some()
-            && manual
-            && !self.status_pending
-            && self.host_management().is_none_or(|host| host.is_closed())
+        if refresh_can_open_host_management(manual, self.status_pending)
+            && self.needs_host_management()
         {
             self.open_host_management();
+            return;
+        }
+        if self.host_settings_locked() {
             return;
         }
         let Some(connection) = self.management_connection.clone() else {
@@ -189,7 +193,19 @@ impl ManagementPanel {
     }
 
     fn initialized(&self) -> bool {
-        self.management_connection.is_some()
+        self.management_connection.is_some() && !self.host_settings_locked()
+    }
+
+    fn host_settings_locked(&self) -> bool {
+        cfg!(windows) && self.needs_host_management()
+    }
+
+    fn needs_host_management(&self) -> bool {
+        self.host.is_some()
+            && match &self.management_connection {
+                Some(ManagementConnection::Host(host)) => host.is_closed(),
+                _ => true,
+            }
     }
 
     fn host_management(&self) -> Option<HostManagement> {
@@ -440,7 +456,7 @@ impl ManagementPanel {
                             self.request_host_port(None);
                         }
                         Err(error) => {
-                            self.status_error = Some(format!("无法打开被控设置：{error}"));
+                            self.status_error = Some(error);
                         }
                     }
                     changed = true;
@@ -614,14 +630,20 @@ impl ManagementPanel {
                 .text_size(px(12.))
                 .line_height(px(18.))
         };
-        let configured = self.status.as_ref().is_some_and(|status| status.configured);
+        let host_locked = self.host_settings_locked();
+        let configured =
+            !host_locked && self.status.as_ref().is_some_and(|status| status.configured);
         let idle = self.can_act();
-        let online = self.current_peer_status().is_some();
+        let online = !host_locked && self.current_peer_status().is_some();
         let opening_host = self.host.is_some() && !self.initialized() && self.status_pending;
-        let status_text = if opening_host {
+        let status_text = if opening_host && host_locked {
+            "等待管理员确认"
+        } else if opening_host {
             "正在打开被控设置"
         } else if self.status_error.is_some() {
             "状态待同步"
+        } else if host_locked {
+            "需管理员确认"
         } else if self.host.is_some()
             && self
                 .status
@@ -691,18 +713,6 @@ impl ManagementPanel {
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(page))),
                         )
                     })
-                    .when_some(
-                        self.status
-                            .as_ref()
-                            .filter(|_| self.host.is_none())
-                            .and_then(|status| status.server.clone()),
-                        |actions, server| {
-                            actions.child(
-                                header_button("access-settings", "访问设置", false, true)
-                                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&server))),
-                            )
-                        },
-                    )
                     .when(configured, |actions| {
                         let peers = self
                             .status
@@ -793,28 +803,30 @@ impl ManagementPanel {
                             })),
                         )
                     })
-                    .child(
-                        header_button(
-                            "refresh",
-                            if opening_host {
-                                "正在打开…"
-                            } else if self.manual_refresh_pending {
-                                "刷新中…"
-                            } else if self.host.is_some() && !self.initialized() {
-                                "重试"
-                            } else {
-                                "刷新"
-                            },
-                            false,
-                            (idle || self.host.is_some())
-                                && !self.manual_refresh_pending
-                                && !self.action_pending,
+                    .when(!host_locked, |row| {
+                        row.child(
+                            header_button(
+                                "refresh",
+                                if opening_host {
+                                    "正在打开…"
+                                } else if self.manual_refresh_pending {
+                                    "刷新中…"
+                                } else if self.host.is_some() && !self.initialized() {
+                                    "重试"
+                                } else {
+                                    "刷新"
+                                },
+                                false,
+                                (idle || self.host.is_some())
+                                    && !self.manual_refresh_pending
+                                    && !self.action_pending,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.refresh(true);
+                                cx.notify();
+                            })),
                         )
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.refresh(true);
-                            cx.notify();
-                        })),
-                    )
+                    })
                     .when(
                         configured
                             && self.status.as_ref().is_some_and(|status| {
@@ -999,20 +1011,27 @@ impl Render for ManagementPanel {
                 )
             })
             .when_some(self.status_error.clone(), |root, error| {
+                let (title, detail) = if self.host.is_some() {
+                    ("被控服务暂不可用", error)
+                } else {
+                    (
+                        "设备状态暂不可用",
+                        format!("列表可能已过期，请刷新或检查本机服务。{error}"),
+                    )
+                };
                 root.child(
                     ui::card(palette)
                         .gap_2()
                         .text_color(rgb(palette.danger))
-                        .child("设备状态暂不可用")
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .child(format!("列表可能已过期，请刷新或检查本机服务。{error}")),
-                        ),
+                        .child(title)
+                        .child(div().text_size(px(13.)).child(detail)),
                 )
             });
         let show_sign_in = self.show_login && self.initialized() && self.status.is_some();
         if let Some(host) = &self.host {
+            if self.host_settings_locked() {
+                return panel.child(self.render_locked_host_settings(palette, cx));
+            }
             if !self.initialized() {
                 return panel;
             }
@@ -2109,6 +2128,10 @@ fn management_actions_enabled(initialized: bool, action_pending: bool) -> bool {
     initialized && !action_pending
 }
 
+fn refresh_can_open_host_management(manual: bool, status_pending: bool) -> bool {
+    !cfg!(windows) && manual && !status_pending
+}
+
 fn empty_device_list_message(
     configured: bool,
     role_matches: Option<bool>,
@@ -2230,6 +2253,16 @@ mod tests {
         assert!(management_actions_enabled(true, false));
         assert!(!management_actions_enabled(true, true));
         assert!(!management_actions_enabled(false, false));
+    }
+
+    #[test]
+    fn host_page_entry_and_refresh_only_start_background_management_on_unix() {
+        assert_eq!(
+            super::refresh_can_open_host_management(true, false),
+            !cfg!(windows)
+        );
+        assert!(!super::refresh_can_open_host_management(false, false));
+        assert!(!super::refresh_can_open_host_management(true, true));
     }
 
     #[test]
