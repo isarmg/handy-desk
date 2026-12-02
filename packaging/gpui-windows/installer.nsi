@@ -18,7 +18,7 @@ OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\Handy Desk"
 RequestExecutionLevel admin
 ManifestSupportedOS all
-SetCompressor /SOLID lzma
+SetCompressor /SOLID zlib
 ShowInstDetails show
 ShowUninstDetails show
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk"

@@ -12,6 +12,9 @@ permissions:
 concurrency:
   group: gpui-ios-management-${{ github.ref }}
   cancel-in-progress: false
+env:
+  IOS_RUST_TOOLCHAIN: '1.100.0'
+  IOS_DEPLOYMENT_TARGET: '26.0'
 jobs:
   device-preview:
     runs-on: macos-26
@@ -35,7 +38,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: '1.100.0'
+          toolchain: ${{ env.IOS_RUST_TOOLCHAIN }}
           targets: aarch64-apple-ios
           components: rustfmt, clippy
       - name: Verify source and device SDK
@@ -50,14 +53,14 @@ jobs:
           python3 .github/scripts/test-gpui-ios-package.py
           python3 .github/scripts/test-gpui-mobile-test-gate.py
           mkdir -p "$GITHUB_WORKSPACE/.vcpkg-binary-cache"
-          brew install nasm
+          command -v nasm >/dev/null || brew install nasm
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
-          workspaces: |
-            apps/mobile
-            vendor/gpui
-          key: gpui-ios26-${{ steps.apple.outputs.xcode }}-${{ steps.apple.outputs.sdk }}
-          cache-on-failure: true
+          workspaces: . -> apps/mobile/target
+          # The runner's unused Rust toolchains do not affect this build.
+          add-rust-environment-hash-key: false
+          key: ios-device-${{ env.IOS_RUST_TOOLCHAIN }}-${{ env.IOS_DEPLOYMENT_TARGET }}-${{ steps.apple.outputs.xcode }}-${{ steps.apple.outputs.sdk }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml', '**/Cargo.toml', 'vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Set up repository native dependencies
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,10 +84,9 @@ jobs:
       - name: Check and build native device application
         working-directory: apps/mobile
         env:
-          IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_DEPLOYMENT_TARGET }}
         run: |
-          test "$(rustc --print deployment-target --target aarch64-apple-ios)" = 'IPHONEOS_DEPLOYMENT_TARGET=26.0'
-          cargo check --locked --target aarch64-apple-ios --features "${{ matrix.features }}" --bin handy-desk-mobile
+          test "$(rustc --print deployment-target --target aarch64-apple-ios)" = "IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET"
           cargo check --tests --locked --target aarch64-apple-ios --features "${{ matrix.features }}"
           cargo clippy --locked --no-deps --target aarch64-apple-ios --features "${{ matrix.features }}" --bin handy-desk-mobile
           cargo build --locked --release --target aarch64-apple-ios --features "${{ matrix.features }}" --bin handy-desk-mobile
@@ -102,6 +104,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      CARGO_INCREMENTAL: '0'
       CARGO_TARGET_DIR: ${{ github.workspace }}/apps/mobile/target
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -109,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: '1.100.0'
+          toolchain: ${{ env.IOS_RUST_TOOLCHAIN }}
           components: rustfmt
       - name: Install host test dependencies
         run: |
@@ -117,13 +120,6 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libssl-dev libxkbcommon-dev
           fi
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
-        with:
-          workspaces: |
-            apps/mobile
-            vendor/gpui
-          key: gpui-ios26-host-regressions
-          cache-on-failure: true
       - name: Check formatting and host management and keyboard tests
         working-directory: apps/mobile
         run: |
@@ -160,7 +156,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
-          toolchain: '1.100.0'
+          toolchain: ${{ env.IOS_RUST_TOOLCHAIN }}
           targets: aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
         with:
@@ -170,11 +166,11 @@ jobs:
       - name: Build management-only Simulator application
         working-directory: apps/mobile
         env:
-          IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_DEPLOYMENT_TARGET }}
         run: cargo build --locked --target aarch64-apple-ios-sim --bin handy-desk-mobile
       - name: Build native UIKit editing regression executable
         env:
-          IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ env.IOS_DEPLOYMENT_TARGET }}
         run: |
           set -euo pipefail
           mkdir -p simulator-evidence

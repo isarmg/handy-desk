@@ -15,6 +15,8 @@ concurrency:
 env:
   PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  # Hosted jobs reuse finished Cargo artifacts within the job and discard incremental state.
+  CARGO_INCREMENTAL: '0'
 jobs:
   linux-native:
     name: linux-${{ matrix.task }}
@@ -213,6 +215,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            crates/native-ui/assets/fonts
+            packaging
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: gpui-unix-linux-app
@@ -378,6 +384,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            crates/native-ui/assets/fonts
+            packaging
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: gpui-unix-macos-app
