@@ -3,8 +3,8 @@ use axum::{
     http::{HeaderValue, StatusCode, header::CACHE_CONTROL},
     response::{IntoResponse, Response},
 };
+use server_foundation::error::{ErrorCode, ErrorEnvelope};
 use thiserror::Error;
-use xcss::error::{ErrorCode, ErrorEnvelope};
 
 pub type AppResult<T> = Result<T, AppError>;
 

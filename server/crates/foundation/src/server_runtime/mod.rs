@@ -391,7 +391,7 @@ pub async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
 }
 
 /// Create a route-only runtime handle. Servers that already own their socket
-/// lifecycle can adopt the xcss HTTP surface before moving workers into
+/// lifecycle can adopt the foundation HTTP surface before moving workers into
 /// [`ServerRuntime`]. No background task is left unsupervised by this helper.
 pub fn platform_handle(product: ProductDescriptor) -> Result<RuntimeHandle, Error> {
     product.validate()?;
@@ -527,7 +527,7 @@ struct PlatformState {
     handle: RuntimeHandle,
 }
 
-/// Compose the xcss-owned auth, health and readiness routes.
+/// Compose the foundation auth, health and readiness routes.
 /// Request IDs are installed once by `serve`, outside product URI validation.
 /// No administrator diagnostics endpoint is provided. Product routes must be merged separately.
 pub fn platform_router<Store>(
@@ -597,7 +597,7 @@ fn request_error(status: StatusCode, code: &'static str, request_id: &str) -> Re
     );
     response
         .extensions_mut()
-        .insert(crate::admin_axum::XcssErrorResponse);
+        .insert(crate::admin_axum::FoundationErrorResponse);
     response
 }
 

@@ -164,7 +164,7 @@ async fn real_process_restart_preserves_administrator_sessions_accounts_and_devi
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind("existing@example.test")
-    .bind(xcss::admin_auth::hash_password("existing-smoke-password").unwrap())
+    .bind(server_foundation::admin_auth::hash_password("existing-smoke-password").unwrap())
     .bind(management_server::db::now_micros().unwrap())
     .execute(&pool)
     .await

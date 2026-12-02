@@ -1,6 +1,7 @@
 //! Current persistent envelope definition used by runtime and build-time material export.
-use xcss::secret_envelope::EnvelopeDomain;
+use server_foundation::secret_envelope::EnvelopeDomain;
 
+// These bytes are part of the persisted ciphertext and lookup digest formats.
 pub(crate) const PREFIX: &str = "xscs:sgev1:";
 pub(crate) const AAD_FORMAT: &[u8] = b"xscs:aes-256-gcm:aad:v1";
 pub(crate) const OPERATION_REQUEST_DOMAIN: &[u8] = b"operation-request";

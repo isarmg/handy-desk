@@ -36,13 +36,13 @@ async fn main() -> std::process::ExitCode {
 
 async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
     initialize_logging(&config.log_level)?;
-    let signals = xcss::server_runtime::ProcessSignals::install()?;
-    let listeners = xcss::server_runtime::BoundListeners::bind([config.bind])?;
-    let transport = xcss::server_runtime::HttpServer::new(listeners, signals);
+    let signals = server_foundation::server_runtime::ProcessSignals::install()?;
+    let listeners = server_foundation::server_runtime::BoundListeners::bind([config.bind])?;
+    let transport = server_foundation::server_runtime::HttpServer::new(listeners, signals);
     // Hold instance ownership and the verified database location throughout
     // runtime. Administrative tools control their own operation lifecycle.
     management_server::runtime_validation::validate_runtime_inputs(&config)?;
-    let directory = xcss::state_file::PrivateStateDirectory::open(&config.data_dir)?;
+    let directory = server_foundation::state_file::PrivateStateDirectory::open(&config.data_dir)?;
     let _common_lock = directory.try_instance_lock()?;
     let application_lock = ApplicationLock::acquire(&config.database_url)?;
     let secrets = management_server::runtime_validation::validate_state(&config).await?;
@@ -66,11 +66,11 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
     let operation_manager = state.operation_manager().clone();
     let audit_pool = state.pool.clone();
     let operations_pool = state.pool.clone();
-    let runtime =
-        xcss::server_runtime::ServerRuntime::builder(xcss::server_runtime::ProductDescriptor {
+    let runtime = server_foundation::server_runtime::ServerRuntime::builder(
+        server_foundation::server_runtime::ProductDescriptor {
             id: "handy-desk-server".to_owned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            common_revision: env!("XCSS_REVISION").to_owned(),
+            common_revision: env!("HANDY_DESK_SERVER_SOURCE_REVISION").to_owned(),
             profile: "server-control-plane".to_owned(),
             capabilities: vec![
                 "embedded-web".into(),
@@ -80,47 +80,50 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
                 "durable-operations".to_owned(),
                 "secret-envelope".to_owned(),
             ],
-        })
-        .with_schema_identity(management_server::database_schema::current_schema_identity())
-        .register_metric(
-            xcss::server_runtime::DiagnosticMetric::AuditBacklog,
-            move || {
-                let store = xcss::operations::SqliteOperationStore::new(audit_pool.clone());
-                async move { store.pending_audit_count().await.ok() }
-            },
-        )
-        .register_metric(
-            xcss::server_runtime::DiagnosticMetric::OperationBacklog,
-            move || {
-                let store = xcss::operations::SqliteOperationStore::new(operations_pool.clone());
-                async move { store.active_operation_count().await.ok() }
-            },
-        )
-        .register_health_check(
-            "database",
-            xcss::server_runtime::health_check(move || {
-                let pool = health_pool.clone();
-                async move { db::ready(&pool).await }
-            }),
-        )
-        .register_background_task(
-            "durable-operations",
-            xcss::server_runtime::TaskCriticality::Critical,
-            move |shutdown| operation_manager.run_until(shutdown),
-        )
-        .register_background_task(
-            "shutdown-log",
-            xcss::server_runtime::TaskCriticality::Degrading,
-            |mut shutdown| async move {
-                if !*shutdown.borrow() {
-                    let _ = shutdown.changed().await;
-                }
-                tracing::info!(event = "common.runtime.shutdown_started");
-                Ok(())
-            },
-        )
-        .build()
-        .await?;
+        },
+    )
+    .with_schema_identity(management_server::database_schema::current_schema_identity())
+    .register_metric(
+        server_foundation::server_runtime::DiagnosticMetric::AuditBacklog,
+        move || {
+            let store =
+                server_foundation::operations::SqliteOperationStore::new(audit_pool.clone());
+            async move { store.pending_audit_count().await.ok() }
+        },
+    )
+    .register_metric(
+        server_foundation::server_runtime::DiagnosticMetric::OperationBacklog,
+        move || {
+            let store =
+                server_foundation::operations::SqliteOperationStore::new(operations_pool.clone());
+            async move { store.active_operation_count().await.ok() }
+        },
+    )
+    .register_health_check(
+        "database",
+        server_foundation::server_runtime::health_check(move || {
+            let pool = health_pool.clone();
+            async move { db::ready(&pool).await }
+        }),
+    )
+    .register_background_task(
+        "durable-operations",
+        server_foundation::server_runtime::TaskCriticality::Critical,
+        move |shutdown| operation_manager.run_until(shutdown),
+    )
+    .register_background_task(
+        "shutdown-log",
+        server_foundation::server_runtime::TaskCriticality::Degrading,
+        |mut shutdown| async move {
+            if !*shutdown.borrow() {
+                let _ = shutdown.changed().await;
+            }
+            tracing::info!(event = "common.runtime.shutdown_started");
+            Ok(())
+        },
+    )
+    .build()
+    .await?;
     let runtime_handle = runtime.handle();
     tracing::info!(event = "common.runtime.started");
     tracing::info!(
@@ -134,7 +137,7 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
             transport,
             router(state, runtime_handle)?.layer(axum::middleware::from_fn_with_state(
                 "handy-desk-server".to_owned(),
-                xcss::server_cli::service_identity_middleware,
+                server_foundation::server_cli::service_identity_middleware,
             )),
         )
         .await?;
@@ -144,7 +147,7 @@ async fn serve_with_config(config: ServeConfig) -> anyhow::Result<()> {
 
 fn initialize_logging(log_level: &str) -> anyhow::Result<()> {
     use tracing_subscriber::{layer::SubscriberExt as _, util::SubscriberInitExt as _};
-    let layer = xcss::log::XcssStructuredLayer::new("handy-desk-server")?;
+    let layer = server_foundation::log::StructuredLogLayer::new("handy-desk-server")?;
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::try_new(log_level)?)
         .with(layer)
@@ -152,12 +155,12 @@ fn initialize_logging(log_level: &str) -> anyhow::Result<()> {
     Ok(())
 }
 fn enable_runtime_logging(root: &std::path::Path) -> anyhow::Result<()> {
-    xcss::state_file::PrivateStateDirectory::open(root.join("logs"))?;
-    let file = xcss::log::RotatingLogFile::open(
+    server_foundation::state_file::PrivateStateDirectory::open(root.join("logs"))?;
+    let file = server_foundation::log::RotatingLogFile::open(
         root.join("logs"),
         "handy-desk-server",
-        xcss::log::LogRetention::default(),
+        server_foundation::log::LogRetention::default(),
     )?;
-    xcss::log::install_rotating_file(file)?;
+    server_foundation::log::install_rotating_file(file)?;
     Ok(())
 }

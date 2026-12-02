@@ -9,6 +9,7 @@ use std::{
 };
 
 pub const RUST: &str = "1.100.0";
+pub const WEB_DIST_ENV: &str = "HANDY_DESK_SERVER_WEB_DIST";
 
 pub struct Options {
     pub root: PathBuf,

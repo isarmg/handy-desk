@@ -191,7 +191,7 @@ fn changed_acl_poisoning_refuses_append_and_exposes_layer_failure() {
     #[cfg(feature = "tracing")]
     {
         use tracing_subscriber::prelude::*;
-        let layer = crate::log::XcssStructuredLayer::new("test-service")
+        let layer = crate::log::StructuredLogLayer::new("test-service")
             .unwrap()
             .with_rotating_file(sink);
         let counter = layer.clone();
@@ -311,7 +311,7 @@ fn process_sink_routes_typed_and_tracing_events_to_one_persistent_file() {
             "--exact",
             "log::windows_rotating::tests::process_sink_helper",
         ])
-        .env("XCSS_LOG_TEST_DIRECTORY", parent.path().join("logs"))
+        .env("FOUNDATION_LOG_TEST_DIRECTORY", parent.path().join("logs"))
         .output()
         .unwrap();
     assert!(
@@ -336,11 +336,11 @@ fn process_sink_routes_typed_and_tracing_events_to_one_persistent_file() {
 #[ignore = "invoked in a subprocess by process_sink_routes_typed_and_tracing_events_to_one_persistent_file"]
 fn process_sink_helper() {
     use tracing_subscriber::prelude::*;
-    let path = PathBuf::from(std::env::var_os("XCSS_LOG_TEST_DIRECTORY").unwrap());
+    let path = PathBuf::from(std::env::var_os("FOUNDATION_LOG_TEST_DIRECTORY").unwrap());
     let sink = RotatingLogFile::create_private(&path, "service", limits()).unwrap();
     crate::log::install_rotating_file(sink).unwrap();
     record("instance").emit().unwrap();
-    let layer = crate::log::XcssStructuredLayer::new("test-service").unwrap();
+    let layer = crate::log::StructuredLogLayer::new("test-service").unwrap();
     let counter = layer.clone();
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
         tracing::info!(

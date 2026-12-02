@@ -837,7 +837,7 @@ pub enum Error {
     InvalidIdentifier,
     #[error("product ID is not canonical")]
     InvalidProductId,
-    #[error("session token is not one canonical xcss token")]
+    #[error("administrator session token is not canonical")]
     InvalidSessionToken,
     #[error("timestamp does not fit the persisted signed 64-bit representation")]
     InvalidTimestamp,

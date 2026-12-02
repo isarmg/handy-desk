@@ -1,14 +1,14 @@
-//! Product-owned domains and lookup digests over xcss secret types.
+//! Product-owned domains and lookup digests over foundation secret types.
 
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
+use server_foundation::secret::{SecretBytes, SecretKey};
+use server_foundation::secret_envelope::EnvelopeDomain;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
-use xcss::secret::{SecretBytes, SecretKey};
-use xcss::secret_envelope::EnvelopeDomain;
 
 use crate::error::{AppError, AppResult};
 
@@ -83,7 +83,7 @@ impl SecretBox {
     }
 
     fn encrypt<D: EnvelopeDomain>(&self, value: &str, binding: &[u8]) -> AppResult<String> {
-        let payload = xcss::secret_envelope::seal::<D>(
+        let payload = server_foundation::secret_envelope::seal::<D>(
             &self.current,
             binding,
             &SecretBytes::new(value.as_bytes().to_vec()),
@@ -103,8 +103,9 @@ impl SecretBox {
             return Err(AppError::Crypto);
         }
         let payload = decode_payload(payload)?;
-        let plaintext = xcss::secret_envelope::open::<D>(&self.current, binding, &payload)
-            .map_err(|_| AppError::Crypto)?;
+        let plaintext =
+            server_foundation::secret_envelope::open::<D>(&self.current, binding, &payload)
+                .map_err(|_| AppError::Crypto)?;
         String::from_utf8(plaintext.expose().to_vec()).map_err(|_| AppError::Crypto)
     }
 

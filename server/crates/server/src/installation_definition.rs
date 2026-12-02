@@ -1,10 +1,12 @@
 //! Source-bound current installation materials generated at build time.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use server_foundation::{
+    contracts::{ReleaseIdentity, SchemaIdentity},
+    secret_envelope::EnvelopeDomain,
+};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use xcss::contracts::{ReleaseIdentity, SchemaIdentity};
-use xcss::secret_envelope::EnvelopeDomain;
 const PRODUCT: &str = "handy-desk-server";
 fn root_path(value: &str) -> Value {
     json!({"base":"root","value":value,"fallback":null,"suffix":"","encoding":"path"})
@@ -106,7 +108,7 @@ fn config_cases(defaults: &Value) -> Vec<Value> {
                     &settings,
                     Path::new("/installation-vector"),
                     true,
-                    xcss::config::ConfigSource::File,
+                    server_foundation::config::ConfigSource::File,
                 )
                 .is_ok()
             });
@@ -162,9 +164,12 @@ pub(crate) fn emit(
 ) {
     let directory = destination.join("contracts");
     std::fs::create_dir_all(&directory).expect("create current materials directory");
-    let mut material =
-        xcss::installation_material::common(identity, schema, Some("server-control-plane"))
-            .expect("public installation authority");
+    let mut material = server_foundation::installation_material::common(
+        identity,
+        schema,
+        Some("server-control-plane"),
+    )
+    .expect("public installation authority");
     let definitions = material
         .as_object_mut()
         .unwrap()
@@ -186,8 +191,9 @@ pub(crate) fn emit(
     database["validation"] = json!([authorization_material()]);
     add_operation_material(&directory, &mut database);
     material["databases"] = json!([database]);
-    let mut config = xcss::configuration_contract::generate::<crate::config_definition::Settings>()
-        .expect("current owned configuration data");
+    let mut config =
+        server_foundation::configuration_contract::generate::<crate::config_definition::Settings>()
+            .expect("current owned configuration data");
     config["schema"].as_object_mut().unwrap().remove("required");
     relocate(&mut config["defaults"]);
     config["data_dir"] = crate::config_definition::data_path_spec();

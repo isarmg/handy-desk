@@ -2,6 +2,7 @@
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use server_install_support::contracts::{ReleaseIdentity, SchemaIdentity};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
@@ -9,7 +10,6 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
-use xcsc::contracts::{ReleaseIdentity, SchemaIdentity};
 
 macro_rules! model { ($name:ident {$($field:ident:$ty:ty),* $(,)?}) => {
     #[derive(Clone, Debug, Deserialize, Serialize)]

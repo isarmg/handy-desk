@@ -1,4 +1,4 @@
-//! Current-only lifecycle and metadata checks for a Xcss platform database.
+//! Current-only lifecycle and metadata checks for the server platform database.
 //!
 //! This crate opens only an existing database whose complete schema identity
 //! and platform component are exactly what the running product compiled for.
@@ -313,7 +313,7 @@ pub enum Error {
     Sqlite(#[from] crate::sqlite::Error),
     #[error("platform metadata table is missing")]
     PlatformMetadataTableMissing,
-    #[error("platform metadata DDL differs from the current xcss DDL")]
+    #[error("platform metadata DDL differs from the current platform DDL")]
     PlatformMetadataDdlMismatch,
     #[error("platform metadata must contain exactly one row, found {actual}")]
     PlatformMetadataRowCount { actual: usize },

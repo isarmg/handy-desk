@@ -143,7 +143,7 @@ fn read(file: &Path, maximum: u64, single_link: bool) -> Result<Vec<u8>> {
 
 fn private_receipt_directory() -> Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix("xssi-rust-web-build-");
+    builder.prefix("server-web-build-");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -330,7 +330,7 @@ pub fn build(
         "Invalid native build mode"
     );
     let root = &options.root;
-    let config_file = path(root, config_path.unwrap_or("xcss-web-build.json"), false)?;
+    let config_file = path(root, config_path.unwrap_or("web-build.json"), false)?;
     let config: Config = serde_json::from_slice(&read(&config_file, 64 * 1024, false)?)?;
     ensure!(
         config.format == 1
@@ -392,7 +392,7 @@ pub fn build(
             "--message-format=json-render-diagnostics",
         ])
         .current_dir(root)
-        .env("XCSS_WEB_DIST", &dist)
+        .env(crate::WEB_DIST_ENV, &dist)
         .env(variable, &source)
         .env("XSSI_BUILD_RECEIPT_DIR", receipt_directory.path())
         .env("XSSI_BUILD_SOURCE_REVISION", &source);

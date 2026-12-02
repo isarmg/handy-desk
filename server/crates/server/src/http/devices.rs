@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
-use xcss::server_cli::{ContractJson, ContractPath};
+use server_foundation::server_cli::{ContractJson, ContractPath};
 
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()

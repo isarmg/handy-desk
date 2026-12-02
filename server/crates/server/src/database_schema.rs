@@ -5,9 +5,9 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
+use server_foundation::schema_identity::SchemaIdentity;
+use server_foundation::sqlite::PoolOptions;
 use sqlx::{Connection, SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
-use xcss::schema_identity::SchemaIdentity;
-use xcss::sqlite::PoolOptions;
 
 #[cfg(test)]
 use std::fs::{File, OpenOptions};
@@ -121,7 +121,7 @@ fn fail_initialization<T>(path: &Path, error: anyhow::Error) -> anyhow::Result<T
 
 #[cfg(test)]
 async fn checkpoint_and_sync(pool: &SqlitePool, path: &Path) -> anyhow::Result<()> {
-    xcss::sqlite::checkpoint(pool)
+    server_foundation::sqlite::checkpoint(pool)
         .await
         .context("checkpoint initialized handy-desk-server schema")?;
     sync_file_and_parent(path)
@@ -132,7 +132,7 @@ async fn open_pool(path: &Path) -> anyhow::Result<SqlitePool> {
         .with_min_connections(1)
         .with_acquire_timeout(Duration::from_secs(10))
         .with_connection_limits(connection_limits());
-    Ok(xcss::sqlite::open_existing(path, options).await?)
+    Ok(server_foundation::sqlite::open_existing(path, options).await?)
 }
 
 /// Initialize one completely empty SQLite database with the exact current
@@ -160,13 +160,13 @@ pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_micros(),
     )?;
-    xcss::platform_db::initialize_current_platform_metadata(
+    server_foundation::platform_db::initialize_current_platform_metadata(
         &mut transaction,
         "server-control-plane",
         created_at_micros,
     )
     .await?;
-    let actual = xcss::sqlite::schema_fingerprint(&mut *transaction).await?;
+    let actual = server_foundation::sqlite::schema_fingerprint(&mut *transaction).await?;
     ensure!(
         actual == SCHEMA_SHA256,
         "compiled current schema fingerprint mismatch: expected {SCHEMA_SHA256}, computed {actual}"
@@ -187,10 +187,11 @@ pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
 }
 
 pub async fn validate_pool(pool: &SqlitePool) -> anyhow::Result<()> {
-    xcss::sqlite::require_pool_current_schema(pool, &current_schema_identity())
+    server_foundation::sqlite::require_pool_current_schema(pool, &current_schema_identity())
         .await
         .context("database is not the exact current handy-desk-server schema")?;
-    xcss::platform_db::require_current_platform_metadata(pool, "server-control-plane").await?;
+    server_foundation::platform_db::require_current_platform_metadata(pool, "server-control-plane")
+        .await?;
     Ok(())
 }
 
@@ -209,31 +210,31 @@ pub async fn is_current(pool: &SqlitePool) -> bool {
 }
 
 pub async fn actual_schema_sha256(pool: &SqlitePool) -> anyhow::Result<String> {
-    Ok(xcss::sqlite::schema_fingerprint(pool).await?)
+    Ok(server_foundation::sqlite::schema_fingerprint(pool).await?)
 }
 
 /// The physical database admission budget includes the main file and journals.
 /// Validation uses the same byte boundary, without changing the source generation.
 pub const DATABASE_BYTE_BUDGET: u64 = 8 * 1024 * 1024 * 1024;
 
-pub fn snapshot_limits() -> xcss::sqlite::SnapshotLimits {
-    xcss::sqlite::SnapshotLimits {
+pub fn snapshot_limits() -> server_foundation::sqlite::SnapshotLimits {
+    server_foundation::sqlite::SnapshotLimits {
         max_total_bytes: DATABASE_BYTE_BUDGET,
         ..Default::default()
     }
 }
 
-pub fn connection_limits() -> xcss::sqlite::ConnectionLimits {
-    xcss::sqlite::ConnectionLimits::new(2 * 1024 * 1024)
+pub fn connection_limits() -> server_foundation::sqlite::ConnectionLimits {
+    server_foundation::sqlite::ConnectionLimits::new(2 * 1024 * 1024)
 }
 
 /// Capture before the runtime opens the original SQLite connection.
 pub async fn validation_snapshot(
     path: PathBuf,
     temporary_root: PathBuf,
-) -> anyhow::Result<xcss::sqlite::ValidationSnapshotPool> {
+) -> anyhow::Result<server_foundation::sqlite::ValidationSnapshotPool> {
     let snapshot = tokio::task::spawn_blocking(move || {
-        xcss::sqlite::ValidationSnapshot::capture_with_limits_in(
+        server_foundation::sqlite::ValidationSnapshot::capture_with_limits_in(
             path,
             snapshot_limits(),
             temporary_root,
@@ -248,8 +249,11 @@ pub async fn validation_snapshot(
 
 fn validate_read_only(path: &Path) -> anyhow::Result<()> {
     validate_existing_file(path)?;
-    let snapshot = xcss::sqlite::ValidationSnapshot::capture_with_limits(path, snapshot_limits())?;
-    xcss::sqlite::block_on_sqlite_connection(async {
+    let snapshot = server_foundation::sqlite::ValidationSnapshot::capture_with_limits(
+        path,
+        snapshot_limits(),
+    )?;
+    server_foundation::sqlite::block_on_sqlite_connection(async {
         let mut connection = SqliteConnection::connect_with(
             &SqliteConnectOptions::new()
                 .filename(snapshot.database_path())
@@ -259,7 +263,11 @@ fn validate_read_only(path: &Path) -> anyhow::Result<()> {
         .await
         .context("open private handy-desk-server schema-validation snapshot")?;
         let result = async {
-            xcss::sqlite::apply_connection_limits(&mut connection, connection_limits()).await?;
+            server_foundation::sqlite::apply_connection_limits(
+                &mut connection,
+                connection_limits(),
+            )
+            .await?;
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
             connection
                 .lock_handle()
@@ -268,9 +276,12 @@ fn validate_read_only(path: &Path) -> anyhow::Result<()> {
             sqlx::raw_sql("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
                 .execute(&mut connection)
                 .await?;
-            xcss::sqlite::require_current_schema(&mut connection, &current_schema_identity())
-                .await
-                .context("database is not the exact current handy-desk-server schema")?;
+            server_foundation::sqlite::require_current_schema(
+                &mut connection,
+                &current_schema_identity(),
+            )
+            .await
+            .context("database is not the exact current handy-desk-server schema")?;
             Ok::<_, anyhow::Error>(())
         }
         .await;

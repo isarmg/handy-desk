@@ -2,6 +2,7 @@
 use crate::contracts::{Algorithm, ContextData, Media};
 use anyhow::{Context, ensure};
 use serde_json::Value;
+use server_install_support::{secret::SecretKey, secret_envelope};
 use sqlx::{Row, SqliteConnection};
 
 fn text<'a>(value: &'a Value, key: &str) -> anyhow::Result<&'a str> {
@@ -261,15 +262,15 @@ struct AuthorizationExample {
     ciphertext_base64: Option<String>,
     digest_hex: Option<String>,
 }
-fn example_key(value: &str) -> anyhow::Result<xcsc::secret::SecretKey<32>> {
+fn example_key(value: &str) -> anyhow::Result<SecretKey<32>> {
     let key: [u8; 32] = crate::products::decode("hex", value)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("example key length differs"))?;
-    Ok(xcsc::secret::SecretKey::new(key))
+    Ok(SecretKey::new(key))
 }
 fn authorization_row(
     p: &Value,
-    master: &xcsc::secret::SecretKey<32>,
+    master: &SecretKey<32>,
     identity: &[u8],
     cipher: Option<&[u8]>,
     digest: Option<&[u8]>,
@@ -299,7 +300,7 @@ fn authorization_row(
     if let Some(encoding) = p.get("ciphertext_encoding").and_then(Value::as_str) {
         cipher = crate::products::decode(encoding, std::str::from_utf8(&cipher)?)?;
     }
-    let plaintext = xcsc::secret_envelope::open_with_domain(
+    let plaintext = secret_envelope::open_with_domain(
         master,
         text(p, "domain")?.as_bytes(),
         u16::try_from(number(p, "revision")?)?,
@@ -377,7 +378,7 @@ async fn authorization(
     let master: [u8; 32] = secret_value(context, text(p, "key_secret")?)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("authorization key size differs"))?;
-    let master = xcsc::secret::SecretKey::new(master);
+    let master = SecretKey::new(master);
     let rows = number(p, "maximum_rows")?;
     let bytes = number(p, "maximum_ciphertext_bytes")?;
     ensure!(
@@ -432,11 +433,7 @@ struct OperationPayload {
     actor: String,
     request_ciphertext: String,
 }
-fn operation_row(
-    p: &Value,
-    key: &xcsc::secret::SecretKey<32>,
-    row: &OperationExample,
-) -> anyhow::Result<()> {
+fn operation_row(p: &Value, key: &SecretKey<32>, row: &OperationExample) -> anyhow::Result<()> {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     ensure!(
@@ -475,7 +472,7 @@ fn operation_row(
         binding.extend_from_slice(&(value.len() as u64).to_be_bytes());
         binding.extend_from_slice(value.as_bytes());
     }
-    let plaintext = xcsc::secret_envelope::open_with_domain(
+    let plaintext = secret_envelope::open_with_domain(
         key,
         text(p, "domain")?.as_bytes(),
         u16::try_from(number(p, "revision")?)?,
@@ -499,7 +496,7 @@ fn operation_row(
     )
     .expand(text(fingerprint, "hkdf_info")?.as_bytes(), &mut derived)
     .map_err(|_| anyhow::anyhow!("fingerprint key derivation failed"))?;
-    let derived = xcsc::secret::SecretKey::new(derived);
+    let derived = SecretKey::new(derived);
     let mut mac = Hmac::<Sha256>::new_from_slice(derived.expose())
         .map_err(|_| anyhow::anyhow!("fingerprint key rejected"))?;
     mac.update(plaintext.expose());
@@ -580,7 +577,7 @@ async fn operations(
         );
     }
     let key = secret_value(context, text(p, "key_secret")?)?;
-    let key = xcsc::secret::SecretKey::new(
+    let key = SecretKey::new(
         <[u8; 32]>::try_from(key).map_err(|_| anyhow::anyhow!("operation key size differs"))?,
     );
     let query = format!(

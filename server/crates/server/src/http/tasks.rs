@@ -15,9 +15,9 @@ use axum::{
 use chrono::Utc;
 use device_management_protocol::Command;
 use serde::{Deserialize, Serialize};
+use server_foundation::server_cli::{ContractJson, ContractPath};
 use std::time::Duration;
 use tokio::time::timeout;
-use xcss::server_cli::{ContractJson, ContractPath};
 
 pub(super) fn routes() -> Router<WorkerState> {
     Router::new()
@@ -74,7 +74,7 @@ async fn device_tasks(
     State(state): State<WorkerState>,
     Extension(actor): Extension<InternalIdentity>,
     ContractPath(id): ContractPath<String>,
-    xcss::server_cli::ContractQuery(query): xcss::server_cli::ContractQuery<TaskListQuery>,
+    server_foundation::server_cli::ContractQuery(query): server_foundation::server_cli::ContractQuery<TaskListQuery>,
 ) -> AppResult<Response> {
     let query = query.parse()?;
     let permit = state.history_reads.acquire(&id)?;

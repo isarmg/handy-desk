@@ -1,4 +1,4 @@
-//! Axum wire adapter for the xcss-owned administrator endpoints.
+//! Axum wire adapter for the foundation administrator endpoints.
 
 mod body;
 mod management;
@@ -23,7 +23,7 @@ use std::{
 
 /// Identifies an already-normalized platform response to outer product layers.
 #[derive(Clone, Copy, Debug)]
-pub struct XcssErrorResponse;
+pub struct FoundationErrorResponse;
 
 /// In-process access-log metadata produced only after successful authentication.
 /// Never contains a credential and is not serialized into response headers.
@@ -598,7 +598,7 @@ fn error_with_details(
         details,
     };
     let mut response = no_store((status, axum::Json(envelope)).into_response());
-    response.extensions_mut().insert(XcssErrorResponse);
+    response.extensions_mut().insert(FoundationErrorResponse);
     response
 }
 

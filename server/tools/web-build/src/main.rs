@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
+use server_web_build::{Options, WEB_DIST_ENV, distribution, server_build};
 use std::{
     collections::BTreeMap,
     env,
@@ -7,7 +8,7 @@ use std::{
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("xcss-web-build: {error:#}");
+        eprintln!("server-web-build: {error:#}");
         std::process::exit(1);
     }
 }
@@ -35,16 +36,16 @@ fn run() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or(env::current_dir()?)
         .canonicalize()?;
-    let options = xcss_web_build::Options {
+    let options = Options {
         root,
         offline: options.contains_key("--offline"),
         dist: value("--dist")
             .map(PathBuf::from)
-            .or_else(|| env::var_os("XCSS_WEB_DIST").map(PathBuf::from)),
+            .or_else(|| env::var_os(WEB_DIST_ENV).map(PathBuf::from)),
     };
     match command.as_str() {
         "server" => {
-            let output = xcss_web_build::server_build::build(
+            let output = server_build::build(
                 &options,
                 value("--config"),
                 value("--mode").unwrap_or("development"),
@@ -57,15 +58,15 @@ fn run() -> Result<()> {
         "verify" => {
             let binary = Path::new(value("--binary").context("verify requires --binary")?);
             let receipt = Path::new(value("--receipt").context("verify requires --receipt")?);
-            let dist = xcss_web_build::distribution(
+            let dist = distribution(
                 &options.root,
                 options.dist.as_deref().unwrap_or(Path::new("web/dist")),
             )?;
-            xcss_web_build::server_build::verify(binary, &dist, receipt)?;
+            server_build::verify(binary, &dist, receipt)?;
             println!("Verified {}", binary.display());
         }
         "help" | "--help" | "-h" => println!(
-            "xcss-web-build server|verify\n  --product-root DIR --offline --dist DIR\n  server: --mode development|release [--web-only|--rust-only] [--source-revision SHA]\n  verify: --binary PATH --receipt PATH"
+            "server-web-build server|verify\n  --product-root DIR --offline --dist DIR\n  server: --config PATH --mode development|release [--web-only|--rust-only] [--source-revision SHA]\n  verify: --binary PATH --receipt PATH"
         ),
         _ => bail!("Unknown command {command:?}; use help"),
     }

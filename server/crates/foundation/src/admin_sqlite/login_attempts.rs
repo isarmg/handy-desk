@@ -350,8 +350,8 @@ mod tests {
     #[ignore = "isolated child process used by the real writer-lock regression"]
     fn sqlite_writer_probe_child() -> Result<(), Box<dyn std::error::Error>> {
         use sqlx::Connection as _;
-        let path = std::env::var("XCSS_TEST_WRITER_DATABASE")?;
-        let expected_busy = std::env::var("XCSS_TEST_WRITER_BUSY")? == "true";
+        let path = std::env::var("FOUNDATION_TEST_WRITER_DATABASE")?;
+        let expected_busy = std::env::var("FOUNDATION_TEST_WRITER_BUSY")? == "true";
         crate::sqlite::block_on_sqlite_connection(async {
             let mut connection = sqlx::SqliteConnection::connect_with(
                 &SqliteConnectOptions::new()
@@ -388,8 +388,8 @@ mod tests {
     fn assert_child_writer(path: &std::path::Path, blocked: bool) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
-            .env("XCSS_TEST_WRITER_DATABASE", path)
-            .env("XCSS_TEST_WRITER_BUSY", blocked.to_string())
+            .env("FOUNDATION_TEST_WRITER_DATABASE", path)
+            .env("FOUNDATION_TEST_WRITER_BUSY", blocked.to_string())
             .args([
                 "--exact",
                 "admin_sqlite::login_attempts::tests::sqlite_writer_probe_child",

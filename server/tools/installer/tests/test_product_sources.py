@@ -27,49 +27,30 @@ class ProductSourceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.source=Path(temporary.name)/'source'
         self.web=self.source/'web'
-        self.owner='xcss-web/vendor/xcss-web'
-        self.directory=self.web/self.owner
+        self.directory=self.web/'src'
         self.directory.mkdir(parents=True)
-        self.files={'Cargo.toml':b'[package]\nname="xcss-web"\nversion="1.0.0"\nlicense="Apache-2.0"\n',
-                    'LICENSE':b'Original Apache-2.0 fixture grant.\n',
-                    'startup.js':b'export const ready=true;\n'}
-        self.record={'format':1,'package':'xcss-web','version':'1.0.0',
-            'origin':'https://github.com/isarmg/xcss','base_revision':'a'*40,
-            'source_directory':'web/xcss-web','files':{name:sha(value) for name,value in self.files.items()}}
-        for name,value in self.files.items():(self.directory/name).write_bytes(value)
-        (self.directory/'SOURCE.json').write_text(json.dumps(self.record))
+        self.script=self.directory/'startup.js'
+        self.script.write_bytes(b'export const ready=true;\n')
         subprocess.run(['git','init','--quiet',str(self.source)],check=True)
         subprocess.run(['git','-C',str(self.source),'add','.'],check=True)
         subprocess.run(['git','-C',str(self.source),'-c','user.name=Owned fixture','-c',
                         'user.email=fixture@example.invalid','commit','--quiet','-m','Record source fixture'],check=True)
         self.revision=subprocess.check_output(['git','-C',str(self.source),'rev-parse','HEAD'],text=True).strip()
 
-    def test_runtime_uses_product_source_without_fetching_upstream(self):
+    def test_local_runtime_needs_no_third_party_receipt(self):
         stage=self.source.parent/'stage'
-        (stage/'bin').mkdir(parents=True)
-        payload=b'opaque compiled Server fixture'
-        (stage/'bin/handy-desk-server').write_bytes(payload)
-        modules={'modules':[{'path':self.owner+'/startup.js','sha256':sha(self.files['startup.js']),
+        stage.mkdir()
+        modules={'modules':[{'path':'src/startup.js','sha256':sha(self.script.read_bytes()),
                             'files':['app.js'],'imports':[]}]}
-        def target(names):
-            return [{'path':'bin/handy-desk-server','sha256':sha(payload),'archive_entry':None}]
+        target=mock.Mock(side_effect=AssertionError('unexpected third-party target'))
         with mock.patch.object(frontend_receipt,'download',side_effect=AssertionError('unexpected network dependency')):
             components,_=frontend_receipt.rendered_components(self.source,self.web,stage,modules,{'app.js':'1'*64},target)
-        component=components[0]
-        imported=(self.directory/'SOURCE.json').read_bytes()
-        self.assertEqual(component['source'],{'url':'https://raw.githubusercontent.com/isarmg/handy-desk-server/'+self.revision+
-            '/web/'+self.owner+'/SOURCE.json','sha256':sha(imported)})
-        self.assertEqual((stage/component['licenses'][0]['path']).read_bytes(),self.files['LICENSE'])
-        self.assertEqual((stage/'share/build-inputs/frontend/imports/xcss-web-SOURCE.json').read_bytes(),imported)
-        self.assertIn({'path':'web/'+self.owner+'/SOURCE.json','sha256':sha(imported)},component['embedding']['source_files'])
+        self.assertEqual(components,[])
 
-    def test_coedited_source_and_inventory_cannot_impersonate_the_product_commit(self):
-        changed=b'export const injected=true;\n'
-        (self.directory/'startup.js').write_bytes(changed)
-        self.record['files']['startup.js']=sha(changed)
-        (self.directory/'SOURCE.json').write_text(json.dumps(self.record))
+    def test_runtime_input_cannot_change_after_the_product_commit(self):
+        self.script.write_bytes(b'export const injected=true;\n')
         with self.assertRaisesRegex(ValueError,'original product source revision'):
-            frontend_receipt.Packages(self.web,self.source).vendor(self.owner)
+            product_sources.committed_file(self.source,self.revision,'web/src/startup.js')
 
     def test_runtime_inputs_require_a_tracked_product_source(self):
         (self.source/'untracked.js').write_bytes(b'untracked fixture')
@@ -151,7 +132,7 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
             (stage / 'bin').mkdir()
             binary = 'bin/handy-desk-server'
             (stage / binary).write_bytes(b'compiled server fixture')
-            (source / 'xcss-web-build.json').write_text(json.dumps({'web': {'directory': 'web'}}))
+            (source / 'web-build.json').write_text(json.dumps({'web': {'directory': 'web'}}))
             receipt = stage / 'share/external-components.json'
             receipt.write_text(json.dumps({'format_version': 1, 'runtime_roots': [], 'components': []}))
             metadata = root / 'frontend.json'
@@ -214,8 +195,8 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
 
     def test_rejects_obsolete_web_receipts_and_untracked_runtime_assets(self):
         for asset, extra, error in (
-            ('app.js', {'rust': {}}, 'Rust runtime receipt has no actual WASM output'),
-            ('app.wasm', {}, 'compiled WASM has no actual Rust runtime graph receipt'),
+            ('app.js', {'rust': {}}, 'inventory fields do not match'),
+            ('app.wasm', {}, 'outside the npm runtime receipt'),
             ('inter.woff2', {}, 'outside the reviewed Maple Regular asset'),
             ('fonts/MapleMonoFull-Regular.woff2', {}, 'outside the reviewed Maple Regular asset'),
             ('fonts/MapleMonoFull-Bold.woff2', {}, 'outside the reviewed Maple Regular asset'),
@@ -228,7 +209,7 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
                 (stage / 'share').mkdir(parents=True)
                 (stage / 'bin').mkdir()
                 (stage / 'bin/handy-desk-server').write_bytes(b'compiled server fixture')
-                (source / 'xcss-web-build.json').write_text(json.dumps({'web': {'directory': 'web'}}))
+                (source / 'web-build.json').write_text(json.dumps({'web': {'directory': 'web'}}))
                 payload = b'asset fixture'
                 (dist / asset).parent.mkdir(parents=True, exist_ok=True)
                 (dist / asset).write_bytes(payload)

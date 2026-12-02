@@ -536,7 +536,7 @@ impl ManagerConnection {
                     if last_peer.elapsed() >= PEER_TIMEOUT { return Err(TransportError::Disconnected); }
                     if execution.active.is_none() {
                         // Fetch final receipts after a human resolution, preserving uncertain intent
-                        // until the Manager confirms that xscs has a terminal outcome.
+                        // until the Manager confirms a terminal outcome.
                         for (id, record) in executor.pending_results().await.map_err(|_| TransportError::Configuration)? {
                             if let Some(report) = record.report {
                                 execution.completed.entry(id.clone()).or_insert((record.fingerprint, report.clone()));

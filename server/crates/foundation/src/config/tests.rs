@@ -491,8 +491,8 @@ fn managed_configuration_is_readable_but_not_writable_by_the_real_service_uid() 
                 "config::tests::managed_configuration_uid_helper",
                 "--ignored",
             ])
-            .env("XCSS_CONFIG_TEST_ROOT", root.path())
-            .env("XCSS_CONFIG_TEST_KIND", kind)
+            .env("FOUNDATION_CONFIG_TEST_ROOT", root.path())
+            .env("FOUNDATION_CONFIG_TEST_KIND", kind)
             .uid(uid)
             .gid(uid)
             .output()
@@ -577,8 +577,9 @@ fn managed_configuration_rejects_additional_access_and_default_acl() {
 #[ignore = "executed in an isolated UID child by the managed configuration test"]
 fn managed_configuration_uid_helper() {
     use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
-    let root = PathBuf::from(std::env::var_os("XCSS_CONFIG_TEST_ROOT").expect("isolated fixture"));
-    let kind = std::env::var("XCSS_CONFIG_TEST_KIND").unwrap();
+    let root =
+        PathBuf::from(std::env::var_os("FOUNDATION_CONFIG_TEST_ROOT").expect("isolated fixture"));
+    let kind = std::env::var("FOUNDATION_CONFIG_TEST_KIND").unwrap();
     let config_dir = root.join("config");
     let path = config_dir.join("config.json");
     if kind == "unrelated" {

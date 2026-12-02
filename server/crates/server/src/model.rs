@@ -47,7 +47,7 @@ pub struct UpdateClientAuthorization {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperationResolutionRequest {
-    pub resolution: xcss::operations::Resolution,
+    pub resolution: server_foundation::operations::Resolution,
 }
 pub fn validate_instance_name(value: &str) -> AppResult<()> {
     if value.trim().is_empty()

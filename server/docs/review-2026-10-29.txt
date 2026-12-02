@@ -1,4 +1,4 @@
-2026-10-29 xscs-improvements.patch 审阅与后端优化
+2026-10-29 Server 改进补丁审阅与后端优化
 
 用户要求客户端采用新视觉、服务端页面不改。本轮只改服务端后端，不改Web页面、样式、DDL、schema identity、协议或运行数据。
 

@@ -2,7 +2,7 @@
 
 Web 后台只接受安装时创建的唯一管理员账号。管理员创建普通用户，普通用户通过客户端登录。服务端还接收被控端发布的 IP 或域名，向获准的控制端提供地址和连接授权。Linux x86_64 GNU 服务进程使用 `handy-desk-server --root ROOT` 启动。`ROOT` 是由安装工具创建的物理绝对路径。账号数据使用 SQLite schema revision 7。[安装工具](tools/installer/README.md)
 
-同一账号数据格式的已有安装可按发行包升级流程保留账号。旧 XSCS 安装应先备份，使用独立安装根部署账号服务。[运维](docs/operations.md)
+同一账号数据格式的已有安装可按发行包升级流程保留账号。4.0.0 及更早的安装应先备份，使用独立安装根部署账号服务。[运维](docs/operations.md)
 
 ## 构建与验证
 

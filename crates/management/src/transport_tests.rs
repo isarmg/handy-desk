@@ -749,7 +749,7 @@ async fn address_heartbeats_follow_role_and_observation_freshness() {
                 )
                 .await
         });
-        // Drain the initial heartbeat, which precedes a role supplied by xscs.
+        // Drain the initial heartbeat, which precedes the server's role assignment.
         loop {
             let frame = peer.next().await.unwrap().unwrap();
             if let Message::Text(text) = frame

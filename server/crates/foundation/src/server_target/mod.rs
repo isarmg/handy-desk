@@ -1,4 +1,4 @@
-//! Compile-time target gate shared by Xcss server binaries.
+//! Compile-time target gate shared by Handy Desk Server binaries.
 //!
 //! A server that depends on this crate cannot be compiled for a different
 //! architecture, operating system, or libc environment. Client/client binaries
@@ -11,7 +11,7 @@
     target_pointer_width = "64"
 )))]
 compile_error!(
-    "Xcss server binaries support only x86_64-unknown-linux-gnu (AMD64); no fallback target is provided"
+    "Handy Desk Server binaries support only x86_64-unknown-linux-gnu (AMD64); no fallback target is provided"
 );
 
 pub const SERVER_TARGET_TRIPLE: &str = "x86_64-unknown-linux-gnu";

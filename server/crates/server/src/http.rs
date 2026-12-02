@@ -22,16 +22,16 @@ use axum::{
     routing::{get, post, put},
 };
 use device_management_protocol::MAX_MESSAGE_BYTES;
+use server_foundation::{
+    admin_auth::AdministratorOriginMode, admin_core::AdministratorService,
+    admin_sqlite::SqliteAdministratorStore,
+};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
-use xcss::{
-    admin_auth::AdministratorOriginMode, admin_core::AdministratorService,
-    admin_sqlite::SqliteAdministratorStore,
-};
 
 fn bearer_token(headers: &HeaderMap) -> AppResult<&str> {
     let authorization = headers.get_all(header::AUTHORIZATION);
@@ -53,12 +53,12 @@ pub struct WorkerState {
     pub secrets: SecretBox,
     administrator_service: Arc<AdministratorService<SqliteAdministratorStore>>,
     administrator_origin_mode: AdministratorOriginMode,
-    account_attempts: Arc<xcss::admin_core::AuthenticationState>,
+    account_attempts: Arc<server_foundation::admin_core::AuthenticationState>,
     account_password_slots: Arc<Semaphore>,
     operations: OperationManager,
     compact_policy: bool,
     compact_wakes: CompactWakes,
-    web_directory: Option<Arc<xcss::web_assets::DirectoryAssets>>,
+    web_directory: Option<Arc<server_foundation::web_assets::DirectoryAssets>>,
     client_slots: HistoryReads,
     history_reads: HistoryReads,
     task_writes: HistoryReads,
@@ -79,7 +79,7 @@ impl WorkerState {
                 SqliteAdministratorStore::new(pool.clone()),
             )),
             administrator_origin_mode: AdministratorOriginMode::SameOrigin,
-            account_attempts: Arc::new(xcss::admin_core::AuthenticationState::new()),
+            account_attempts: Arc::new(server_foundation::admin_core::AuthenticationState::new()),
             account_password_slots: Arc::new(Semaphore::new(2)),
             operations: OperationManager::new(pool.clone(), secrets.clone()),
             compact_policy: false,
@@ -88,7 +88,7 @@ impl WorkerState {
             secrets,
             web_directory: static_dir
                 .into()
-                .map(xcss::web_assets::DirectoryAssets::new)
+                .map(server_foundation::web_assets::DirectoryAssets::new)
                 .transpose()?
                 .map(Arc::new),
             client_slots: HistoryReads::with_capacity(256),
@@ -163,7 +163,7 @@ const ADMIN_SESSION_NAMESPACE: &str = "management";
 
 pub fn router(
     state: WorkerState,
-    runtime: xcss::server_runtime::RuntimeHandle,
+    runtime: server_foundation::server_runtime::RuntimeHandle,
 ) -> anyhow::Result<Router> {
     let protected = devices::routes()
         .merge(tasks::routes())
@@ -173,7 +173,7 @@ pub fn router(
     let api = Router::new()
         .nest(API_VERSION_PREFIX, protected)
         .fallback(|| async { AppError::NotFound("Not Found".into()) });
-    let platform = xcss::server_runtime::platform_router(
+    let platform = server_foundation::server_runtime::platform_router(
         runtime,
         ADMIN_SESSION_NAMESPACE,
         state.administrator_origin_mode,
@@ -242,7 +242,7 @@ pub fn router(
         .method_not_allowed_fallback(|| async { AppError::MethodNotAllowed })
         .layer(axum::middleware::from_fn(log_request))
         .layer(axum::middleware::from_fn(
-            xcss::server_cli::request_context_middleware,
+            server_foundation::server_cli::request_context_middleware,
         )))
 }
 async fn authenticate(
@@ -250,7 +250,7 @@ async fn authenticate(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let identity = match xcss::admin_axum::authenticate_request(
+    let identity = match server_foundation::admin_axum::authenticate_request(
         &state.administrator_service,
         request.headers(),
         request.uri(),
@@ -328,7 +328,7 @@ async fn log_request(
     use tracing::Instrument;
     let request_id = request
         .extensions()
-        .get::<xcss::contracts::RequestId>()
+        .get::<server_foundation::contracts::RequestId>()
         .map(|value| value.as_str().to_owned())
         .unwrap_or_default();
     let span = tracing::info_span!("http.request", request_id = request_id.as_str());

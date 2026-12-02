@@ -750,8 +750,8 @@ pub async fn require_current_runtime_state(
     pool: &SqlitePool,
     secrets: &SecretBox,
 ) -> anyhow::Result<()> {
-    xcss::sqlite::integrity_check(pool).await?;
-    xcss::sqlite::foreign_key_check(pool).await?;
+    server_foundation::sqlite::integrity_check(pool).await?;
+    server_foundation::sqlite::foreign_key_check(pool).await?;
     manager_id(pool).await?;
     use futures_util::TryStreamExt as _;
     let now = now_micros()?;
@@ -772,7 +772,7 @@ pub async fn require_current_runtime_state(
         }
     }
     drop(devices);
-    let store = xcss::operations::SqliteOperationStore::new(pool.clone());
+    let store = server_foundation::operations::SqliteOperationStore::new(pool.clone());
     let mut cursor = String::new();
     loop {
         let ids:Vec<String>=sqlx::query_scalar("SELECT operation_id FROM _common_operations WHERE operation_id>? ORDER BY operation_id LIMIT 128").bind(&cursor).fetch_all(pool).await?;

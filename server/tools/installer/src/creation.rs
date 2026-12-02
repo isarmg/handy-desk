@@ -2,6 +2,7 @@
 use crate::contracts::ContextData;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
+use server_install_support::fs_safety::{AtomicFile, EntryName, PrivateDirectory, RelativePath};
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
@@ -53,20 +54,12 @@ fn save_control(
     value: &impl Serialize,
     exists: bool,
 ) -> anyhow::Result<()> {
-    let directory = xcsc::fs_safety::PrivateDirectory::open_for_administration(parent)?;
+    let directory = PrivateDirectory::open_for_administration(parent)?;
     let bytes = serde_json::to_vec(value)?;
     if exists {
-        xcsc::fs_safety::AtomicFile::replace(
-            &directory,
-            &xcsc::fs_safety::RelativePath::new(name)?,
-            &bytes,
-        )?;
+        AtomicFile::replace(&directory, &RelativePath::new(name)?, &bytes)?;
     } else {
-        xcsc::fs_safety::AtomicFile::create(
-            &directory,
-            &xcsc::fs_safety::EntryName::new(name)?,
-            &bytes,
-        )?;
+        AtomicFile::create(&directory, &EntryName::new(name)?, &bytes)?;
     }
     Ok(())
 }
@@ -168,7 +161,7 @@ fn hash(bytes: &[u8]) -> String {
         .collect()
 }
 fn save(active: &Active) -> anyhow::Result<()> {
-    let parent = xcsc::fs_safety::PrivateDirectory::open_for_administration(
+    let parent = PrivateDirectory::open_for_administration(
         active.path.parent().context("creation parent missing")?,
     )?;
     let bytes = serde_json::to_vec(&active.journal)?;
@@ -176,15 +169,11 @@ fn save(active: &Active) -> anyhow::Result<()> {
         bytes.len() <= 4 * 1024 * 1024,
         "creation journal exceeds limit"
     );
-    let name = xcsc::fs_safety::EntryName::new("created.json")?;
+    let name = EntryName::new("created.json")?;
     if active.path.try_exists()? {
-        xcsc::fs_safety::AtomicFile::replace(
-            &parent,
-            &xcsc::fs_safety::RelativePath::new("created.json")?,
-            &bytes,
-        )?;
+        AtomicFile::replace(&parent, &RelativePath::new("created.json")?, &bytes)?;
     } else {
-        xcsc::fs_safety::AtomicFile::create(&parent, &name, &bytes)?;
+        AtomicFile::create(&parent, &name, &bytes)?;
     }
     Ok(())
 }

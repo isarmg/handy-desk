@@ -14,13 +14,13 @@ use chrono::Utc;
 use device_management_protocol::{ClientMessage, ManagerMessage, WEBSOCKET_SUBPROTOCOL};
 use http_body_util::BodyExt;
 use serde_json::Value;
+use server_foundation::{
+    admin_core::AdministratorService, admin_sqlite::SqliteAdministratorStore, error::ErrorEnvelope,
+};
 use sqlx::sqlite::SqlitePoolOptions;
 use std::{path::PathBuf, time::Duration};
 use tokio::time::timeout;
 use tower::ServiceExt;
-use xcss::{
-    admin_core::AdministratorService, admin_sqlite::SqliteAdministratorStore, error::ErrorEnvelope,
-};
 
 #[test]
 fn old_result_cannot_release_a_newly_dispatched_inspection() {
@@ -169,14 +169,16 @@ fn test_static_dir() -> Option<PathBuf> {
     None
 }
 
-fn test_runtime() -> xcss::server_runtime::RuntimeHandle {
-    xcss::server_runtime::platform_handle(xcss::server_runtime::ProductDescriptor {
-        id: "handy-desk-server".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        common_revision: env!("XCSS_REVISION").to_owned(),
-        profile: "server-control-plane".to_owned(),
-        capabilities: vec!["embedded-web".into(), "server-runtime".to_owned()],
-    })
+fn test_runtime() -> server_foundation::server_runtime::RuntimeHandle {
+    server_foundation::server_runtime::platform_handle(
+        server_foundation::server_runtime::ProductDescriptor {
+            id: "handy-desk-server".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            common_revision: env!("HANDY_DESK_SERVER_SOURCE_REVISION").to_owned(),
+            profile: "server-control-plane".to_owned(),
+            capabilities: vec!["embedded-web".into(), "server-runtime".to_owned()],
+        },
+    )
     .unwrap()
 }
 
@@ -331,7 +333,7 @@ async fn native_account_enrollment_exposes_one_binding_with_separate_role_scopes
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
     let password = "Long-account-password!";
-    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    let encoded = server_foundation::admin_auth::hash_password(password).unwrap();
     for username in ["alice@example.test", "bob@example.test"] {
         accounts::create_user(&state.pool, username.into(), &encoded, "fixture-admin")
             .await
@@ -502,7 +504,7 @@ async fn desktop_role_scopes_can_connect_concurrently_with_the_same_binding() {
 
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
-    let password = xcss::admin_auth::hash_password("fixture-password-2026").unwrap();
+    let password = server_foundation::admin_auth::hash_password("fixture-password-2026").unwrap();
     let user = accounts::create_user(
         &state.pool,
         "desktop@example.test".into(),
@@ -611,7 +613,7 @@ async fn test_device_administrator(
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(server_foundation::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
                 .body(Body::from(
                     r#"{"username":"admin@example.test","password":"Correct-horse-battery-staple!"}"#,
                 ))
@@ -637,8 +639,11 @@ async fn test_device_administrator(
             .header(header::COOKIE, cookie.as_str())
             .header(header::HOST, "localhost")
             .header(header::ORIGIN, "http://localhost")
-            .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
-            .header(xcss::admin_auth::CSRF_HEADER, csrf.as_str())
+            .header(
+                server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                "same-origin",
+            )
+            .header(server_foundation::admin_auth::CSRF_HEADER, csrf.as_str())
     }
 }
 
@@ -669,7 +674,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
     let password = "Long-account-password!";
-    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    let encoded = server_foundation::admin_auth::hash_password(password).unwrap();
     let alice = accounts::create_user(
         &state.pool,
         "alice@example.test".into(),
@@ -1428,7 +1433,10 @@ async fn auth_route_is_public() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::from(
                     r#"{"username":"admin@example.test","password":"bad-password"}"#,
                 ))
@@ -1447,7 +1455,10 @@ async fn login_uses_one_unambiguous_host_or_uri_authority() {
     let authority_only = Request::post("http://localhost/api/v1/auth/login")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ORIGIN, "http://localhost")
-        .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+        .header(
+            server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+            "same-origin",
+        )
         .body(Body::from(body))
         .unwrap();
     assert_eq!(
@@ -1464,7 +1475,10 @@ async fn login_uses_one_unambiguous_host_or_uri_authority() {
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::HOST, "localhost")
         .header(header::ORIGIN, "http://localhost")
-        .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+        .header(
+            server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+            "same-origin",
+        )
         .body(Body::from(body))
         .unwrap();
     assert_eq!(
@@ -1498,7 +1512,10 @@ async fn login_policy_violations_share_the_credentials_failure() {
                     .header(header::CONTENT_TYPE, "application/json")
                     .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
-                    .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                    .header(
+                        server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                        "same-origin",
+                    )
                     .body(Body::from(body))
                     .unwrap(),
             )
@@ -1517,7 +1534,10 @@ async fn email_field_is_rejected_instead_of_becoming_a_login_alias() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::from(
                     r#"{"email":"admin@example.test","password":"correct-password"}"#,
                 ))
@@ -1644,7 +1664,10 @@ async fn login_body_is_bounded_before_password_work() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::from(oversized))
                 .unwrap(),
         )
@@ -1687,7 +1710,7 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(server_foundation::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
                 .body(Body::from(
                     r#"{"username":"admin@example.test","password":"Correct-horse-battery-staple!"}"#,
                 ))
@@ -1737,23 +1760,32 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
         .unwrap();
     assert_eq!(stored_hash.len(), 32);
     assert_eq!(
-        xcss::admin_auth::token_hash(session_token).as_slice(),
+        server_foundation::admin_auth::token_hash(session_token).as_slice(),
         stored_hash
     );
     assert_ne!(session_token.as_bytes(), stored_hash);
 
     for (name, value) in [
-        (xcss::admin_auth::ORIGIN_HEADER, "http://localhost"),
-        (xcss::admin_auth::HOST_HEADER, "localhost"),
-        (xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin"),
-        (xcss::admin_auth::CSRF_HEADER, csrf.as_str()),
+        (
+            server_foundation::admin_auth::ORIGIN_HEADER,
+            "http://localhost",
+        ),
+        (server_foundation::admin_auth::HOST_HEADER, "localhost"),
+        (
+            server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+            "same-origin",
+        ),
+        (server_foundation::admin_auth::CSRF_HEADER, csrf.as_str()),
     ] {
         let mut request = Request::post("/api/v1/auth/logout")
             .header(header::COOKIE, &cookie)
-            .header(xcss::admin_auth::CSRF_HEADER, &csrf)
+            .header(server_foundation::admin_auth::CSRF_HEADER, &csrf)
             .header(header::HOST, "localhost")
             .header(header::ORIGIN, "http://localhost")
-            .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+            .header(
+                server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                "same-origin",
+            )
             .body(Body::empty())
             .unwrap();
         request.headers_mut().append(
@@ -1841,7 +1873,10 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
                 .header(header::COOKIE, &cookie)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1887,7 +1922,10 @@ async fn database_session_requires_csrf_and_logout_revokes_it() {
                 .header("x-csrf-token", &refreshed_csrf)
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -2194,7 +2232,7 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
     let app = router(state.clone(), test_runtime()).unwrap();
     let username = "paired@example.test";
     let password = "Long-account-password!";
-    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    let encoded = server_foundation::admin_auth::hash_password(password).unwrap();
     let account_id = accounts::create_user(&state.pool, username.into(), &encoded, "fixture-admin")
         .await
         .unwrap()
@@ -2487,7 +2525,7 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
     let mut missing_csrf = create();
     missing_csrf
         .headers_mut()
-        .remove(xcss::admin_auth::CSRF_HEADER);
+        .remove(server_foundation::admin_auth::CSRF_HEADER);
     assert_eq!(
         app.clone().oneshot(missing_csrf).await.unwrap().status(),
         StatusCode::FORBIDDEN,
@@ -2524,7 +2562,10 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "localhost")
                 .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(
+                    server_foundation::admin_auth::SEC_FETCH_SITE_HEADER,
+                    "same-origin",
+                )
                 .body(Body::from(credentials.to_string()))
                 .unwrap(),
         )
@@ -2553,7 +2594,7 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let admin_cookie = xcss::admin_core::session_cookie_name(
+    let admin_cookie = server_foundation::admin_core::session_cookie_name(
         ADMIN_SESSION_NAMESPACE,
         state.administrator_origin_mode,
     )
@@ -2640,7 +2681,7 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
     let username = "host@example.test";
     let old_password = "original-password-2026";
     let new_password = "replacement-password-2026";
-    let original_hash = xcss::admin_auth::hash_password(old_password).unwrap();
+    let original_hash = server_foundation::admin_auth::hash_password(old_password).unwrap();
     let user = accounts::create_user(
         &state.pool,
         username.into(),
@@ -2720,7 +2761,7 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
     let mut missing_csrf = reset(&path, &valid_body);
     missing_csrf
         .headers_mut()
-        .remove(xcss::admin_auth::CSRF_HEADER);
+        .remove(server_foundation::admin_auth::CSRF_HEADER);
     assert_eq!(
         app.clone().oneshot(missing_csrf).await.unwrap().status(),
         StatusCode::FORBIDDEN
@@ -2842,7 +2883,7 @@ async fn authenticated_hosts_share_only_their_own_device_and_wake_affected_peers
 
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
-    let password = xcss::admin_auth::hash_password("fixture-password-2026").unwrap();
+    let password = server_foundation::admin_auth::hash_password("fixture-password-2026").unwrap();
     let owner = accounts::create_user(
         &state.pool,
         "owner@example.test".into(),

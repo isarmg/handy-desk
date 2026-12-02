@@ -18,9 +18,9 @@ use device_management_protocol::{
         RenewalMessage, RenewalRequest,
     },
 };
+use server_foundation::server_cli::ContractJson;
 use std::{collections::HashSet, num::NonZeroU64, time::Duration};
 use tokio::time::{Instant, timeout};
-use xcss::server_cli::ContractJson;
 
 pub(super) async fn client_access(
     State(state): State<WorkerState>,
@@ -368,7 +368,7 @@ async fn serve_client(
     binding: &Binding,
     authenticated_credential_hash: &[u8],
     socket_session: SocketSession<'_>,
-    pending: &mut Option<xcss::operations::StoredOperation>,
+    pending: &mut Option<server_foundation::operations::StoredOperation>,
 ) -> AppResult<()> {
     let session = socket_session.id;
     let mut compact = socket_session.compact.then(CompactPolicy::default);
@@ -463,7 +463,7 @@ async fn serve_client(
             return Err(AppError::Unauthorized);
         }
         // Fence the old connection before adopting its evidence-only continuation.
-        if operation.operation.state == xcss::operations::OperationState::Running
+        if operation.operation.state == server_foundation::operations::OperationState::Running
             && operation.operation.lease_owner.as_deref() != Some(session)
         {
             state.operations.disconnected(&operation).await?;
@@ -569,7 +569,7 @@ async fn serve_client(
                                 if result_completes_pending(pending.as_ref().map(|op|op.operation.operation_id.as_str()), awaiting_inspection_start, &operation_id){*pending=None;wake.notify_one();}
                                 // Only acknowledge after the transaction has durably committed.
                                 let accepted=state.operations.receipt_operation(&operation_id,endpoint).await?;
-                                let finalized=!matches!(accepted.operation.state,xcss::operations::OperationState::Pending|xcss::operations::OperationState::Running|xcss::operations::OperationState::Unknown);
+                                let finalized=!matches!(accepted.operation.state,server_foundation::operations::OperationState::Pending|server_foundation::operations::OperationState::Running|server_foundation::operations::OperationState::Unknown);
                                 send(&mut socket,ManagerMessage::ResultAccepted{operation_id,fingerprint,report_digest,finalized}).await?;
                             }
                             _=>return Err(AppError::BadRequest("重复 Client Hello".into())),

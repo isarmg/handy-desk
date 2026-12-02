@@ -83,9 +83,9 @@ git diff --check
 | `crates/server/src/error.rs` | 服务端受保护日志保留错误来源，现有 API 脱敏信封测试保持 |
 | `crates/server/src/operations.rs` | deadline 连接正常复用 / 取消关闭，后台严格错误分类与可中断退避；真实 SQLite 连接身份、回滚、worker 执行中取消和锁竞争测试 |
 | `crates/server/tests/access.rs` | 在现有持久化夹具验证损坏 UUID 与未注册响应区别 |
-| `web/xcss-web/vendor/xcss-web/src/lib.rs`、`startup.js` | 非阻塞字体加载与取消所有权，功能就绪独立于字体状态 |
-| `web/index.html`、`web/vendor/xcss/web-fonts/{boot,fonts}.css` | 功能启动时显示页面，字体采用 swap / 系统回退 |
-| 两份 Web `SOURCE.json`、xcss-web `README.md` | 沿既有来源与受维护文件合同记录实际修改，保留许可证 |
+| 旧网页启动代码 | 非阻塞字体加载与取消所有权，功能就绪独立于字体状态 |
+| 旧网页入口与字体样式 | 功能启动时显示页面，字体采用 swap / 系统回退 |
+| 当时的网页构建记录 | 记录实际修改与随包字体许可 |
 | 两份 `startup-failure` 浏览器测试 | 真实字体请求延迟 / 503、迟到 pagehide / bfcache 与原 WASM 失败 / 超时恢复验收 |
 
 2026-10-28 本地验证已完成：`cargo fmt --all -- --check`、`cargo test --locked --workspace --all-targets -- --test-threads=2`、`cargo clippy --locked --workspace --all-targets -- -D warnings` 和 `git diff --check` 均通过。工作区共 324 个顶层测试通过、0 失败，3 个既有专用子进程 helper 按既有设置 ignored；父测试启动的 helper 输出不重复计入 324。首轮测试发现 SQLx boxed DatabaseError 的 std source 包装不能直接 downcast 到 SqliteError，现使用公开 `as_database_error().try_downcast_ref()` 读取真实类型，原锁竞争断言通过。

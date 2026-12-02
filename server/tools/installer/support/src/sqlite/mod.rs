@@ -72,7 +72,7 @@ where
 }
 
 /// Calculate the canonical schema fingerprint using an arbitrary SQLx SQLite
-/// executor. The pure algorithm lives in `xcsc::schema_identity`.
+/// executor. The pure algorithm lives in [`crate::schema_identity`].
 pub async fn schema_fingerprint<'executor, E>(executor: E) -> Result<String, Error>
 where
     E: Executor<'executor, Database = Sqlite>,

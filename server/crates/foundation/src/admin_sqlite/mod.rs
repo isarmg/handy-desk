@@ -1,4 +1,4 @@
-//! Transactional persistent implementation of the xcss administrator store.
+//! Transactional persistent implementation of the administrator store.
 
 mod installation_contract;
 mod login_attempts;
@@ -96,7 +96,7 @@ impl SqliteAdministratorStore {
         Ok(deleted.rows_affected())
     }
 
-    /// Validates every stored administrator against the current xcss
+    /// Validates every stored administrator against the current
     /// identity and password-hash contract before a server starts accepting
     /// requests.
     pub async fn validate_all_administrators(&self) -> Result<(), Error> {

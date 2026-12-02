@@ -8,6 +8,6 @@ React 浏览器界面由 Vite 构建，默认输出 `web/dist`。服务端构建
 cargo +1.100.0 run --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --mode development
 ```
 
-`--web-only` 只执行锁定的 `npm ci` 和 Vite 构建，`--rust-only` 复用已有前端产物。`--dist` 可为构建指定新的输出目录。开发浏览器界面使用 [Vite 开发服务器](xcss-web.md)。
+`--web-only` 只执行锁定的 `npm ci` 和 Vite 构建，`--rust-only` 复用已有前端产物。`--dist` 可为构建指定新的输出目录。开发浏览器界面使用 [Vite 开发服务器](web.md)。
 
 发行构建保留源码提交、嵌入资源、二进制与收据的核对。Vite 在指定发行收据位置时记录实际打包的模块与最终产物，安装器据此核对 npm 锁定来源、许可证及编译进入服务端的文件，生成发行 SBOM。

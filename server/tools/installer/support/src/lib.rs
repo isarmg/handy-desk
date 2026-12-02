@@ -1,4 +1,4 @@
-//! Product-local installation support imported from xcsc.
+//! Filesystem, SQLite, and persistent-state support for the Handy Desk Server installer.
 #![deny(unsafe_op_in_unsafe_fn)]
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
 compile_error!("installation support requires x86_64-unknown-linux-gnu");

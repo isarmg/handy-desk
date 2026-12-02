@@ -14,7 +14,7 @@ npm --prefix web run build
 npm --prefix web run dev
 ```
 
-Vite 将 `/api` 请求代理到 `http://127.0.0.1:18104`。`HANDY_DESK_SERVER_WEB_API_ORIGIN` 可指定其他开发服务地址。Axum 将 `web/dist` 嵌入发布二进制。[Web 发行校验](rust-native-web.md)
+Vite 将 `/api` 请求代理到 `http://127.0.0.1:18104`。`HANDY_DESK_SERVER_WEB_API_ORIGIN` 可指定其他开发服务地址。Axum 将 `web/dist` 嵌入发布二进制。[Web 发行校验](web-release.md)
 
 ## 浏览器验收
 

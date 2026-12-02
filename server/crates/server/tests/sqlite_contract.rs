@@ -126,7 +126,7 @@ async fn exact_current_schema_is_durable_and_self_identifying() {
         database_schema::actual_schema_sha256(&pool).await.unwrap(),
         database_schema::SCHEMA_SHA256
     );
-    let identity = xcss::sqlite::require_pool_current_schema(
+    let identity = server_foundation::sqlite::require_pool_current_schema(
         &pool,
         &database_schema::current_schema_identity(),
     )
@@ -159,8 +159,12 @@ async fn exact_current_schema_is_durable_and_self_identifying() {
     .execute(&pool)
     .await
     .unwrap();
-    xcss::sqlite::integrity_check(&pool).await.unwrap();
-    xcss::sqlite::foreign_key_check(&pool).await.unwrap();
+    server_foundation::sqlite::integrity_check(&pool)
+        .await
+        .unwrap();
+    server_foundation::sqlite::foreign_key_check(&pool)
+        .await
+        .unwrap();
     close_sqlite_workers(&pool).await;
 
     let reopened = db::open_existing(&url).await.unwrap();

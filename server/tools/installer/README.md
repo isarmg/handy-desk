@@ -4,9 +4,8 @@ This source belongs to Handy Desk Server and is built from the same product comm
 the installation, upgrade, maintenance, integrity, audit and license contracts
 imported from XSSI. `UPSTREAM.json` records the original import for attribution.
 
-`support/` contains only the contracts, filesystem safety, schema identity,
-secret, envelope and SQLite modules used by the helper. Its import record and
-original Apache-2.0 license are retained. No xcss or xcsc repository is fetched.
+`support/` contains the contracts, filesystem safety, schema identity,
+secret, envelope and SQLite modules used by the helper.
 
 After verifying and extracting a complete release archive, use its `install.sh`,
 `maintenance.sh` and `upgrade.sh`. Each entry provides `--help`; the source-tree
@@ -26,6 +25,5 @@ does not start or enable the service. The administrator checks the effective
 configuration and starts `handy-desk-server.service` explicitly. Upgrade and maintenance keep
 their writer exclusion, current-contract and recovery requirements.
 
-The frontend receipt verifies retained source inventories and every source file
-against the containing product commit. Historical import metadata and original
-licenses remain in the delivery; packaging does not download an xcss Git archive.
+The frontend receipt verifies the compiled assets against the rendered Web files
+and retains notices for the npm packages and fonts included in the release.

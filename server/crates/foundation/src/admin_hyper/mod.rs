@@ -1,9 +1,9 @@
 //! Hyper integration for the exact administrator semantics implemented by the
-//! xcss Axum router. The wrapper adapts only body types;
+//! foundation Axum router. The wrapper adapts only body types;
 //! it intentionally owns no second authentication handler implementation.
 
 use crate::admin_auth::AdministratorOriginMode;
-pub use crate::admin_axum::{VerifiedAdministrator, XcssErrorResponse, authenticate_request};
+pub use crate::admin_axum::{FoundationErrorResponse, VerifiedAdministrator, authenticate_request};
 use crate::admin_core::{AdministratorService, AdministratorStore};
 use axum::{
     Router,

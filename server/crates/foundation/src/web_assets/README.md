@@ -1,12 +1,12 @@
-# xcss::web_assets
+# server_foundation::web_assets
 
 生产资源编译进服务端可执行文件。资源清单及其 SHA-256 摘要绑定文件名、MIME 类型、大小和每一个内嵌字节。生产模式不会隐式选择磁盘资源目录。
 
-在 `[dependencies]` 和 `[build-dependencies]` 中都声明唯一的 `xcss` crate。整个 crate 要求 Linux x86_64 GNU。前端构建完成后，在 `build.rs` 中调用：
+在 `[dependencies]` 和 `[build-dependencies]` 中都声明唯一的 `server-foundation` crate。整个 crate 要求 Linux x86_64 GNU。前端构建完成后，在 `build.rs` 中调用：
 
 ```rust,ignore
 fn main() -> anyhow::Result<()> {
-    xcss::web_assets::build::generate("web/dist")
+    server_foundation::web_assets::build::generate("web/dist")
 }
 ```
 
@@ -14,9 +14,9 @@ fn main() -> anyhow::Result<()> {
 
 ```rust,ignore
 mod web {
-    include!(concat!(env!("OUT_DIR"), "/xcss-web-assets.rs"));
+    include!(concat!(env!("OUT_DIR"), "/handy-desk-server-web-assets.rs"));
 }
-let response = xcss::web_assets::response(web::ASSETS, uri.path(), &method, &headers);
+let response = server_foundation::web_assets::response(web::ASSETS, uri.path(), &method, &headers);
 // Axum: response.map(axum::body::Body::from)
 // Hyper: response.map(http_body_util::Full::new)
 ```

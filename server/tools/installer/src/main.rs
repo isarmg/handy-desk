@@ -16,6 +16,7 @@ mod validation;
 
 use anyhow::{Context, ensure};
 use clap::{Parser, Subcommand};
+use server_install_support::secret::SecretString;
 use std::{io::Read, path::PathBuf};
 
 #[derive(Parser)]
@@ -68,7 +69,7 @@ enum Command {
     RegenerateMedia,
 }
 
-fn password() -> anyhow::Result<xcsc::secret::SecretString> {
+fn password() -> anyhow::Result<SecretString> {
     let mut bytes = Vec::new();
     std::io::stdin().take(4097).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 4096, "password input exceeds its bound");
@@ -82,7 +83,7 @@ fn password() -> anyhow::Result<xcsc::secret::SecretString> {
         !bytes.iter().any(|byte| matches!(byte, b'\r' | b'\n')),
         "password must be one line"
     );
-    Ok(xcsc::secret::SecretString::new(
+    Ok(SecretString::new(
         String::from_utf8(bytes).context("password input must be UTF-8")?,
     ))
 }

@@ -1,9 +1,5 @@
 #[test]
-fn embedded_foundation_is_bound_to_the_product_source() {
-    assert_eq!(
-        env!("XCSS_REVISION"),
-        env!("HANDY_DESK_SERVER_SOURCE_REVISION")
-    );
+fn embedded_foundation_uses_the_workspace_package() {
     let lockfile = include_str!("../../../Cargo.lock");
     let packages = lockfile
         .split("[[package]]")
@@ -19,5 +15,4 @@ fn embedded_foundation_is_bound_to_the_product_source() {
             .lines()
             .any(|line| line.trim().starts_with("source ="))
     );
-    assert!(!lockfile.contains("git+https://github.com/isarmg/xcss"));
 }

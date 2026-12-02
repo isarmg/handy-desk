@@ -311,7 +311,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "xcss-web-build"
+name = "server-web-build"
 version = "1.0.0"
 dependencies = [
  "anyhow",

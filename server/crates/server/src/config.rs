@@ -10,8 +10,8 @@ use anyhow::Context;
 #[cfg(test)]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 #[cfg(test)]
-use xcss::config::Override;
-use xcss::config::{ConfigSource, EnvMapping, EnvValueKind};
+use server_foundation::config::Override;
+use server_foundation::config::{ConfigSource, EnvMapping, EnvValueKind};
 
 use crate::crypto::SecretBox;
 
@@ -45,12 +45,13 @@ impl ServeConfig {
         };
 
         let config = normalize_config_path(config)?;
-        let file = xcss::config::read_managed_file(
+        let file = server_foundation::config::read_managed_file(
             &config,
             cfg!(debug_assertions) && crate::release_contract::SOURCE_REVISION == "unbound",
         )?;
-        let environment = xcss::config::read_environment(ENVIRONMENT, |name| env::var(name).ok())?;
-        let loaded = xcss::config::resolve_validated(
+        let environment =
+            server_foundation::config::read_environment(ENVIRONMENT, |name| env::var(name).ok())?;
+        let loaded = server_foundation::config::resolve_validated(
             &defaults,
             Some(&file),
             &environment,
@@ -149,7 +150,7 @@ fn validate_static_dir(value: &str, production: bool) -> anyhow::Result<PathBuf>
         root.is_absolute(),
         "development Web directory must be absolute"
     );
-    xcss::web_assets::DirectoryAssets::new(root)?;
+    server_foundation::web_assets::DirectoryAssets::new(root)?;
     anyhow::ensure!(
         root.join("index.html").is_file() && root.join("assets").is_dir(),
         "development Web directory must contain index.html and assets"
@@ -188,7 +189,7 @@ mod tests {
         );
         for bind in ["10.20.0.12:18104", "0.0.0.0:18104", "[::]:18104"] {
             let file = serde_json::to_vec(&serde_json::json!({"bind": bind})).unwrap();
-            let loaded = xcss::config::resolve_validated(
+            let loaded = server_foundation::config::resolve_validated(
                 &Settings::default(),
                 Some(&file),
                 &[],
@@ -214,7 +215,7 @@ mod tests {
                 "development": true
             }))
             .unwrap();
-            let loaded = xcss::config::resolve_validated(
+            let loaded = server_foundation::config::resolve_validated(
                 &Settings::default(),
                 Some(&file),
                 &[],
@@ -286,7 +287,7 @@ mod precedence_contract_tests {
     fn a_higher_priority_override_cannot_hide_an_invalid_file_value() {
         let file =
             serde_json::to_vec(&serde_json::json!({"log_level":"private-invalid-secret"})).unwrap();
-        let error = xcss::config::resolve_validated(
+        let error = server_foundation::config::resolve_validated(
             &Settings::default(),
             Some(&file),
             &[Override::new("/bind", serde_json::json!("127.0.0.1:18104"))],
@@ -346,7 +347,7 @@ mod deployment_defaults_tests {
                 Err(ConfigSource::File),
             ),
         ] {
-            let actual = xcss::config::resolve_validated(
+            let actual = server_foundation::config::resolve_validated(
                 &defaults,
                 Some(file),
                 &[],
@@ -394,13 +395,13 @@ impl ServeConfig {
         let document = SecretsDocument {
             version: crate::secret_definition::VERSION,
             credential_key_id: crate::secret_definition::KEY_ID.into(),
-            credential_key: STANDARD.encode(xcss::server_secrets::generate_key()?),
+            credential_key: STANDARD.encode(server_foundation::server_secrets::generate_key()?),
         };
-        xcss::server_secrets::initialize(&self.data_dir, &document)?;
+        server_foundation::server_secrets::initialize(&self.data_dir, &document)?;
         document.secret_box()
     }
     pub fn load_secrets(&self) -> anyhow::Result<SecretBox> {
-        xcss::server_secrets::load::<SecretsDocument>(&self.data_dir)?.secret_box()
+        server_foundation::server_secrets::load::<SecretsDocument>(&self.data_dir)?.secret_box()
     }
     pub fn validate_runtime_assets(&self) -> anyhow::Result<()> {
         development_static_dir(

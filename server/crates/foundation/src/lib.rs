@@ -1,10 +1,8 @@
-//! xcss server support in one Linux AMD64 crate.
+//! Handy Desk Server foundation for Linux AMD64.
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
-compile_error!("xcss supports only x86_64-unknown-linux-gnu server builds");
-
-extern crate self as xcss;
+compile_error!("Handy Desk Server foundation supports only x86_64-unknown-linux-gnu server builds");
 
 pub mod admin_auth;
 pub mod admin_axum;

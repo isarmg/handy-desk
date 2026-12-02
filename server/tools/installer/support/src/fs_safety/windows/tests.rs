@@ -20,10 +20,10 @@ fn process_user_sid_matches_the_native_primary_token_identity() {
 #[test]
 fn derived_service_sid_matches_native_sc_without_installation() {
     for name in [
-        "XcscFoundationFixture",
-        "xcscfoundationfixture",
-        "XcscStraßeİFixture",
-        "Xcsc测试Fixture",
+        "HandyDeskInstallerFixture",
+        "handydeskinstallerfixture",
+        "HandyDeskStraßeİFixture",
+        "HandyDesk测试Fixture",
     ] {
         let sid = service_sid(name).unwrap();
         let output = std::process::Command::new("sc.exe")
@@ -36,8 +36,8 @@ fn derived_service_sid_matches_native_sc_without_installation() {
         assert!(specific_service_sid(&sid));
     }
     assert_eq!(
-        service_sid("XcscFoundationFixture").unwrap(),
-        service_sid("xcscfoundationfixture").unwrap()
+        service_sid("HandyDeskInstallerFixture").unwrap(),
+        service_sid("handydeskinstallerfixture").unwrap()
     );
     for invalid in ["", "a/b", "a\\b", "a\0b", &"x".repeat(257)] {
         assert!(service_sid(invalid).is_err());

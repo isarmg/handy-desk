@@ -20,7 +20,7 @@ sha2 = "0.11"
 hkdf = "0.13"
 hmac = "0.13"
 tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread"] }
-xcsc = { package = "server-install-support", path = "support", version = "=1.0.0", features = ["offline-maintenance"] }
+server-install-support = { path = "support", version = "=1.0.0", features = ["offline-maintenance"] }
 argon2 = { version = "0.5", features = ["std"] }
 base64 = "0.23.1"
 jsonschema = { version = "0", default-features = false }

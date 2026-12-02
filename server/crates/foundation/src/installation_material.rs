@@ -181,55 +181,55 @@ fn audit(action: admin_core::SecurityAction) -> Value {
 fn authority_sources() -> Vec<Value> {
     [
         (
-            "xcss/src/admin_auth/mod.rs",
+            "crates/foundation/src/admin_auth/mod.rs",
             include_bytes!("admin_auth/mod.rs").as_slice(),
         ),
         (
-            "xcss/src/admin_core/mod.rs",
+            "crates/foundation/src/admin_core/mod.rs",
             include_bytes!("admin_core/mod.rs").as_slice(),
         ),
         (
-            "xcss/src/admin_sqlite/mod.rs",
+            "crates/foundation/src/admin_sqlite/mod.rs",
             include_bytes!("admin_sqlite/mod.rs").as_slice(),
         ),
         (
-            "xcss/src/admin_sqlite/installation_contract.rs",
+            "crates/foundation/src/admin_sqlite/installation_contract.rs",
             include_bytes!("admin_sqlite/installation_contract.rs").as_slice(),
         ),
         (
-            "xcss/schemas/admin/persistent-v1.sql",
+            "crates/foundation/schemas/admin/persistent-v1.sql",
             include_bytes!("../schemas/admin/persistent-v1.sql").as_slice(),
         ),
         (
-            "xcss/src/schema_identity/mod.rs",
+            "crates/foundation/src/schema_identity/mod.rs",
             include_bytes!("schema_identity/mod.rs").as_slice(),
         ),
         (
-            "xcss/src/platform_db/mod.rs",
+            "crates/foundation/src/platform_db/mod.rs",
             include_bytes!("platform_db/mod.rs").as_slice(),
         ),
         (
-            "xcss/schemas/platform/v1.sql",
+            "crates/foundation/schemas/platform/v1.sql",
             include_bytes!("../schemas/platform/v1.sql").as_slice(),
         ),
         (
-            "xcss/src/secret_envelope/mod.rs",
+            "crates/foundation/src/secret_envelope/mod.rs",
             include_bytes!("secret_envelope/mod.rs").as_slice(),
         ),
         (
-            "xcss/src/installation_material.rs",
+            "crates/foundation/src/installation_material.rs",
             include_bytes!("installation_material.rs").as_slice(),
         ),
         (
-            "xcss/src/configuration_contract.rs",
+            "crates/foundation/src/configuration_contract.rs",
             include_bytes!("configuration_contract.rs").as_slice(),
         ),
         (
-            "xcss/src/configuration_contract/rules.rs",
+            "crates/foundation/src/configuration_contract/rules.rs",
             include_bytes!("configuration_contract/rules.rs").as_slice(),
         ),
         (
-            "xcss/src/server_layout.rs",
+            "crates/foundation/src/server_layout.rs",
             include_bytes!("server_layout.rs").as_slice(),
         ),
     ]
@@ -246,7 +246,7 @@ fn authority_sources() -> Vec<Value> {
                 ]
             })
             .collect();
-        json!({"path":path,"sha256":sha256,"generator":"xcss::installation_material::common"})
+        json!({"path":path,"sha256":sha256,"generator":"server_foundation::installation_material::common"})
     })
     .collect()
 }

@@ -1,4 +1,4 @@
-//! Strict SQLx adapters for the Xcss SQLite baseline.
+//! Strict SQLx adapters for the server SQLite baseline.
 //!
 //! This crate does not own product DDL, migrations, locking, backup, restore or
 //! file-permission policy. Opening an existing database and allowing SQLite to
@@ -333,7 +333,7 @@ where
 }
 
 /// Calculate the canonical schema fingerprint using an arbitrary SQLx SQLite
-/// executor. The pure algorithm lives in `xcss::schema_identity`.
+/// executor. The pure algorithm lives in `crate::schema_identity`.
 pub async fn schema_fingerprint<'executor, E>(executor: E) -> Result<String, Error>
 where
     E: Executor<'executor, Database = Sqlite>,

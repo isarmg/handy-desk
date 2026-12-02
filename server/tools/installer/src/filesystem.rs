@@ -1,5 +1,6 @@
 //! Descriptor-bound private writes and explicit inheritance of the tool lock.
 use anyhow::{Context, ensure};
+use server_install_support::fs_safety::{ConfigurationDirectory, EntryName};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -9,7 +10,6 @@ use std::{
     },
     path::Path,
 };
-use xcsc::fs_safety::EntryName;
 
 #[allow(unsafe_code)] // F_DUPFD_CLOEXEC atomically returns a new owned valid FD.
 pub fn inherited(descriptor: i32) -> anyhow::Result<File> {
@@ -159,7 +159,7 @@ pub fn configuration(path: &Path, bytes: &[u8], gid: u32) -> anyhow::Result<()> 
         File::open(parent)?.sync_all()?;
         return Ok(());
     }
-    let directory = xcsc::fs_safety::ConfigurationDirectory::open(parent)?;
+    let directory = ConfigurationDirectory::open(parent)?;
     directory.replace(
         &EntryName::new(path.file_name().context("configuration name missing")?)?,
         bytes,

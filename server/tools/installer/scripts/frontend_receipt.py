@@ -9,7 +9,6 @@ import re
 import stat
 import tarfile
 import time
-import tomllib
 import urllib.request
 
 import release_sbom as sbom
@@ -136,9 +135,8 @@ def vendor_inventory(root):
 
 
 class Packages:
-    def __init__(self,root,product_root=None):
+    def __init__(self,root):
         self.root=root
-        self.product_root=Path(product_root) if product_root is not None else root.parent
         lock=sbom.load(root/'package-lock.json') if (root/'package-lock.json').exists() else {'lockfileVersion':3,'packages':{}}
         if lock.get('lockfileVersion')!=3 or not isinstance(lock.get('packages'),dict):
             raise ValueError('runtime npm graph requires the exact current lock format')
@@ -149,8 +147,6 @@ class Packages:
         path=sbom.relative(path)
         if path in self.vendors:return self.vendors[path]
         source=sbom.load(self.root/path/'SOURCE.json')
-        if 'base_revision' in source:
-            return self.git_vendor(path,source)
         sbom.fields(source,['format','package','version','license','origin','files','npm'])
         if type(source['format'])is not int or source['format']!=1 or not isinstance(source['files'],dict):
             raise ValueError('runtime vendor requires a current exact source inventory')
@@ -173,53 +169,12 @@ class Packages:
         self.vendors[path]=npm
         return npm
 
-    def git_vendor(self,path,source):
-        """Verify imported code in the product commit; upstream data is attribution."""
-        sbom.fields(source,['format','package','version','origin','base_revision','source_directory','files'])
-        contract=(source['package'],source['source_directory'])
-        if (source['format'] != 1 or type(source['format']) is not int
-                or source['origin'] != 'https://github.com/isarmg/xcss'
-                or contract not in (('xcss-web','web/xcss-web'),('@xcss/web','web'))
-                or not isinstance(source['base_revision'],str)
-                or not re.fullmatch('[0-9a-f]{40}',source['base_revision'])):
-            raise ValueError('runtime import attribution differs from its recorded source contract')
-        sbom.text(source['version'])
-        if not isinstance(source['files'],dict) or not 1 <= len(source['files']) <= MAX_MODULES:
-            raise ValueError('runtime import requires a bounded exact source inventory')
-        expected={sbom.relative(name):sbom.sha(value) for name,value in source['files'].items()}
-        if not ({'LICENSE'} if contract[0]=='@xcss/web' else {'Cargo.toml','LICENSE'}) <= expected.keys():
-            raise ValueError('runtime import lacks its package identity or original license')
-        actual=vendor_inventory(self.root/path);actual.pop('SOURCE.json',None)
-        if actual != expected:
-            raise ValueError('runtime import differs from its exact source inventory')
-        product,revision=product_sources.identity(self.product_root)
-        relative=(self.root/path).relative_to(product).as_posix()
-        imported=product_sources.committed_file(product,revision,relative+'/SOURCE.json')
-        files={name:product_sources.committed_file(product,revision,relative+'/'+name) for name in expected}
-        if contract[0]=='xcss-web':
-            package=tomllib.loads(files['Cargo.toml'].decode()).get('package')
-            if not isinstance(package,dict) or any(package.get(key)!=value for key,value in
-                    [('name',source['package']),('version',source['version']),('license','Apache-2.0')]):
-                raise ValueError('runtime import package identity or license differs')
-        else:
-            package={'name':source['package'],'version':source['version'],'license':'Apache-2.0'}
-        if not files['LICENSE'].strip():
-            raise ValueError('runtime import original license is empty')
-        package={key:sbom.text(package[key]) for key in ('name','version','license')}
-        self.vendors[path]={**package,'archive_files':{name:name for name in files}}
-        url=product_sources.source_url(product,revision,relative+'/SOURCE.json')
-        self.loaded[path]={'package':package,'files':files,'kind':'product',
-            'source':{'url':url,'sha256':hashlib.sha256(imported).hexdigest()},
-            'import_record':{'path':relative+'/SOURCE.json','bytes':imported}}
-        return self.vendors[path]
-
     def archive(self,path):
         path=sbom.relative(path)
         if path in self.loaded:return self.loaded[path]
         vendor=self.vendors.get(path)
         if vendor is None and not path.startswith('node_modules/'):
             vendor=self.vendor(path)
-            if path in self.loaded:return self.loaded[path]
         if vendor is not None:
             package={key:vendor[key] for key in ('name','version','license')};lock=vendor
         else:
@@ -315,7 +270,7 @@ def unique_fields(pairs):
 
 
 def rendered_components(source_root,root,stage,data,recorded,target_files):
-    packages=Packages(root,source_root);owners={};sources={};outputs={};aliases={}
+    packages=Packages(root);owners={};sources={};outputs={};aliases={}
     if not isinstance(data['modules'],list) or not 1<=len(data['modules'])<=MAX_MODULES:
         raise ValueError('rendered module graph is empty or exceeds its bound')
     covered_outputs=set();edge_count=0
@@ -377,14 +332,9 @@ def rendered_components(source_root,root,stage,data,recorded,target_files):
     for owner in sources:
         package=packages.archive(owner.split('#',1)[0])
         name=package['package']['name'];version=package['package']['version']
-        ref='urn:rendered-'+package.get('kind','npm')+':'+name+':'+version+(':'+owner.split('#',1)[1] if '#' in owner else '')
+        ref='urn:rendered-npm:'+name+':'+version+(':'+owner.split('#',1)[1] if '#' in owner else '')
         refs[owner]=ref
         notice=packages.archive(aliases.get(owner,owner.split('#',1)[0]))
-        if package.get('kind')=='product':
-            imported=package['import_record']
-            retained='share/build-inputs/frontend/imports/'+name.replace('/','-')+'-SOURCE.json'
-            retain(stage,retained,imported['bytes'])
-            sources[owner].append({'path':imported['path'],'sha256':hashlib.sha256(imported['bytes']).hexdigest()})
         licenses=original_notices(notice,stage,name.replace('/','-'))
         targets=target_files(sorted(outputs[owner]))
         components.append({'ref':ref,'type':'library','name':name+(' generated runtime' if owner in aliases else ''),
@@ -469,12 +419,12 @@ def maple_font_components(source_root, root, stage, recorded, target):
 
 def generate(source_root,stage,metadata,binary):
     source_root=Path(source_root).resolve(strict=True);stage=Path(stage).resolve(strict=True)
-    specification=sbom.load(source_root/'xcss-web-build.json')
+    specification=sbom.load(source_root/'web-build.json')
     directory=specification['web']['directory']
     if directory!='.':sbom.relative(directory)
     root=(source_root/directory).resolve(strict=True)
     if not root.is_relative_to(source_root):raise ValueError('runtime Web build root escaped the source')
-    data=sbom.load(metadata);sbom.fields(data,['format_version','distribution','modules','outputs'],['rust'])
+    data=sbom.load(metadata);sbom.fields(data,['format_version','distribution','modules','outputs'])
     if type(data['format_version'])is not int or data['format_version']!=1:
         raise ValueError('rendered Web inventory has an unsupported version')
     distribution=root/sbom.relative(data['distribution'])
@@ -488,19 +438,8 @@ def generate(source_root,stage,metadata,binary):
     compiled_files=output_inventory(compiled['files'],compiled=True)
     if recorded!=compiled_files or any('size' in item and item['size']!=(distribution/item['path']).stat().st_size for item in compiled['files']):
         raise ValueError('rendered Web output is not present in the actual compiled Server')
-    if any(name.endswith('.wasm') for name in recorded):
-        if 'rust' not in data:
-            raise ValueError('compiled WASM has no actual Rust runtime graph receipt')
-        provenance='assets/xcss-web-build.json'
-        if provenance not in recorded:
-            raise ValueError('compiled WASM has no embedded Rust build provenance')
-        embedded=sbom.load(distribution/provenance).get('rust_runtime')
-        if embedded!={key:value for key,value in data['rust'].items() if key!='outputs'}:
-            raise ValueError('Rust runtime receipt differs from the compiled Server provenance')
-        from wasm_receipt import generate as wasm_inventory
-        wasm_inventory(data['rust'],source_root,stage,recorded,binary)
-    elif 'rust' in data:
-        raise ValueError('Rust runtime receipt has no actual WASM output')
+    if any(name.lower().endswith(('.wasm','.wasm.gz')) for name in recorded):
+        raise ValueError('embedded Web contains assets outside the npm runtime receipt')
     target={'path':sbom.relative(binary),'sha256':sbom.digest(stage/binary),'archive_entry':None}
     fonts = maple_font_components(source_root, root, stage, recorded, target)
     components,_=rendered_components(source_root,root,stage,data,recorded,lambda names:[target])

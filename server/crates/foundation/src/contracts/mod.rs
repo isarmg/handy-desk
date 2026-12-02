@@ -1,4 +1,4 @@
-//! Strict Rust representations of the current Xcss JSON contracts.
+//! Strict Rust representations of the current server JSON contracts.
 //!
 //! This crate intentionally models one wire version only. It contains no
 //! aliases, fallback shapes or product-owned upgrade policy.
@@ -26,7 +26,7 @@ pub use crate::schema_identity::{Error as SchemaIdentityError, SchemaIdentity};
 /// Largest integer represented exactly by every supported JSON consumer.
 pub const MAX_SAFE_JSON_INTEGER: u64 = 9_007_199_254_740_991;
 
-/// The only current product role. xcss contains no viewer/operator role.
+/// The server's administrator role.
 pub const ADMINISTRATOR_ROLE: &str = "admin";
 
 pub const ADMIN_LOGIN_PATH: &str = "/api/v1/auth/login";
@@ -46,7 +46,7 @@ pub enum AdministratorRole {
 #[serde(deny_unknown_fields)]
 pub struct AdministratorLoginRequest {
     // These are deliberately bounded untrusted candidates, not persisted
-    // identities or credentials. `xcss::admin_auth` owns canonical username
+    // identities or credentials. `crate::admin_auth` owns canonical username
     // validation and the one current password/hash policy at admission.
     #[serde(deserialize_with = "deserialize_administrator_username_candidate")]
     pub username: String,
@@ -168,7 +168,7 @@ pub const BACKUP_MANIFEST_VERSION: u8 = 1;
 
 /// The complete metadata identity used by backup manifests.
 ///
-/// This is deliberately the canonical type from `xcss::schema_identity`, not
+/// This is deliberately the canonical type from `crate::schema_identity`, not
 /// a second copy of the same four fields.
 pub type BackupSchemaIdentity = SchemaIdentity;
 
@@ -470,7 +470,7 @@ impl BackupManifest {
     }
 }
 
-/// Parse the shared error envelope through the canonical `xcss::error` type.
+/// Parse the shared error envelope through the canonical `crate::error` type.
 pub fn error_envelope_from_slice(bytes: &[u8]) -> Result<ErrorEnvelope, ParseError> {
     Ok(serde_json::from_slice(bytes)?)
 }

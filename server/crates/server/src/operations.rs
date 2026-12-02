@@ -1,4 +1,4 @@
-//! Durable lifecycle belongs to xcss; this module only dispatches product commands to devices.
+//! The foundation owns the durable lifecycle; this module only dispatches product commands to devices.
 use crate::{
     crypto::{SecretBox, constant_time_equal_32},
     db,
@@ -14,6 +14,10 @@ use device_management_protocol::{
     TASK_PROTOCOL, Task,
 };
 use serde::{Deserialize, Serialize};
+pub use server_foundation::operations::OperationState;
+use server_foundation::operations::{
+    EnqueueOutcome, NewOperation, SqliteOperationStore, StoredOperation, Transition,
+};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, FromRow};
 use std::{
@@ -23,10 +27,6 @@ use std::{
 };
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
-pub use xcss::operations::OperationState;
-use xcss::operations::{
-    EnqueueOutcome, NewOperation, SqliteOperationStore, StoredOperation, Transition,
-};
 
 const RESTART_EXECUTION_WINDOW_MICROS: i64 = 15 * 60 * 1_000_000;
 
@@ -105,7 +105,7 @@ fn maintenance_retry_delay(error: &anyhow::Error, completed_retries: usize) -> O
 async fn maintenance_wait(shutdown: &mut watch::Receiver<bool>, delay: Duration) -> bool {
     tokio::select! {
         biased;
-        _ = xcss::server_runtime::wait_for_shutdown(shutdown) => true,
+        _ = server_foundation::server_runtime::wait_for_shutdown(shutdown) => true,
         _ = tokio::time::sleep(delay) => false,
     }
 }
@@ -152,7 +152,7 @@ async fn check_history_capacity(
     .bind(value.idempotency_digest.as_slice())
     .fetch_one(&mut **tx)
     .await?;
-    // xcss still validates the fingerprint of a retry, including at full capacity.
+    // The store still validates the fingerprint of a retry, including at full capacity.
     if existing {
         return Ok(());
     }
@@ -762,7 +762,7 @@ impl OperationManager {
         let stored = SqliteOperationStore::enqueue_in(&mut tx, value)
             .await
             .map_err(|error| match error {
-                xcss::operations::Error::IdempotencyConflict => {
+                server_foundation::operations::Error::IdempotencyConflict => {
                     AppError::Conflict("幂等键已用于不同指令".into())
                 }
                 other => internal(other),
@@ -811,7 +811,7 @@ impl OperationManager {
                 .map_err(internal)?,
             reconciliation_observed_at_micros: reconciliation.map(|(_, at)| at),
             resolution: stored.resolution_code,
-            // xcss error codes may contain internal diagnostics. Expose
+            // Foundation error codes may contain internal diagnostics. Expose
             // only reasons with an explicit administrator-facing meaning.
             status_reason: public_status_reason(stored.operation.error_code.as_deref()),
         })
@@ -985,7 +985,7 @@ impl OperationManager {
         &self,
         actor: &str,
         id: &str,
-        resolution: xcss::operations::Resolution,
+        resolution: server_foundation::operations::Resolution,
     ) -> AppResult<OperationView> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let bytes: Vec<u8> = sqlx::query_scalar(
@@ -1005,7 +1005,7 @@ impl OperationManager {
         let updated = SqliteOperationStore::resolve_in(&mut tx, id, resolution, db::now_micros()?)
             .await
             .map_err(|error| match error {
-                xcss::operations::Error::InvalidTransition { .. } => {
+                server_foundation::operations::Error::InvalidTransition { .. } => {
                     AppError::Conflict("任务不需要人工核对".into())
                 }
                 other => internal(other),
@@ -1043,7 +1043,7 @@ impl OperationManager {
             SqliteOperationStore::resolve_in(
                 &mut tx,
                 &id,
-                xcss::operations::Resolution::UnableToConfirm,
+                server_foundation::operations::Resolution::UnableToConfirm,
                 db::now_micros()?,
             )
             .await
@@ -1199,7 +1199,7 @@ impl OperationManager {
         }
         let bytes = serde_json::to_vec(&report).map_err(internal)?;
         if stored.operation.state == OperationState::Unknown {
-            // Evidence only: never forge a human xcss resolution.
+            // Evidence only: never forge a resolution requiring a human decision.
             let state: String =
                 sqlx::query_scalar("SELECT state FROM _common_operations WHERE operation_id=?")
                     .bind(&stored.operation.operation_id)
@@ -1332,7 +1332,7 @@ impl OperationManager {
         loop {
             let result = tokio::select! {
                 biased;
-                _ = xcss::server_runtime::wait_for_shutdown(&mut shutdown) => return Ok(()),
+                _ = server_foundation::server_runtime::wait_for_shutdown(&mut shutdown) => return Ok(()),
                 result = self.run_cycle() => result,
             };
             let delay = match result {
@@ -1419,7 +1419,7 @@ mod capacity_tests {
         assert!(formatted.contains("operation database unavailable"));
         assert!(formatted.contains("missing_operation_table"));
 
-        let flattened = anyhow::Error::new(xcss::operations::Error::Storage(
+        let flattened = anyhow::Error::new(server_foundation::operations::Error::Storage(
             "error returned from database: (code: 5) database is locked".into(),
         ));
         assert_eq!(maintenance_retry_delay(&flattened, 0), None);
@@ -1718,7 +1718,7 @@ mod capacity_tests {
             .enqueue("admin", &device, "resolve", Command::ReadDiagnostics {})
             .await
             .unwrap();
-        let resolution = xcss::operations::Resolution::ConfirmedFailed;
+        let resolution = server_foundation::operations::Resolution::ConfirmedFailed;
         let id = &operation.operation_id;
         let pending = manager.resolve_for_actor("admin", id, resolution).await;
         assert!(matches!(pending, Err(AppError::Conflict(_))));

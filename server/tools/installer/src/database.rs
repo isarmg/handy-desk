@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, ensure};
 use serde_json::Value;
+use server_install_support::{contracts::SchemaIdentity, sqlite};
 use sqlx::{
     ConnectOptions, Connection, Executor, Row, SqliteConnection, sqlite::SqliteConnectOptions,
 };
@@ -25,7 +26,7 @@ async fn open(path: &Path, readonly: bool) -> anyhow::Result<SqliteConnection> {
     connection
         .execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF")
         .await?;
-    xcsc::sqlite::enable_defensive(&mut connection).await?;
+    sqlite::enable_defensive(&mut connection).await?;
     Ok(connection)
 }
 
@@ -113,10 +114,10 @@ async fn check_connection(
         database.fingerprint_algorithm == "sqlite-schema-v1",
         "unsupported schema fingerprint algorithm"
     );
-    let fingerprint = xcsc::sqlite::schema_fingerprint(&mut *connection).await?;
+    let fingerprint = sqlite::schema_fingerprint(&mut *connection).await?;
     database.schema_identity.verify_fingerprint(&fingerprint)?;
     if let Some(stamp) = &database.schema_stamp {
-        xcsc::sqlite::require_current_schema(connection, stamp).await?;
+        sqlite::require_current_schema(connection, stamp).await?;
     }
     let integrity: String = sqlx::query_scalar("PRAGMA integrity_check(1)")
         .fetch_one(&mut *connection)
@@ -282,7 +283,7 @@ struct Parameters {
     administrator_id: String,
     event_id: String,
     now: i64,
-    schema: xcsc::contracts::SchemaIdentity,
+    schema: SchemaIdentity,
     uuid: String,
 }
 impl Parameters {

@@ -32,7 +32,7 @@
     },
     {
       "contract_version": 1,
-      "application": "xcss",
+      "application": "example-service",
       "application_version": "0.3.0",
       "source_revision": "dddddddddddddddddddddddddddddddddddddddd",
       "schema": null,

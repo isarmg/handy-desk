@@ -15,12 +15,12 @@ use device_management_protocol::{
     HostActivationRequest, InstanceRole, RedeemHostActivationRequest,
 };
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-use xcss::{
+use server_foundation::{
     admin_auth,
     admin_core::AuthenticationStateError,
     server_cli::{ContractJson, ContractPath},
 };
+use uuid::Uuid;
 
 pub(super) fn admin_router() -> Router<WorkerState> {
     Router::new()

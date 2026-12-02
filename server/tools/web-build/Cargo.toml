@@ -1,9 +1,9 @@
 [package]
-name = "xcss-web-build"
+name = "server-web-build"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.100.0"
-license = "Apache-2.0"
+publish = false
 description = "Vite asset build and embedded server receipt verification"
 
 [workspace]
