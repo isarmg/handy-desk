@@ -171,7 +171,7 @@ pub fn router(
         .layer(DefaultBodyLimit::max(MAX_MESSAGE_BYTES))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let api = Router::new()
-        .nest(API_VERSION_PREFIX, protected.merge(accounts::web_router()))
+        .nest(API_VERSION_PREFIX, protected)
         .fallback(|| async { AppError::NotFound("Not Found".into()) });
     let platform = xcss::server_runtime::platform_router(
         runtime,

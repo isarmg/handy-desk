@@ -5,8 +5,7 @@ import { preview } from 'vite';
 
 const password = 'Testing-only-password!';
 const admin = { authenticated: true, user_id: 'A'.repeat(43), username: 'admin@example.test', role: 'admin', csrf_token: 'C'.repeat(43) };
-const account = { username: 'alice@example.test', token: 'a'.repeat(64) };
-const existing = { account_id: '7de87d4a-415e-413d-96e6-c4faf916b540', username: account.username, created_at: '2026-11-29T12:00:00Z' };
+const existing = { account_id: '7de87d4a-415e-413d-96e6-c4faf916b540', username: 'alice@example.test', created_at: '2026-11-29T12:00:00Z' };
 const created = { account_id: 'db9c581c-5992-4ef1-902c-345ca0010061', username: 'bob@example.test', created_at: '2026-11-30T12:00:00Z' };
 const jsonError = (status, code) => ({ status, json: { code } });
 const maxEmail = 'a'.repeat(60) + '@b.c';
@@ -25,88 +24,11 @@ async function checkCredentialBoundary(page, input, submit, limit, suffix) {
   await expect(submit).toBeDisabled();
 }
 
-async function accountScenario(page, url) {
-  let registered = false, signedIn = false;
-  await page.route('**/api/v1/**', async route => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === '/api/v1/auth/session') return route.fulfill(jsonError(401, 'auth.session_required'));
-    assert.equal(request.method(), 'POST');
-    assert.equal(request.headers()['x-csrf-token'], undefined);
-    if (path === '/api/v1/account/register') {
-      assert.ok(!registered);
-      assert.deepEqual(request.postDataJSON(), { username: account.username, password });
-      registered = true;
-      return route.fulfill({ status: 201, json: { username: account.username } });
-    }
-    if (path === '/api/v1/account/login') {
-      assert.ok(registered);
-      const credentials = request.postDataJSON();
-      assert.equal(credentials.username, account.username);
-      if (credentials.password !== password) return route.fulfill(jsonError(401, 'auth.invalid_credentials'));
-      signedIn = true;
-      return route.fulfill({ json: account });
-    }
-    if (path === '/api/v1/account/logout') {
-      assert.ok(signedIn);
-      assert.equal(request.headers().authorization, `Bearer ${account.token}`);
-      signedIn = false;
-      return route.fulfill({ status: 204 });
-    }
-    throw new Error(`Unexpected account request ${path}`);
-  });
-
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.goto(url);
-  await expect(page).toHaveTitle('Handy Desk Server');
-  const loginCard = page.getByRole('region', { name: 'Handy Desk Server' });
-  await expect(loginCard).toHaveCSS('width', '380px');
-  await expect(loginCard.getByLabel('账号邮箱')).toHaveCSS('height', '36px');
-  assert.equal(await page.evaluate(async () => {
-    await document.fonts.ready;
-    return [...document.fonts].some(font => font.family.includes('Sarmg Maple') && font.status === 'loaded');
-  }), true);
-  await expect(loginCard).toHaveCSS('background-color', 'rgb(242, 242, 242)');
-  await page.getByRole('button', { name: '切换到深色模式' }).click();
-  await expect(loginCard).toHaveCSS('background-color', 'rgb(37, 44, 49)');
-  await page.getByRole('button', { name: '切换到浅色模式' }).click();
-  await expect(loginCard).toHaveCSS('background-color', 'rgb(242, 242, 242)');
-
-  await loginCard.getByRole('button', { name: '注册账号', exact: true }).click();
-  const form = loginCard.locator('form');
-  const email = form.getByLabel('账号邮箱');
-  const secret = form.getByLabel('密码');
-  const register = form.getByRole('button', { name: '注册账号' });
-  await email.fill('Alice@example.test');
-  await secret.fill(password);
-  await expect(register).toBeDisabled();
-  await checkCredentialBoundary(page, email, register, maxEmail, 'd');
-  await email.fill(account.username);
-  await secret.fill('Testing only password!');
-  await expect(register).toBeDisabled();
-  await checkCredentialBoundary(page, secret, register, maxPassword, 'Z');
-  await secret.fill(password);
-  await register.click();
-  await expect(loginCard.getByRole('status')).toContainText('账号已创建');
-
-  const login = form.getByRole('button', { name: '账号登录' });
-  await secret.fill('Incorrect-password!');
-  await login.click();
-  await expect(loginCard.getByRole('alert')).toContainText('账号或密码错误');
-  await secret.fill(password);
-  await login.click();
-  await expect(page.getByRole('heading', { name: '我的账号' })).toBeVisible();
-  await expect(page.getByRole('region', { name: '账号信息' })).toContainText(account.username);
-  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  await page.getByRole('button', { name: '退出登录' }).click();
-  await expect(login).toBeVisible();
-  assert.equal(signedIn, false);
-}
-
 async function adminScenario(page, url) {
   const renamed = { ...admin, username: 'renamed@example.test' };
   const newPassword = 'Changed-admin-password!';
-  let session = admin, users = [existing], unavailable = true, deleteRequests = 0;
+  let session = null, identity = admin, adminPassword = password;
+  let users = [existing], unavailable = true, deleteRequests = 0;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -115,8 +37,12 @@ async function adminScenario(page, url) {
     if (path === '/api/v1/auth/session') return route.fulfill(session ? { json: session } : jsonError(401, 'auth.session_required'));
     if (path === '/api/v1/auth/login') {
       assert.equal(method, 'POST');
-      assert.deepEqual(request.postDataJSON(), { username: renamed.username, password: newPassword });
-      session = renamed;
+      assert.equal(request.headers()['x-csrf-token'], undefined);
+      const credentials = request.postDataJSON();
+      if (credentials.username !== identity.username || credentials.password !== adminPassword) {
+        return route.fulfill(jsonError(401, 'auth.invalid_credentials'));
+      }
+      session = identity;
       return route.fulfill({ json: session });
     }
     assert.ok(session);
@@ -143,6 +69,8 @@ async function adminScenario(page, url) {
       assert.deepEqual(request.postDataJSON(), {
         username: renamed.username, current_password: password, new_password: newPassword,
       });
+      identity = renamed;
+      adminPassword = newPassword;
       session = null;
       return route.fulfill({ status: 204 });
     }
@@ -153,9 +81,47 @@ async function adminScenario(page, url) {
     throw new Error(`Unexpected admin request ${method} ${path}`);
   });
 
+  await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(url);
+  await expect(page).toHaveTitle('Handy Desk Server');
+  const loginCard = page.getByRole('region', { name: 'Handy Desk Server' });
+  const loginForm = loginCard.locator('form');
+  const loginEmail = loginForm.getByLabel('管理员邮箱');
+  const loginPassword = loginForm.getByLabel('密码');
+  const login = loginForm.getByRole('button', { name: '管理员登录' });
+  await expect(loginCard.getByRole('button')).toHaveCount(1);
+  await expect(loginCard).toHaveCSS('width', '380px');
+  await expect(loginEmail).toHaveCSS('height', '36px');
+  assert.equal(await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].some(font => font.family.includes('Sarmg Maple') && font.status === 'loaded');
+  }), true);
+  await expect(loginCard).toHaveCSS('background-color', 'rgb(242, 242, 242)');
+  await page.getByRole('button', { name: '切换到深色模式' }).click();
+  await expect(loginCard).toHaveCSS('background-color', 'rgb(37, 44, 49)');
+  await page.getByRole('button', { name: '切换到浅色模式' }).click();
+  await expect(loginCard).toHaveCSS('background-color', 'rgb(242, 242, 242)');
+
+  await loginEmail.fill('Alice@example.test');
+  await loginPassword.fill(password);
+  await expect(login).toBeDisabled();
+  await checkCredentialBoundary(page, loginEmail, login, maxEmail, 'd');
+  await loginEmail.fill(existing.username);
+  await loginPassword.fill('Testing only password!');
+  await expect(login).toBeDisabled();
+  await checkCredentialBoundary(page, loginPassword, login, maxPassword, 'Z');
+  await loginPassword.fill(password);
+  await login.click();
+  await expect(loginCard.getByRole('alert')).toContainText('账号或密码错误');
+  assert.equal(session, null);
+  await loginEmail.fill(admin.username);
+  await login.click();
+
   const heading = page.getByRole('heading', { name: '用户管理' });
   const refresh = page.getByRole('button', { name: '刷新' });
+  await expect(heading).toBeVisible();
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  await page.reload();
   await expect(heading).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByText('正在读取用户…')).toHaveCount(0);
@@ -212,13 +178,10 @@ async function adminScenario(page, url) {
   await confirmation.fill(newPassword);
   await save.click();
 
-  const loginCard = page.getByRole('region', { name: 'Handy Desk Server' });
   await expect(loginCard.getByRole('status')).toContainText('登录已过期');
-  await loginCard.getByRole('button', { name: '管理员登录', exact: true }).click();
-  const loginForm = loginCard.locator('form');
-  await loginForm.getByLabel('账号邮箱').fill(renamed.username);
-  await loginForm.getByLabel('密码').fill(newPassword);
-  await loginForm.getByRole('button', { name: '管理员登录' }).click();
+  await loginEmail.fill(renamed.username);
+  await loginPassword.fill(newPassword);
+  await login.click();
   await expect(heading).toBeVisible();
   await page.getByRole('link', { name: '账号设置' }).click();
   await expect(adminEmail).toHaveValue(renamed.username);
@@ -237,18 +200,12 @@ try {
   for (const engine of externalBrowser ? [chromium] : [chromium, firefox]) {
     const browser = await engine.launch(externalBrowser ? { executablePath: externalBrowser } : {});
     try {
-      for (const scenario of [accountScenario, adminScenario]) {
-        const page = await browser.newPage({ locale: 'zh-CN' });
-        const pageErrors = [];
-        page.on('pageerror', error => pageErrors.push(error.message));
-        try {
-          await scenario(page, url);
-          assert.deepEqual(pageErrors, []);
-        } finally {
-          await page.close();
-        }
-      }
-      console.log(`${engine.name()}: account and administrator workflows passed`);
+      const page = await browser.newPage({ locale: 'zh-CN' });
+      const pageErrors = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
+      await adminScenario(page, url);
+      assert.deepEqual(pageErrors, []);
+      console.log(`${engine.name()}: administrator workflow passed`);
     } finally {
       await browser.close();
     }

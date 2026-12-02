@@ -1,13 +1,8 @@
 # 账号 API
 
-## 普通用户
+## 客户端账号
 
-| 方法与路径 | 用途 |
-| --- | --- |
-| `POST /api/v1/account/register` | 提交 `username`、`password` 注册账号 |
-| `POST /api/v1/account/login` | 提交相同格式的凭据，返回 `username` 和会话 `token` |
-| `GET /api/v1/account` | 使用 Bearer 令牌读取当前账号 |
-| `POST /api/v1/account/logout` | 使用 Bearer 令牌注销当前会话 |
+普通账号由管理员创建。桌面和移动客户端使用 `POST /device-management/v4/account/enroll` 验证账号凭据并绑定设备。之后，设备使用自己的 Bearer 凭据请求设备管理接口。[设备管理协议](client-management-v4.md)
 
 ## 管理员
 
@@ -15,9 +10,9 @@
 | --- | --- |
 | `GET /api/v1/users` | 列出普通用户，每项含 `account_id`、`username` 和 RFC 3339 `created_at` |
 | `POST /api/v1/users` | 提交 `username`、`password` 创建用户，返回用户记录 |
-| `DELETE /api/v1/users/{account_id}` | 删除用户并注销其会话，成功返回 204 |
+| `DELETE /api/v1/users/{account_id}` | 删除用户并撤销其所属设备凭据和访问权限，成功返回 204 |
 
-管理员接口需要管理员会话。写操作还要通过同源与 CSRF 检查，并写入审计。账号密码格式、管理员登录与自助设置见 [账号设置](account-settings.md)。
+安装时创建的唯一管理员使用 `POST /api/v1/auth/login` 登录 Web 后台。用户管理接口需要管理员会话。写操作还要通过同源与 CSRF 检查，并写入审计。账号密码格式、管理员登录与自助设置见 [账号设置](account-settings.md)。
 
 ## 被控端共享
 

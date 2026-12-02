@@ -20,7 +20,7 @@ export function useAction(onExpired) {
       setBusy(false);
     }
   }
-  return { run, busy, error, clearError: () => setError(null) };
+  return { run, busy, error };
 }
 
 export function useResource(path, session, valid, onExpired) {

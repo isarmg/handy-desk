@@ -36,7 +36,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; font-size: var(--body-size); }
 #root { min-height: 100dvh; }
-h1, h2, p, dl, dd { margin: 0; }
+h1, h2, p { margin: 0; }
 h1, h2, th, small { font: inherit; }
 a { color: var(--link); text-underline-offset: .25em; }
 button, input { font: inherit; color: inherit; }
@@ -66,7 +66,7 @@ button, .tab {
   cursor: pointer;
 }
 
-button:not(:disabled):hover, a.tab:hover, .tab[aria-current="page"], .tab[aria-pressed="true"] {
+button:not(:disabled):hover, a.tab:hover, .tab[aria-current="page"] {
   text-decoration: underline;
   text-underline-offset: .25em;
 }
@@ -95,7 +95,7 @@ label input { color: var(--text); }
 }
 
 .topbar { padding-top: env(safe-area-inset-top); }
-.topbar-content, .topbar-navigation, .brand, .tabs, .actions {
+.topbar-content, .topbar-navigation, .brand, .workspace-nav, .actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -123,7 +123,6 @@ label input { color: var(--text); }
 .header-icon svg { width: 1em; height: 1em; }
 .header-icon:hover { background: color-mix(in srgb, currentColor 4%, transparent); }
 .brand { min-height: var(--row); padding-inline: var(--text-inset); color: var(--text); text-decoration: none; white-space: nowrap; }
-.tabs { gap: 0; }
 .workspace-nav { flex: 1 1 18rem; }
 
 .workspace {
@@ -134,11 +133,11 @@ label input { color: var(--text); }
   padding-bottom: max(var(--page-inset), env(safe-area-inset-bottom));
 }
 
-.page-heading h1, .card > :is(h2, p) { min-height: var(--row); align-content: center; }
+.page-heading h1, .login-card > h1, .card > :is(h2, p) { min-height: var(--row); align-content: center; }
 .page-heading h1 { padding-inline: var(--text-inset); }
-.muted, small, dt { color: var(--muted); }
+.muted, small { color: var(--muted); }
 
-.card, .login-card, .notice, .failure {
+.card, .login-card, .failure {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--gap);
@@ -170,10 +169,7 @@ tbody tr:hover { background: color-mix(in srgb, currentColor 3%, transparent); }
 td .actions { flex-wrap: nowrap; gap: .5em; }
 td button { min-height: calc(var(--row) - 2px); padding-inline: 0; }
 
-dl { display: grid; grid-template-columns: minmax(8rem, .7fr) minmax(0, 2fr); }
-dt, dd { min-width: 0; min-height: var(--row); padding-block: 7.2px; }
-
-.notice, .failure { padding: 7.2px var(--text-inset); }
+.failure { padding: 7.2px var(--text-inset); }
 .failure small { display: block; color: inherit; }
 
 .login-layout {
@@ -199,8 +195,6 @@ dt, dd { min-width: 0; min-height: var(--row); padding-block: 7.2px; }
   border: 0;
   border-radius: 48px;
 }
-.login-card :is(.tab, .primary) { justify-content: flex-start; }
-.login-card .tabs { margin-inline: calc(-1 * var(--text-inset)); }
 .login-card form :is(label, input, button) { font-size: clamp(1rem, 5.55vw, 21px); }
 .login-card form small { color: var(--muted); font-size: .875em; line-height: 1.4; }
 .login-field {
@@ -226,7 +220,6 @@ dt, dd { min-width: 0; min-height: var(--row); padding-block: 7.2px; }
 
 @media (max-width: 36rem) {
   .topbar-navigation .workspace-nav { flex-basis: 100%; }
-  dl { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 26rem), (max-height: 30rem) {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAction } from '../api/hooks.js';
-import { ACCOUNT, ADMIN_AUTH, request } from '../api/request.js';
+import { ADMIN_AUTH, request } from '../api/request.js';
 import { Failure } from './Failure.jsx';
 
 export function HeaderIcon({ path }) {
@@ -30,21 +30,27 @@ export function ThemeButton() {
   </button>;
 }
 
-export default function WorkspaceLayout({ session, onLogout, onExpired, navigation, actions, accountSettings, children }) {
+export default function WorkspaceLayout({ session, onLogout, onExpired, accountPage, actions, children }) {
   const { run, busy, error } = useAction(onExpired);
-  const api = session.mode === 'admin' ? ADMIN_AUTH : ACCOUNT;
   return <>
     <header className="topbar">
       <div className="topbar-content">
-        <div className="topbar-navigation"><span className="brand">Handy Desk Server</span>{navigation}</div>
+        <div className="topbar-navigation">
+          <span className="brand">Handy Desk Server</span>
+          <nav className="workspace-nav" aria-label="管理员导航">
+            <a href="#users" className="tab" aria-current={accountPage ? undefined : 'page'}>用户</a>
+          </nav>
+        </div>
         <div className="actions topbar-actions">
           {actions}
           <ThemeButton />
           <button type="button" className="header-icon" aria-label="退出登录" title="退出登录" disabled={busy} onClick={() => void run(async () => {
-            await request(`${api}/logout`, { session, method: 'POST' });
+            await request(`${ADMIN_AUTH}/logout`, { session, method: 'POST' });
             onLogout();
           })}><HeaderIcon path="M10 5H5v14h5m-1-7h11m-4-4 4 4-4 4" /></button>
-          {accountSettings}
+          <a href="#account" className="header-icon" aria-label="账号设置" title="账号设置" aria-current={accountPage ? 'page' : undefined}>
+            <HeaderIcon path="M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M4.5 21v-2a7.5 7.5 0 0 1 15 0v2" />
+          </a>
         </div>
       </div>
     </header>

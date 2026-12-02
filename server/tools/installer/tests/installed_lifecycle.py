@@ -392,11 +392,15 @@ def main():
                                         urllib.request.HTTPSHandler(context=client_tls),
                                         urllib.request.HTTPCookieProcessor(cookies))
 
-    def request(path, method='GET', body=None, headers=None):
-        selected = {'Origin': origin, 'Sec-Fetch-Site': 'same-origin'}
+    client_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(),
+                                               urllib.request.HTTPSHandler(context=client_tls))
+
+    def request(path, method='GET', body=None, headers=None, *, client=False):
+        selected = {} if client else {'Origin': origin, 'Sec-Fetch-Site': 'same-origin'}
         selected.update(headers or {})
-        with opener.open(urllib.request.Request(origin + path, data=body, method=method,
-                                               headers=selected), timeout=5) as response:
+        transport = client_opener if client else opener
+        with transport.open(urllib.request.Request(origin + path, data=body, method=method,
+                                                  headers=selected), timeout=5) as response:
             return response.status, response.read(1024 * 1024)
 
     def ready():

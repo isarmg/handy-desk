@@ -1,8 +1,8 @@
 # React 管理网页
 
-打开网页后，普通用户可以注册、登录并查看自己的账号邮箱。管理员使用独立入口登录，在「用户管理」列出、新建或删除普通用户，在「账号设置」维护自己的邮箱和密码。[账号设置](account-settings.md)
+Web 后台只接受安装时创建的唯一管理员账号。登录后，管理员可以在「用户管理」查看、新建和删除普通用户，并在「账号设置」维护自己的邮箱和密码。普通用户使用管理员创建的账号在桌面或移动客户端登录。[账号设置](account-settings.md)
 
-管理员请求使用同源会话 Cookie，写操作同时提交 CSRF 令牌。普通用户的 Bearer 令牌存在当前页面的内存中，刷新页面后需要重新登录。[账号 API](access-control.md)
+管理员请求使用同源会话 Cookie，写操作同时提交 CSRF 令牌。[账号 API](access-control.md)
 
 ## 构建与开发
 
@@ -23,4 +23,4 @@ npm --prefix web exec -- playwright install --with-deps chromium firefox
 npm --prefix web run test:browser
 ```
 
-Chromium 和 Firefox 在 API 夹具上验证账号注册、登录、登出、管理员账号设置及用户管理。Rust 测试验证真实服务的认证与持久化。[开发与验证](development.md)
+Chromium 和 Firefox 在 API 夹具上验证管理员登录、登出、账号设置及用户管理。Rust 测试验证真实服务的认证与持久化。[开发与验证](development.md)

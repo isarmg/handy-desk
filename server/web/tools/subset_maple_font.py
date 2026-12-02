@@ -41,6 +41,8 @@ def main():
 
     # Include printable ASCII, browser password masks and common fallback glyphs.
     codepoints = set(range(0x20, 0x7f)) | {0x00a0, 0x2022, 0x25cf, 0x3000, 0xfffd}
+    # Keep the published font reproducible as labels are retired.
+    codepoints.update(map(ord, distribution['retained_characters']))
     sources = [WEB / 'index.html']
     sources.extend(path for path in (WEB / 'src').rglob('*') if path.suffix in {'.css', '.js', '.jsx'})
     for path in sources:

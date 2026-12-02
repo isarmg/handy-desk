@@ -153,16 +153,25 @@ async fn real_process_restart_preserves_administrator_sessions_accounts_and_devi
     .unwrap();
     fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
     database::initialize_root(root).await.unwrap();
+    let database_path = root
+        .join("state")
+        .join(management_server::database_schema::DATABASE_FILE);
+    let pool = database::open_or_initialize(&format!("sqlite://{}", database_path.display()))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO accounts(account_id,username,password_hash,created_at_micros) VALUES(?,?,?,?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind("existing@example.test")
+    .bind(xcss::admin_auth::hash_password("existing-smoke-password").unwrap())
+    .bind(management_server::db::now_micros().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
     let mut server = Server::start(root, &base);
-    let account = request(
-        root,
-        &base,
-        "POST",
-        "/api/v1/account/register",
-        Some(json!({"username":"existing@example.test","password":"existing-smoke-password"})),
-        None,
-    );
-    assert_eq!(account["username"], "existing@example.test");
     let session = request(
         root,
         &base,

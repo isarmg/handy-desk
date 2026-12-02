@@ -5,8 +5,8 @@ import { ADMIN_USERS, request } from '../api/request.js';
 import { Failure } from '../components/Failure.jsx';
 import WorkspaceLayout, { HeaderIcon, RefreshButton } from '../components/WorkspaceLayout.jsx';
 
-function route() {
-  return window.location.hash === '#account' ? 'account' : 'users';
+function isAccountPage() {
+  return window.location.hash === '#account';
 }
 
 function CreateUser({ session, onExpired, onCreated, onCancel }) {
@@ -103,33 +103,26 @@ function AdminAccount({ session, onExpired }) {
 }
 
 export default function AdminWorkspace({ session, onLogout, onExpired }) {
-  const [page, setPage] = useState(route);
+  const [accountPage, setAccountPage] = useState(isAccountPage);
   const [creating, setCreating] = useState(false);
-  const accountPage = page === 'account';
   const { data, error, loading, refresh } = useResource(accountPage ? null : ADMIN_USERS, session, isUserList, onExpired);
 
   useEffect(() => {
     const onChange = () => {
-      setPage(route());
+      setAccountPage(isAccountPage());
       setCreating(false);
     };
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
 
-  return <WorkspaceLayout session={session} onLogout={onLogout} onExpired={onExpired}
-    navigation={<nav className="tabs workspace-nav" aria-label="管理员导航">
-      <a href="#users" className="tab" aria-current={accountPage ? undefined : 'page'}>用户</a>
-    </nav>}
+  return <WorkspaceLayout session={session} onLogout={onLogout} onExpired={onExpired} accountPage={accountPage}
     actions={!accountPage && <>
       <button type="button" className="header-icon" aria-label="新建用户" title="新建用户" onClick={() => setCreating(true)}>
         <HeaderIcon path="M12 5v14M5 12h14" />
       </button>
       <RefreshButton onClick={() => refresh()} />
-    </>}
-    accountSettings={<a href="#account" className="header-icon" aria-label="账号设置" title="账号设置" aria-current={accountPage ? 'page' : undefined}>
-      <HeaderIcon path="M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M4.5 21v-2a7.5 7.5 0 0 1 15 0v2" />
-    </a>}>
+    </>}>
     <div className="page-heading"><h1>{accountPage ? '账号设置' : '用户管理'}</h1></div>
     {accountPage ? <AdminAccount session={session} onExpired={onExpired} /> : <>
       <Failure error={error} />

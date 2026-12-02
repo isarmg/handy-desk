@@ -31,6 +31,7 @@
     "weights": [
       400
     ],
+    "retained_characters": "以册我方注",
     "input": {
       "url": "https://raw.githubusercontent.com/isarmg/handy-desk-server/01857aeed6dc195da4234bca25a4fafd4388d774/web/public/fonts/MapleMonoFull-Regular.woff2",
       "sha256": "1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b"

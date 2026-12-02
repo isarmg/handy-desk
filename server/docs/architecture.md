@@ -1,6 +1,6 @@
 # 账号服务架构
 
-Handy Desk Server 管理普通用户的注册、认证与会话。管理员通过独立会话创建、列出和删除普通用户，并可更新自己的管理员凭据。
+Handy Desk Server 验证客户端账号并管理设备授权。安装时创建的唯一管理员登录 Web 后台，创建、查看和删除普通用户，也可更新自己的管理员凭据。
 
 Axum 提供内嵌的 React 网页和 HTTP API。`http/accounts.rs` 处理两组账号入口，`db/accounts.rs` 管理 SQLite 用户与会话。管理员认证、CSRF、安装和离线维护沿用仓库内的基础库。
 

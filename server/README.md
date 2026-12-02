@@ -1,6 +1,6 @@
 # 远控账号服务
 
-网页提供用户注册、登录和管理员用户管理。服务端还接收被控端发布的 IP 或域名，向获准的控制端提供地址和连接授权。Linux x86_64 GNU 服务进程使用 `handy-desk-server --root ROOT` 启动。`ROOT` 是由安装工具创建的物理绝对路径。账号数据使用 SQLite schema revision 6。[安装工具](tools/installer/README.md)
+Web 后台只接受安装时创建的唯一管理员账号。管理员创建普通用户，普通用户通过客户端登录。服务端还接收被控端发布的 IP 或域名，向获准的控制端提供地址和连接授权。Linux x86_64 GNU 服务进程使用 `handy-desk-server --root ROOT` 启动。`ROOT` 是由安装工具创建的物理绝对路径。账号数据使用 SQLite schema revision 6。[安装工具](tools/installer/README.md)
 
 同一账号数据格式的已有安装可按发行包升级流程保留账号。旧 XSCS 安装应先备份，使用独立安装根部署账号服务。[运维](docs/operations.md)
 
@@ -19,7 +19,7 @@ Axum 将编译好的网页嵌入服务端。开发网页时运行 `npm --prefix 
 
 ## 账号与直连
 
-打开服务网页，用小写邮箱和密码注册账号。管理员通过独立入口查看、新建和删除用户，并维护自己的管理员凭据。[账号设置](docs/account-settings.md)
+管理员打开服务网页后登录，可查看、新建和删除用户，并维护自己的管理员凭据。[账号设置](docs/account-settings.md)
 
 桌面被控端配置可达地址及共享用户。桌面和移动控制端取得允许访问的设备地址后直连。本机测试可使用 `config/config.http-test.json.example`。公网部署使用 HTTPS 和 WSS。[直连设置](../docs/testing/lan-direct.md) · [配置](docs/configuration.md)
 

@@ -1,10 +1,10 @@
 # 远程访问架构
 
-Handy Desk Server 提供网页账号、设备地址和访问许可，控制端与被控端通过原生加密通道直接连接。
+Handy Desk Server 提供管理员用户管理、客户端登录、设备地址和访问许可，控制端与被控端通过原生加密通道直接连接。
 
 | 边界 | 职责 |
 | --- | --- |
-| `server/crates/server`、`server/web` | 普通账号注册、登录和会话，管理员用户管理，设备地址和授权 |
+| `server/crates/server`、`server/web` | 唯一管理员的 Web 后台，客户端账号认证，设备地址和授权 |
 | `crates/native-management` | 设备绑定、共享设置与对等会话证明 |
 | `src/direct_server.rs`、`src/management` | 桌面监听、连接身份校验、本地设置与串流授权 |
 | `apps/desktop`、`apps/mobile` | 设备和地址配置、连接界面与本地平台交互 |

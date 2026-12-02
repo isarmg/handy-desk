@@ -1,4 +1,3 @@
-export const ACCOUNT = '/api/v1/account';
 export const ADMIN_AUTH = '/api/v1/auth';
 export const ADMIN_USERS = '/api/v1/users';
 
@@ -14,11 +13,10 @@ export class ApiError extends Error {
 export async function request(path, { session, method = 'GET', body, signal, valid } = {}) {
   const headers = new Headers({ Accept: 'application/json' });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
-  if (session?.mode === 'account') headers.set('Authorization', `Bearer ${session.token}`);
-  if (session?.mode === 'admin' && method !== 'GET') headers.set('X-CSRF-Token', session.csrf_token);
+  if (session && method !== 'GET') headers.set('X-CSRF-Token', session.csrf_token);
   const response = await fetch(path, {
     method, headers, signal, cache: 'no-store',
-    credentials: session?.mode === 'account' || path.startsWith(ACCOUNT) ? 'omit' : 'same-origin',
+    credentials: 'same-origin',
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204 && !valid) return;
