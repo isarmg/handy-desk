@@ -2385,6 +2385,204 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
 }
 
 #[tokio::test]
+async fn administrator_password_reset_updates_native_login_and_preserves_devices() {
+    use crate::db::accounts;
+    use serde_json::json;
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let administrator = test_device_administrator(&state, &app).await;
+    let username = "host@example.test";
+    let old_password = "original-password-2026";
+    let new_password = "replacement-password-2026";
+    let original_hash = xcss::admin_auth::hash_password(old_password).unwrap();
+    let user = accounts::create_user(
+        &state.pool,
+        username.into(),
+        &original_hash,
+        "fixture-admin",
+    )
+    .await
+    .unwrap();
+    let recipient = "recipient@example.test";
+    accounts::create_user(
+        &state.pool,
+        recipient.into(),
+        &original_hash,
+        "fixture-admin",
+    )
+    .await
+    .unwrap();
+
+    let token = db::random_token();
+    let installation = uuid::Uuid::new_v4();
+    let enroll = |password: &str| {
+        request(
+            &app,
+            Method::POST,
+            "/device-management/v4/account/enroll",
+            None,
+            Some(
+                json!({"username":username, "password":password, "name":"Fixture host",
+            "role":"controlled", "installation_id":installation, "credential":token}),
+            ),
+        )
+    };
+    let binding = enroll(old_password).await;
+    assert_eq!(binding.0, StatusCode::OK);
+    let sharing_path = "/device-management/v4/sharing";
+    let grant_path = format!("{sharing_path}/{recipient}");
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            &grant_path,
+            Some(&token),
+            Some(json!({"allowed":true}))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+
+    let path = format!("/api/v1/users/{}/password", user.account_id);
+    let valid_body = json!({"password":new_password});
+    let reset = |path: &str, body: &Value| {
+        administrator(Method::PUT, path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            &path,
+            Some(&token),
+            Some(valid_body.clone())
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut missing_csrf = reset(&path, &valid_body);
+    missing_csrf
+        .headers_mut()
+        .remove(xcss::admin_auth::CSRF_HEADER);
+    assert_eq!(
+        app.clone().oneshot(missing_csrf).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    for body in [
+        json!({"password":"a password with spaces"}),
+        json!({"password":new_password,"username":username}),
+    ] {
+        assert_eq!(
+            app.clone()
+                .oneshot(reset(&path, &body))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let unknown = format!("/api/v1/users/{}/password", uuid::Uuid::new_v4());
+    assert_eq!(
+        app.clone()
+            .oneshot(reset(&unknown, &valid_body))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    sqlx::query(
+        "CREATE TEMP TRIGGER reject_password_reset BEFORE INSERT ON audit_logs \
+         WHEN NEW.action='account.password.reset' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END",
+    )
+    .execute(&state.pool).await.unwrap();
+    assert_eq!(
+        app.clone()
+            .oneshot(reset(&path, &valid_body))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let stale_account = accounts::password_record(&state.pool, username)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stale_account.password_hash == original_hash);
+    sqlx::query("DROP TRIGGER reject_password_reset")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let response = app
+        .clone()
+        .oneshot(reset(&path, &valid_body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .is_empty()
+    );
+    let stale = accounts::enroll_affected(
+        &state.pool,
+        &state.secrets,
+        &stale_account,
+        accounts::Enrollment {
+            installation_id: installation,
+            name: "Fixture host",
+            role: device_management_protocol::InstanceRole::Controlled,
+            credential: &db::random_token(),
+        },
+        false,
+    )
+    .await;
+    assert!(matches!(stale, Err(AppError::Unauthorized)));
+    assert_eq!(
+        request(
+            &app,
+            Method::GET,
+            device_management_protocol::IDENTITY_PATH,
+            Some(&token),
+            None
+        )
+        .await,
+        binding
+    );
+    assert_eq!(
+        request(&app, Method::GET, sharing_path, Some(&token), None).await,
+        (StatusCode::OK, json!({"users":[recipient]}))
+    );
+
+    assert_eq!(enroll(old_password).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(enroll(new_password).await, binding);
+
+    let audit: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action,detail FROM audit_logs WHERE target=? ORDER BY audit_id")
+            .bind(user.account_id.to_string())
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit,
+        [
+            ("account.register".into(), None),
+            ("account.password.reset".into(), None)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn authenticated_hosts_share_only_their_own_device_and_wake_affected_peers() {
     use crate::db::accounts::{self, Enrollment};
     use device_management_protocol::InstanceRole;

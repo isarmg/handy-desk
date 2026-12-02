@@ -9,7 +9,7 @@ use axum::{
     extract::{Extension, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, put},
 };
 use device_management_protocol::InstanceRole;
 use serde::{Deserialize, Serialize};
@@ -24,12 +24,19 @@ pub(super) fn admin_router() -> Router<WorkerState> {
     Router::new()
         .route("/users", get(list_users).post(create_user))
         .route("/users/{id}", delete(delete_user))
+        .route("/users/{id}/password", put(reset_user_password))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Credentials {
     username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasswordReset {
     password: String,
 }
 
@@ -100,7 +107,7 @@ async fn verify_credentials(
     state: &WorkerState,
     username: &str,
     password: String,
-) -> AppResult<String> {
+) -> AppResult<accounts::PasswordRecord> {
     admit_attempt(state)?;
     let username = admin_auth::normalize_administrator_username(username)
         .map_err(|_| AppError::Unauthorized)?;
@@ -109,7 +116,7 @@ async fn verify_credentials(
         const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$5ZQ3RjSgS3eazD2qv8ZO2Cm50ONQ2RplT/MMLbScSMU";
         let hash = record.as_ref().map_or(DUMMY_PASSWORD_HASH, |r| &r.password_hash);
         let verified = admin_auth::verify_password(&password, hash);
-        record.filter(|_| verified).map(|r| r.account_id).ok_or(AppError::Unauthorized)
+        record.filter(|_| verified).ok_or(AppError::Unauthorized)
     })
     .await
 }
@@ -121,6 +128,15 @@ async fn list_users(State(state): State<WorkerState>) -> AppResult<Response> {
     ))
 }
 
+async fn hash_password(state: &WorkerState, password: String) -> AppResult<String> {
+    admin_auth::validate_password(&password)
+        .map_err(|error| AppError::BadRequest(error.to_string()))?;
+    password_work(state, move || {
+        admin_auth::hash_password(&password).map_err(|error| AppError::Internal(error.into()))
+    })
+    .await
+}
+
 async fn create_user(
     State(state): State<WorkerState>,
     Extension(actor): Extension<InternalIdentity>,
@@ -128,15 +144,20 @@ async fn create_user(
 ) -> AppResult<Response> {
     let username = admin_auth::normalize_administrator_username(&credentials.username)
         .map_err(|error| AppError::BadRequest(error.to_string()))?;
-    admin_auth::validate_password(&credentials.password)
-        .map_err(|error| AppError::BadRequest(error.to_string()))?;
-    let encoded = password_work(&state, move || {
-        admin_auth::hash_password(&credentials.password)
-            .map_err(|error| AppError::Internal(error.into()))
-    })
-    .await?;
+    let encoded = hash_password(&state, credentials.password).await?;
     let user = accounts::create_user(&state.pool, username, &encoded, &actor.subject).await?;
     Ok(json_response(StatusCode::CREATED, user))
+}
+
+async fn reset_user_password(
+    State(state): State<WorkerState>,
+    Extension(actor): Extension<InternalIdentity>,
+    ContractPath(id): ContractPath<Uuid>,
+    ContractJson(reset): ContractJson<PasswordReset>,
+) -> AppResult<StatusCode> {
+    let encoded = hash_password(&state, reset.password).await?;
+    accounts::reset_user_password(&state.pool, id, &encoded, &actor.subject).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_user(
@@ -162,11 +183,11 @@ pub(super) async fn enroll(
     if value.installation_id.is_nil() {
         return Err(AppError::BadRequest("安装身份无效".into()));
     }
-    let account_id = verify_credentials(&state, &value.username, value.password).await?;
+    let account = verify_credentials(&state, &value.username, value.password).await?;
     let (binding, affected) = accounts::enroll_affected(
         &state.pool,
         &state.secrets,
-        &account_id,
+        &account,
         accounts::Enrollment {
             installation_id: value.installation_id,
             credential: &value.credential,

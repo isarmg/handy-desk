@@ -27,8 +27,9 @@ async function checkCredentialBoundary(page, input, submit, limit, suffix) {
 async function adminScenario(page, url) {
   const renamed = { ...admin, username: 'renamed@example.test' };
   const newPassword = 'Changed-admin-password!';
+  const userPassword = 'Changed-user-password!';
   let session = null, identity = admin, adminPassword = password;
-  let users = [existing], unavailable = true, deleteRequests = 0;
+  let users = [existing], unavailable = true, deleteRequests = 0, resetRequests = 0;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -65,6 +66,11 @@ async function adminScenario(page, url) {
       unavailable = true;
       return route.fulfill({ status: 204 });
     }
+    if (path === `/api/v1/users/${created.account_id}/password` && method === 'PUT') {
+      assert.deepEqual(request.postDataJSON(), { password: userPassword });
+      if (++resetRequests === 1) return route.fulfill(jsonError(400, 'invalid_request'));
+      return route.fulfill({ status: 204 });
+    }
     if (path === '/api/v1/platform/administrators/self' && method === 'POST') {
       assert.deepEqual(request.postDataJSON(), {
         username: renamed.username, current_password: password, new_password: newPassword,
@@ -88,8 +94,13 @@ async function adminScenario(page, url) {
   const loginForm = loginCard.locator('form');
   const loginEmail = loginForm.getByLabel('管理员邮箱');
   const loginPassword = loginForm.getByLabel('密码');
-  const login = loginForm.getByRole('button', { name: '管理员登录' });
+  const login = loginForm.getByRole('button', { name: '登录', exact: true });
   await expect(loginCard.getByRole('button')).toHaveCount(1);
+  await expect(loginEmail).toHaveAttribute('placeholder', '邮箱');
+  await expect(loginPassword).toHaveAttribute('placeholder', '密码');
+  await expect(loginCard.getByRole('heading', { name: 'Handy Desk Server' })).toHaveCSS('clip-path', 'inset(50%)');
+  await expect(loginForm.locator('#credential-rules')).toHaveCSS('clip-path', 'inset(50%)');
+  await expect(loginEmail).toHaveAccessibleDescription(/邮箱仅允许小写字母/);
   await expect(loginCard).toHaveCSS('width', '380px');
   await expect(loginEmail).toHaveCSS('height', '36px');
   assert.equal(await page.evaluate(async () => {
@@ -147,6 +158,35 @@ async function adminScenario(page, url) {
   const createdRow = list.getByRole('row', { name: /bob@example\.test/ });
   await expect(createdRow).toBeVisible();
   await expect(page.getByRole('alert')).toBeVisible();
+
+  const reset = createdRow.getByRole('button', { name: '重置密码 bob@example.test' });
+  const passwordEditor = page.getByRole('region', { name: '重置密码' });
+  const resetPassword = passwordEditor.getByLabel('新密码', { exact: true });
+  const confirmPassword = passwordEditor.getByLabel('确认新密码');
+  const applyReset = passwordEditor.getByRole('button', { name: '重置密码' });
+  await reset.click();
+  await expect(passwordEditor).toContainText(created.username);
+  await expect(resetPassword).toHaveAccessibleDescription(/已有设备绑定和权限可用/);
+  await resetPassword.fill('short');
+  await confirmPassword.fill('short');
+  await expect(applyReset).toBeDisabled();
+  await resetPassword.fill(userPassword);
+  await expect(applyReset).toBeDisabled();
+  await passwordEditor.getByRole('button', { name: '取消' }).click();
+  await expect(passwordEditor).toHaveCount(0);
+  assert.equal(resetRequests, 0);
+
+  await reset.click();
+  await expect(resetPassword).toHaveValue('');
+  await resetPassword.fill(userPassword);
+  await confirmPassword.fill(userPassword);
+  await applyReset.click();
+  await expect(passwordEditor.getByRole('alert')).toBeVisible();
+  await applyReset.click();
+  await expect(passwordEditor).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: '密码已重置。' })).toBeVisible();
+  assert.equal(resetRequests, 2);
+  await expect(createdRow).toBeVisible();
 
   const remove = createdRow.getByRole('button', { name: '删除 bob@example.test' });
   const confirm = createdRow.getByRole('button', { name: '确认删除 bob@example.test' });

@@ -126,6 +126,35 @@ pub(crate) async fn create_user(
     Ok(user)
 }
 
+pub(crate) async fn reset_user_password(
+    pool: &SqlitePool,
+    account_id: Uuid,
+    encoded: &str,
+    administrator: &str,
+) -> AppResult<()> {
+    let account_id = account_id.to_string();
+    let mut tx = pool.begin().await?;
+    let updated = sqlx::query("UPDATE accounts SET password_hash=? WHERE account_id=?")
+        .bind(encoded)
+        .bind(&account_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if updated == 0 {
+        return Err(AppError::NotFound("账号不存在".into()));
+    }
+    audit(
+        &mut tx,
+        "account.password.reset",
+        &account_id,
+        administrator,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 pub(crate) async fn delete_user(
     pool: &SqlitePool,
     account_id: Uuid,
@@ -185,7 +214,13 @@ pub(crate) async fn enroll(
     account_id: &str,
     value: Enrollment<'_>,
 ) -> AppResult<Binding> {
-    enroll_affected(pool, secrets, account_id, value, false)
+    let account =
+        sqlx::query_as("SELECT account_id,password_hash FROM accounts WHERE account_id=?")
+            .bind(account_id)
+            .fetch_optional(pool)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+    enroll_affected(pool, secrets, &account, value, false)
         .await
         .map(|(binding, _)| binding)
 }
@@ -193,7 +228,7 @@ pub(crate) async fn enroll(
 pub(crate) async fn enroll_affected(
     pool: &SqlitePool,
     secrets: &SecretBox,
-    account_id: &str,
+    account: &PasswordRecord,
     value: Enrollment<'_>,
     collect: bool,
 ) -> AppResult<(Binding, Vec<String>)> {
@@ -202,12 +237,16 @@ pub(crate) async fn enroll_affected(
     let credential_hash = token_hash(value.credential);
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let account_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE account_id=?)")
-            .bind(account_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if !account_exists {
+    let account_id = account.account_id.as_str();
+    // Password verification runs outside SQLite. Recheck the hash before changing a binding.
+    let credentials_current: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM accounts WHERE account_id=? AND password_hash=?)",
+    )
+    .bind(account_id)
+    .bind(&account.password_hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !credentials_current {
         return Err(AppError::Unauthorized);
     }
     let previous: Option<PreviousDevice> = sqlx::query_as(

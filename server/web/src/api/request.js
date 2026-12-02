@@ -24,7 +24,7 @@ export async function request(path, { session, method = 'GET', body, signal, val
   if (!response.ok) {
     throw new ApiError(response.status, payload?.code, payload?.request_id || response.headers.get('X-Request-Id'));
   }
-  if ((!valid && payload === null) || (valid && !valid(payload))) {
+  if (!valid || !valid(payload)) {
     throw new ApiError(response.status, 'invalid_response', response.headers.get('X-Request-Id'));
   }
   return payload;

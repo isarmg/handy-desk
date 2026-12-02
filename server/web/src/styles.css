@@ -133,7 +133,7 @@ label input { color: var(--text); }
   padding-bottom: max(var(--page-inset), env(safe-area-inset-bottom));
 }
 
-.page-heading h1, .login-card > h1, .card > :is(h2, p) { min-height: var(--row); align-content: center; }
+.page-heading h1, .card > :is(h2, p) { min-height: var(--row); align-content: center; }
 .page-heading h1 { padding-inline: var(--text-inset); }
 .muted, small { color: var(--muted); }
 
@@ -196,7 +196,6 @@ td button { min-height: calc(var(--row) - 2px); padding-inline: 0; }
   border-radius: 48px;
 }
 .login-card form :is(label, input, button) { font-size: clamp(1rem, 5.55vw, 21px); }
-.login-card form small { color: var(--muted); font-size: .875em; line-height: 1.4; }
 .login-field {
   grid-template-columns: 1em minmax(0, 1fr);
   align-items: center;

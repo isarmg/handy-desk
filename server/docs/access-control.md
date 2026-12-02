@@ -10,6 +10,7 @@
 | --- | --- |
 | `GET /api/v1/users` | 列出普通用户，每项含 `account_id`、`username` 和 RFC 3339 `created_at` |
 | `POST /api/v1/users` | 提交 `username`、`password` 创建用户，返回用户记录 |
+| `PUT /api/v1/users/{account_id}/password` | 提交新 `password`，重置普通用户密码，成功返回 204 |
 | `DELETE /api/v1/users/{account_id}` | 删除用户并撤销其所属设备凭据和访问权限，成功返回 204 |
 
 安装时创建的唯一管理员使用 `POST /api/v1/auth/login` 登录 Web 后台。用户管理接口需要管理员会话。写操作还要通过同源与 CSRF 检查，并写入审计。账号密码格式、管理员登录与自助设置见 [账号设置](account-settings.md)。

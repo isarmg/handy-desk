@@ -2,7 +2,8 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const string = value => typeof value === 'string';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-export const credentialRules = '邮箱仅允许小写字母、数字、@ 和点号。密码需 12–1024 个可打印 ASCII 字符，不能含空白。';
+export const passwordRules = '密码需 12–1024 个可打印 ASCII 字符，不能含空白。';
+export const credentialRules = `邮箱仅允许小写字母、数字、@ 和点号。${passwordRules}`;
 export const isUsername = value => string(value) && value.length >= 3 && value.length <= 64
   && /^[a-z0-9]+(?:\.[a-z0-9]+)*@[a-z0-9]+(?:\.[a-z0-9]+)+$/.test(value);
 export const isPassword = value => string(value) && value.length >= 12 && value.length <= 1024 && !/[^!-~]/.test(value);
