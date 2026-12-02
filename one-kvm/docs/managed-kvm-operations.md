@@ -22,7 +22,9 @@ $env:VCPKG_INSTALLED_DIR = Join-Path $PWD "vcpkg_installed"
 .\build\windows\build.ps1 -Configuration release -Package
 ```
 
-产物为 `target/native-windows/one-kvm_<版本>_windows_amd64.zip`，内含 Web 宿主、启动脚本、来源和许可记录；包外提供 SHA-256。顶层 `.github/workflows/one-kvm-native.yml` 构建 Linux/Windows 裸机候选，不发布容器、不自动部署。
+产物为 `target/native-windows/one-kvm_<版本>_windows_amd64.zip`，内含 Web 宿主、启动脚本、来源和许可记录；包外提供 SHA-256。
+
+One-KVM 的日常 CI 验证 Rust/WASM 前端、管理协议、Linux x86_64 和 Windows 宿主及 Debian 包内容。要生成三种架构的 DEB 和 Windows ZIP，在 GitHub Actions 手动运行 **One-KVM bare-metal Web host**，选中 `package_native`。[工作流](../../.github/workflows/one-kvm-native.yml)
 
 ## Linux 安装
 

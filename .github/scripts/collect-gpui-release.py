@@ -43,59 +43,63 @@ def expected_artifacts(version, sha):
 
 def required_native_jobs(workflow):
     if workflow == 'gpui-windows-beta.yml':
-        common = (
-            'Test desktop package capability gate', 'Check formatting',
-            'Lint Windows preview', 'Test Windows preview',
-            'Test native session and host regression coverage',
-            'Test encrypted management handshake and connection-close errors',
-            'Test managed IPC peer authorization',
-            'Test native codec probe parser and failure handling',
-            'Build standalone executable',
-            'Prepare and verify final application manifest',
-            'Smoke test release CLI and bounded hardware codec probe',
-            'Build vendored Windows Sunshine host',
-            'Assemble unsigned packages and integrity manifest',
-        )
         return {
-            'candidate': common + (
-                'Test FFmpeg RAM codec with native bindings',
-                'Test framed transport wire compatibility and blocked-write isolation',
-                'Test TCP control and encrypted UDP streaming',
-                'Test frame-rate-aware codec budget and timestamp duration',
-                'Test high-refresh session FPS transport and adaptation',
-                'Test Enigo parse error formatting',
+            'sunshine': ('Build vendored Windows Sunshine host',),
+            'app': ('Build standalone executable',),
+            'desktop-tests': ('Test desktop package capability gate', 'Check formatting',
+                              'Lint Windows preview', 'Test Windows preview'),
+            'core-tests': (
                 'Compile optional Windows VRAM reconfiguration path',
-                'Test same-codec VRAM initialization fallback parameters',
-                'Test virtual display protocol and pipelined DXGI readback',
+                'Test native session and host regression coverage',
+                'Test encrypted management handshake and connection-close errors',
+                'Test TCP control and encrypted UDP streaming',
+                'Test high-refresh session FPS transport and adaptation',
                 'Test configurable virtual display mode preservation',
                 'Test capture release and Windows display handling',
+                'Test managed IPC peer authorization',
                 'Test host management authorization policy',
+                'Test native codec probe parser and failure handling',
+            ),
+            'crate-tests': (
+                'Test FFmpeg RAM codec with native bindings',
+                'Test same-codec VRAM initialization fallback parameters',
+                'Test virtual display protocol and pipelined DXGI readback',
+                'Test framed transport wire compatibility and blocked-write isolation',
+                'Test frame-rate-aware codec budget and timestamp duration',
+                'Test Enigo parse error formatting',
+            ),
+            'candidate': (
+                'Prepare and verify final application manifest',
                 'Verify existing elevated runner token for host CLI',
+                'Smoke test release CLI and bounded hardware codec probe',
+                'Assemble unsigned packages and integrity manifest',
                 'Smoke test host service install and uninstall on disposable runner',
             ),
         }
     if workflow == 'gpui-unix-beta.yml':
-        common = ('Test desktop package capability gate', 'Validate candidate label',
-                  'Lint, test and build native desktop',
-                  'Record candidate provenance and validation limits')
-        jobs = {}
-        for platform in ('linux', 'macos'):
-            steps = common + (
-                'Build vendored Linux Sunshine host' if platform == 'linux' else 'Build vendored macOS Sunshine host bundle',
-                f'Package and smoke-test unpacked {"Linux executable" if platform == "linux" else "macOS application"}',
-            )
-            if platform == 'macos':
-                steps += ('Verify native Apple Silicon and macOS 26 SDK', 'Test macOS packaging validation')
-            else:
-                steps += ('Verify Linux native prerequisites',
-                          'Test encrypted UDP media and TCP session binding',
-                          'Test mobile management header touch actions',
-                          'Test mobile audio queue and mute lifecycle',
-                          'Test TCP control and UDP streaming integration',
-                          'Compile optional Linux DRM capture and wake paths',
-                          'Test Wayland capture frame handling')
-            jobs[platform] = steps
-        return jobs
+        lint = ('Test desktop package capability gate', 'Validate candidate label',
+                'Lint native desktop')
+        return {
+            'linux-lint': lint + ('Verify Linux native prerequisites',),
+            'linux-tests': ('Test native desktop',),
+            'linux-platform-tests': ('Test encrypted UDP media and TCP session binding',
+                                     'Test mobile management header touch actions',
+                                     'Test mobile audio queue and mute lifecycle',
+                                     'Test TCP control and UDP streaming integration',
+                                     'Compile optional Linux DRM capture and wake paths',
+                                     'Test Wayland capture frame handling',
+                                     'Build vendored Linux Sunshine host'),
+            'linux-app': ('Build and smoke-test native desktop executable',),
+            'linux': ('Package and smoke-test unpacked Linux executable',
+                      'Record candidate provenance and validation limits'),
+            'macos-lint': lint + ('Verify native Apple Silicon and macOS 26 SDK',
+                                  'Test macOS packaging validation',
+                                  'Build vendored macOS Sunshine host bundle'),
+            'macos-tests': ('Test native desktop',),
+            'macos-app': ('Build and smoke-test native desktop executable',),
+            'macos': ('Package and smoke-test unpacked macOS application',
+                      'Record candidate provenance and validation limits'),
+        }
     if workflow == 'gpui-android-smoke.yml':
         common = ('Check source and package validation tests',
                   'Test GPUI Android geometry on the host',
@@ -111,9 +115,10 @@ def required_native_jobs(workflow):
         }
     return {
         'device-preview (interactive-playback-preview, mobile-session, --playback-preview)': (
-            'Verify source and device SDK', 'Check formatting and host management and keyboard tests',
-            'Run GPUI raw touch regression tests', 'Build native codec dependencies',
+            'Verify source and device SDK', 'Build native codec dependencies',
             'Check and build native device application', 'Validate and package unsigned preview'),
+        'host-regressions': ('Check formatting and host management and keyboard tests',
+                             'Run GPUI raw touch regression tests'),
         'simulator-smoke': ('Build native UIKit editing regression executable',
                             'Build management-only Simulator application',
                             'Install, launch, capture and relaunch in Simulator'),

@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 3 ]] || { echo 'Usage: validate-gpui-unix.sh TARGET APP_FEATURES CORE_FEATURES' >&2; exit 2; }
+[[ $# == 4 ]] || { echo 'Usage: validate-gpui-unix.sh TARGET APP_FEATURES CORE_FEATURES lint|tests|app' >&2; exit 2; }
 target=$1
 features=$2
 core_features=$3
 manifest=apps/desktop/Cargo.toml
-cargo fmt --manifest-path "$manifest" -- --check
-# Preserve the codec-only feature boundary previously checked by the retired UI build.
-cargo check --locked -p scrap --lib --no-default-features --target "$target"
-cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
-cargo clippy --locked --no-deps --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" --all-targets -- -D warnings
+case $4 in
+    lint)
+        cargo fmt --manifest-path "$manifest" -- --check
+        # Preserve the codec-only feature boundary previously checked by the retired UI build.
+        cargo check --locked -p scrap --lib --no-default-features --target "$target"
+        cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
+        cargo clippy --locked --no-deps --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" --all-targets -- -D warnings
+        exit 0
+        ;;
+    app)
+        cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin handy-desk --target "$target"
+        python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/handy-desk"
+        exit 0
+        ;;
+    tests) ;;
+    *) echo 'Expected lint, tests or app' >&2; exit 2 ;;
+esac
 cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target"
 cargo test --locked -p native-ui --target "$target"
 pointer_tests=$(cargo test --locked --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" input::tests::clicks_position_the_host_pointer_without_duplicating_drag_events 2>&1) || { printf '%s\n' "$pointer_tests"; exit 1; }
@@ -104,5 +116,3 @@ for filter in management::sunshine_session::tests gpui_session::connection::test
     printf '%s\n' "$output"
     grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing streaming tests: $filter" >&2; exit 1; }
 done
-cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin handy-desk --target "$target"
-python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/handy-desk"

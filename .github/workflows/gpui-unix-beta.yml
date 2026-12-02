@@ -16,39 +16,37 @@ env:
   PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
 jobs:
-  linux:
+  linux-native:
+    name: linux-${{ matrix.task }}
     runs-on: ubuntu-22.04
     container: ubuntu:26.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, tests, platform-tests, app]
     defaults:
       run:
         shell: bash
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
+      CARGO_TARGET_DIR: target/gpui-desktop
       VCPKG_DEFAULT_TRIPLET: x64-linux
       VCPKG_DEFAULT_HOST_TRIPLET: x64-linux
     steps:
-      - name: Install native Linux build prerequisites
+      - name: Prepare Linux container for checkout
         run: |
           apt-get update
-          apt-get install -y ca-certificates curl git build-essential autoconf automake libtool clang-21 libclang-21-dev llvm-21-dev cmake nasm ninja-build pkg-config python3 python3-venv unzip zip tar file patchelf gdb \
-            libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev libxfixes-dev libssl-dev libdbus-1-dev libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libvulkan1 mesa-vulkan-drivers libunwind-dev libvdpau-dev libxtst-dev libxi-dev libxrandr-dev
-          apt-get install -y python3-jinja2 glslang-tools libopus-dev libdrm-dev libgbm-dev libcap-dev libevdev-dev \
-            libvulkan-dev libnuma-dev libglib2.0-dev libpipewire-0.3-dev libx11-dev libx11-xcb-dev libxcb-shm0-dev \
-            libxcb-xfixes0-dev libudev-dev nlohmann-json3-dev
-          python3 -m venv /opt/build-tools
-          /opt/build-tools/bin/pip install cmake==4.4.4
-          echo /opt/build-tools/bin >> "$GITHUB_PATH"
-          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
-          echo CC=clang-21 >> "$GITHUB_ENV"
-          echo CXX=clang++-21 >> "$GITHUB_ENV"
-          echo LIBCLANG_PATH=/usr/lib/llvm-21/lib >> "$GITHUB_ENV"
+          apt-get install -y ca-certificates curl git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install native Linux build prerequisites
+        run: bash .github/scripts/prepare-gpui-linux-ci.sh
       - name: Test desktop package capability gate
+        if: matrix.task == 'lint'
         run: python3 .github/scripts/test-gpui-package-mode.py
       - name: Validate candidate label
+        if: matrix.task == 'lint'
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
@@ -62,30 +60,62 @@ jobs:
           python3 .github/scripts/test-pinned-asset-download.py
           python3 .github/scripts/test-setup-pinned-vcpkg.py
           python3 .github/scripts/setup-pinned-vcpkg.py --root "$GITHUB_WORKSPACE/vcpkg"
+      - name: Identify the Linux native compiler toolchain
+        id: native-toolchain
+        run: |
+          compiler=$({ "$CC" --version; "$CXX" --version; } | sha256sum | cut -c1-16)
+          echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
       - name: Restore native dependency archives
         id: native-cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: ${{ runner.temp }}/vcpkg-binary-cache
-          key: gpui-unix-linux-x64-linux-9e593bb18ea69cc5095e012465dcd675a822ed0d-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
+          path: .vcpkg-binary-cache
+          key: gpui-unix-linux-v2-x64-linux-${{ steps.native-toolchain.outputs.compiler }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
       - name: Build pinned native dependencies
+        id: native-dependencies
         env:
-          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
           GH_TOKEN: ${{ github.token }}
           VCPKG_KEEP_ENV_VARS: GH_TOKEN
         run: |
           export X_VCPKG_ASSET_SOURCES="x-script,python3 \"$GITHUB_WORKSPACE/.github/scripts/pinned_asset_download.py\" --url {url} --sha512 {sha512} --output {dst}"
-          mkdir -p "$RUNNER_TEMP/vcpkg-binary-cache"
+          cache="$GITHUB_WORKSPACE/.vcpkg-binary-cache"
+          mkdir -p "$cache"
+          export VCPKG_BINARY_SOURCES="clear;files,$cache,readwrite"
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+          if [[ -n $(find "$cache" -type f -name '*.zip' -print -quit) ]]; then
+            echo 'cacheable=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Save successful native dependency archives
-        if: steps.native-cache.outputs.cache-hit != 'true'
+        if: steps.native-cache.outputs.cache-hit != 'true' && steps.native-dependencies.outputs.cacheable == 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: ${{ runner.temp }}/vcpkg-binary-cache
+          path: .vcpkg-binary-cache
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Verify Linux native prerequisites
+        if: matrix.task == 'lint'
         run: bash .github/scripts/check-gpui-linux.sh preflight
+      - name: Lint native desktop
+        if: matrix.task == 'lint'
+        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "native-host" "use_dasp,gpui-host,hwcodec" lint
+      - name: Test native desktop
+        if: matrix.task == 'tests'
+        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "native-host" "use_dasp,gpui-host,hwcodec" tests
+      - name: Build and smoke-test native desktop executable
+        if: matrix.task == 'app'
+        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "native-host" "use_dasp,gpui-host,hwcodec" app
+      - name: Stage native desktop executable
+        if: matrix.task == 'app'
+        run: tar -cf desktop.tar -C "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release" handy-desk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.task == 'app'
+        with:
+          name: gpui-unix-linux-app
+          path: desktop.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
       - name: Test encrypted UDP media and TCP session binding
+        if: matrix.task == 'platform-tests'
         run: |
           for filter in direct_transport::udp_media::tests; do
             output=$(cargo test --locked -p base --features udp-media --lib "$filter" 2>&1) || { printf '%s\n' "$output"; exit 1; }
@@ -96,10 +126,10 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing UDP session binding tests' >&2; exit 1; }
       - name: Compile optional Linux DRM capture and wake paths
+        if: matrix.task == 'platform-tests'
         run: cargo check --locked --lib --no-default-features --features use_dasp,gpui-host,hwcodec,drm,drm-wake --target x86_64-unknown-linux-gnu
-      - name: Lint, test and build native desktop
-        run: bash .github/scripts/validate-gpui-unix.sh x86_64-unknown-linux-gnu "native-host" "use_dasp,gpui-host,hwcodec"
       - name: Test mobile management header touch actions
+        if: matrix.task == 'platform-tests'
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_DEV_DEBUG: '0'
@@ -115,11 +145,13 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Computer keyboard swipe regression did not run' >&2; exit 1; }
       - name: Test mobile audio queue and mute lifecycle
+        if: matrix.task == 'platform-tests'
         run: |
           output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu client::mobile_audio::tests 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing mobile audio lifecycle tests' >&2; exit 1; }
       - name: Test TCP control and UDP streaming integration
+        if: matrix.task == 'platform-tests'
         run: |
           cargo test --locked -p session-transport --target x86_64-unknown-linux-gnu
           for filter in gpui_session::tests::connection_type_reports_the_actual_transport gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame; do
@@ -128,11 +160,13 @@ jobs:
             grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing TCP/UDP integration tests: $filter" >&2; exit 1; }
           done
       - name: Test Wayland capture frame handling
+        if: matrix.task == 'platform-tests'
         run: |
           output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu wayland_capturer_has_one_owner_until_returned 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Wayland capture ownership regression did not run' >&2; exit 1; }
       - name: Build vendored Linux Sunshine host
+        if: matrix.task == 'platform-tests'
         env:
           GH_TOKEN: ${{ github.token }}
           CC: gcc
@@ -140,9 +174,54 @@ jobs:
         run: >-
           python3 .github/scripts/build-gpui-sunshine.py --platform linux-x86_64
           --build "$RUNNER_TEMP/sunshine-build" --output "$RUNNER_TEMP/sunshine-stage"
+      - name: Stage Sunshine payload
+        if: matrix.task == 'platform-tests'
+        run: tar -cf sunshine.tar -C "$RUNNER_TEMP" sunshine-stage
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.task == 'platform-tests'
+        with:
+          name: gpui-unix-linux-sunshine
+          path: sunshine.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+  linux:
+    needs: linux-native
+    runs-on: ubuntu-22.04
+    container: ubuntu:26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: target/gpui-desktop
+    steps:
+      - name: Install native Linux package prerequisites
+        run: |
+          apt-get update
+          # The unpacked package smoke checks both ELF binaries and probes the desktop codecs.
+          apt-get install -y --no-install-recommends ca-certificates file git python3 \
+            libatomic1 libcap2 libdrm2 libevdev2 libgbm1 libgtk-3-0t64 libnuma1 \
+            libpipewire-0.3-0t64 libpulse0 libssl3t64 libstdc++6 libva2 libva-drm2 \
+            libva-wayland2 libva-x11-2 libvulkan1 libwayland-client0 libx11-6 libxtst6 mesa-vulkan-drivers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: gpui-unix-linux-app
+          path: .candidate-input
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: gpui-unix-linux-sunshine
+          path: .candidate-input
+      - name: Restore candidate inputs from this run
+        run: |
+          mkdir -p "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release"
+          tar -xf .candidate-input/desktop.tar -C "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release"
+          tar -xf .candidate-input/sunshine.tar -C "$RUNNER_TEMP"
+          echo "SUNSHINE_STAGE=$RUNNER_TEMP/sunshine-stage" >> "$GITHUB_ENV"
       - name: Package and smoke-test unpacked Linux executable
-        env:
-          SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: |
           binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/handy-desk"
           ldd "$binary" | tee "$RUNNER_TEMP/dependencies.txt"
@@ -169,14 +248,19 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 30
-  macos:
+  macos-native:
+    name: macos-${{ matrix.task }}
     runs-on: macos-26
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, tests, app]
     defaults:
       run:
         shell: bash
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
+      CARGO_TARGET_DIR: target/gpui-desktop
       VCPKG_DEFAULT_TRIPLET: arm64-osx
       VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
       MACOSX_DEPLOYMENT_TARGET: "26.0"
@@ -185,8 +269,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Test desktop package capability gate
+        if: matrix.task == 'lint'
         run: python3 .github/scripts/test-gpui-package-mode.py
       - name: Validate candidate label
+        if: matrix.task == 'lint'
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
       - name: Verify native Apple Silicon and macOS 26 SDK
         run: |
@@ -197,6 +283,7 @@ jobs:
           brew install llvm nasm pkg-config cmake ninja openssl@3 opus
           echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
       - name: Test macOS packaging validation
+        if: matrix.task == 'lint'
         run: python3 .github/scripts/test-gpui-macos-package.py
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
@@ -231,9 +318,28 @@ jobs:
         with:
           path: ${{ runner.temp }}/vcpkg-binary-cache
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Lint, test and build native desktop
-        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit"
+      - name: Lint native desktop
+        if: matrix.task == 'lint'
+        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit" lint
+      - name: Test native desktop
+        if: matrix.task == 'tests'
+        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit" tests
+      - name: Build and smoke-test native desktop executable
+        if: matrix.task == 'app'
+        run: bash .github/scripts/validate-gpui-unix.sh aarch64-apple-darwin "native-host,librustdesk/screencapturekit" "use_dasp,gpui-host,hwcodec,screencapturekit" app
+      - name: Stage native desktop executable
+        if: matrix.task == 'app'
+        run: tar -cf desktop.tar -C "$CARGO_TARGET_DIR/aarch64-apple-darwin/release" handy-desk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.task == 'app'
+        with:
+          name: gpui-unix-macos-app
+          path: desktop.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
       - name: Build vendored macOS Sunshine host bundle
+        if: matrix.task == 'lint'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -242,9 +348,45 @@ jobs:
             --cmake-arg=-DCMAKE_OSX_ARCHITECTURES=arm64 \
             --cmake-arg="-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" \
             --cmake-arg="-DOpus_ROOT_DIR=$(brew --prefix opus)"
+      - name: Stage Sunshine payload
+        if: matrix.task == 'lint'
+        run: tar -cf sunshine.tar -C "$RUNNER_TEMP" sunshine-stage
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.task == 'lint'
+        with:
+          name: gpui-unix-macos-sunshine
+          path: sunshine.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+  macos:
+    needs: macos-native
+    runs-on: macos-26
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: target/gpui-desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: gpui-unix-macos-app
+          path: .candidate-input
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: gpui-unix-macos-sunshine
+          path: .candidate-input
+      - name: Restore candidate inputs from this run
+        run: |
+          mkdir -p "$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
+          tar -xf .candidate-input/desktop.tar -C "$CARGO_TARGET_DIR/aarch64-apple-darwin/release"
+          tar -xf .candidate-input/sunshine.tar -C "$RUNNER_TEMP"
+          echo "SUNSHINE_STAGE=$RUNNER_TEMP/sunshine-stage" >> "$GITHUB_ENV"
       - name: Package and smoke-test unpacked macOS application
-        env:
-          SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: |
           app="HandyDesk.app"
           python3 packaging/gpui-macos/package.py --binary "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/handy-desk" --output "$RUNNER_TEMP/$app" --version "$PACKAGE_VERSION"

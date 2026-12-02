@@ -228,11 +228,7 @@ mod sdk {
     fn build_nv(builder: &mut Build) {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let externals_dir = manifest_dir.join("externals");
-        let common_dir = manifest_dir.join("common");
         let nv_dir = manifest_dir.join("cpp").join("nv");
-        println!("cargo:rerun-if-changed=src");
-        println!("cargo:rerun-if-changed={}", common_dir.display());
-        println!("cargo:rerun-if-changed={}", externals_dir.display());
         bindgen::builder()
             .header(&nv_dir.join("nv_ffi.h").to_string_lossy().to_string())
             .rustified_enum(".*")

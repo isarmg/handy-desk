@@ -184,16 +184,10 @@ public static extern uint WTSGetActiveConsoleSessionId();
             }
         } finally { $store.Close() }
         Write-Host 'VDD_CI_STAGE=read-test-artifact'
-        $buildLog = Join-Path $env:RUNNER_TEMP 'vdd-test-build.jsonl'
-        if (-not (Test-Path -LiteralPath $buildLog)) { throw 'Prepared native test build manifest is missing' }
-        $buildOutput = Get-Content -LiteralPath $buildLog
-        $testArtifacts = @($buildOutput | ForEach-Object {
-            if ("$_".StartsWith('{')) { $_ | ConvertFrom-Json }
-        } | Where-Object {
-            $_.reason -eq 'compiler-artifact' -and $_.profile.test -and
-            $_.target.name -eq 'librustdesk' -and $_.executable
-        })
-        if ($testArtifacts.Count -ne 1) { throw 'Expected exactly one native root test executable' }
+        $testExecutable = Join-Path $env:RUNNER_TEMP 'vdd-tests/gpui-root-tests.exe'
+        if (-not (Test-Path -LiteralPath $testExecutable -PathType Leaf)) {
+            throw 'Prepared native root test executable is missing'
+        }
         Write-Host 'VDD_CI_STAGE=stop-service'
         Stop-Service -Name 'Handy Desk Host' -ErrorAction Stop
         (Get-Service -Name 'Handy Desk Host').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
@@ -215,7 +209,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
         Write-Host "VDD_CI_DRIVER_LOG=$driverLog"
         try {
             # Keep the production Program Files check intact while exercising this build's backend.
-            Copy-Item -LiteralPath $testArtifacts[0].executable -Destination $exe -Force -ErrorAction Stop
+            Copy-Item -LiteralPath $testExecutable -Destination $exe -Force -ErrorAction Stop
             Write-Host 'VDD_CI_STAGE=run-layout-regressions'
             & $exe 'virtual_display_manager::mtt_vdd::topology::tests::' --nocapture 2>&1 | Tee-Object -FilePath $driverLog -Append
             if ($LASTEXITCODE -ne 0) { throw 'Native display topology regressions failed' }

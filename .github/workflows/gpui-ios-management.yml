@@ -100,30 +100,6 @@ jobs:
             vendor/gpui
           key: gpui-ios26-${{ steps.apple.outputs.xcode }}-${{ steps.apple.outputs.sdk }}
           cache-on-failure: true
-      - name: Check formatting and host management and keyboard tests
-        working-directory: apps/mobile
-        run: |
-          cargo fmt --check
-          cargo test --locked --bin handy-desk-mobile
-          cargo test --locked -p native-ui
-          count_tests=$(cargo test --locked --bin handy-desk-mobile count_buttons 2>&1) || { printf '%s\n' "$count_tests"; exit 1; }
-          printf '%s\n' "$count_tests"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$count_tests" || { echo 'Mobile virtual display count interaction test did not run' >&2; exit 1; }
-          retry_test=$(cargo test --locked --bin handy-desk-mobile panel::interaction_tests::failed_sign_in_keeps_retry_form_after_configuration_is_saved -- --exact 2>&1) || { printf '%s\n' "$retry_test"; exit 1; }
-          printf '%s\n' "$retry_test"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$retry_test" || { echo 'Account sign-in retry interaction test did not run' >&2; exit 1; }
-          lifecycle_test=$(cargo test --locked --bin handy-desk-mobile unchanged_status_is_republished_only_on_foreground_or_refresh 2>&1) || { printf '%s\n' "$lifecycle_test"; exit 1; }
-          printf '%s\n' "$lifecycle_test"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$lifecycle_test" || { echo 'Foreground and refresh status regression did not run' >&2; exit 1; }
-          scroll_test=$(cargo test --locked --bin handy-desk-mobile touch_input::tests::tap_drag_scroll_and_cancellation_have_balanced_edges -- --exact 2>&1) || { printf '%s\n' "$scroll_test"; exit 1; }
-          printf '%s\n' "$scroll_test"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$scroll_test" || { echo 'Direct touch scroll regression did not run' >&2; exit 1; }
-      - name: Run GPUI raw touch regression tests
-        working-directory: vendor/gpui
-        run: |
-          set -o pipefail
-          cargo test --locked -p gpui --lib raw_touch_ 2>&1 | tee "$RUNNER_TEMP/gpui-raw-touch-tests.log"
-          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/gpui-raw-touch-tests.log"
       - name: Set up repository native dependencies
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,6 +140,51 @@ jobs:
           name: handy-desk-${{ matrix.mode }}-ios26-arm64-unsigned-${{ github.sha }}
           path: dist-gpui-ios/
           if-no-files-found: error
+  host-regressions:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/apps/mobile/target
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.100.0'
+          components: rustfmt
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          workspaces: |
+            apps/mobile
+            vendor/gpui
+          key: gpui-ios26-host-regressions
+          cache-on-failure: true
+      - name: Check formatting and host management and keyboard tests
+        working-directory: apps/mobile
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo fmt --check
+          cargo test --locked --bin handy-desk-mobile
+          cargo test --locked -p native-ui
+          count_tests=$(cargo test --locked --bin handy-desk-mobile count_buttons 2>&1) || { printf '%s\n' "$count_tests"; exit 1; }
+          printf '%s\n' "$count_tests"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$count_tests" || { echo 'Mobile virtual display count interaction test did not run' >&2; exit 1; }
+          retry_test=$(cargo test --locked --bin handy-desk-mobile panel::interaction_tests::failed_sign_in_keeps_retry_form_after_configuration_is_saved -- --exact 2>&1) || { printf '%s\n' "$retry_test"; exit 1; }
+          printf '%s\n' "$retry_test"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$retry_test" || { echo 'Account sign-in retry interaction test did not run' >&2; exit 1; }
+          lifecycle_test=$(cargo test --locked --bin handy-desk-mobile unchanged_status_is_republished_only_on_foreground_or_refresh 2>&1) || { printf '%s\n' "$lifecycle_test"; exit 1; }
+          printf '%s\n' "$lifecycle_test"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$lifecycle_test" || { echo 'Foreground and refresh status regression did not run' >&2; exit 1; }
+          scroll_test=$(cargo test --locked --bin handy-desk-mobile touch_input::tests::tap_drag_scroll_and_cancellation_have_balanced_edges -- --exact 2>&1) || { printf '%s\n' "$scroll_test"; exit 1; }
+          printf '%s\n' "$scroll_test"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$scroll_test" || { echo 'Direct touch scroll regression did not run' >&2; exit 1; }
+      - name: Run GPUI raw touch regression tests
+        working-directory: vendor/gpui
+        run: |
+          set -o pipefail
+          cargo test --locked -p gpui --lib raw_touch_ 2>&1 | tee "$RUNNER_TEMP/gpui-raw-touch-tests.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/gpui-raw-touch-tests.log"
   simulator-smoke:
     runs-on: macos-26
     timeout-minutes: 45

@@ -1,0 +1,81 @@
+name: Set up pinned GPUI Windows build dependencies
+description: Install the MSVC Rust toolchain, static CRT libsodium and native codec packages.
+inputs:
+  cache-profile:
+    description: Rust build profile used by this job
+    default: dev
+  initialize-cache:
+    description: Validate the native setup and save a vcpkg cache miss on main
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: 1.100.0
+        targets: x86_64-pc-windows-msvc
+        components: rustfmt,clippy
+    - name: Record hosted native toolchain image
+      id: native-toolchain
+      shell: pwsh
+      run: |
+        if ($env:ImageVersion -notmatch '^[A-Za-z0-9._-]+$') {
+          throw 'Hosted runner image version is unavailable'
+        }
+        "image_version=$env:ImageVersion" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
+    - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      with:
+        key: ${{ steps.native-toolchain.outputs.image_version }}-${{ inputs.cache-profile }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
+        workspaces: . -> target/gpui-desktop
+        cache-bin: false
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Select pinned libsodium with the release CRT
+      shell: pwsh
+      run: ./.github/scripts/select-windows-libsodium.ps1
+    - name: Set up pinned native codec dependencies
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INITIALIZE_CACHE: ${{ inputs.initialize-cache }}
+      run: |
+        if ($env:INITIALIZE_CACHE -eq 'true') {
+          python .github/scripts/test-pinned-asset-download.py
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned asset download regression failed' }
+          python .github/scripts/test-setup-pinned-vcpkg.py
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native setup regression failed' }
+        }
+        python .github/scripts/setup-pinned-vcpkg.py --root "$env:RUNNER_TEMP/native-vcpkg"
+        if ($LASTEXITCODE -ne 0) { throw 'Pinned native tool setup failed' }
+    - name: Restore native dependency binary archives
+      id: native-cache
+      uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: ${{ runner.temp }}/vcpkg-binary-cache
+        key: vcpkg-files-v2-Windows-2025-${{ steps.native-toolchain.outputs.image_version }}-x64-windows-static-9e593bb18ea69cc5095e012465dcd675a822ed0d-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
+    - name: Build pinned native dependencies (no driver installation)
+      id: native-dependencies
+      shell: pwsh
+      env:
+        VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
+        GH_TOKEN: ${{ github.token }}
+        VCPKG_KEEP_ENV_VARS: GH_TOKEN
+      run: |
+        $assetDownloader = (Resolve-Path '.github/scripts/pinned_asset_download.py').Path
+        $assetCommand = '"{0}" "{1}" --url {{url}} --sha512 {{sha512}} --output {{dst}}' -f (Get-Command python).Source, $assetDownloader
+        $env:X_VCPKG_ASSET_SOURCES = 'x-script,' + $assetCommand.Replace('`', '``').Replace(',', '`,').Replace(';', '`;')
+        New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vcpkg-binary-cache" | Out-Null
+        & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static "--x-install-root=$env:VCPKG_ROOT/installed"
+        if ($LASTEXITCODE -ne 0) { throw 'Native codec dependency build failed' }
+    - name: Save successful native dependency binary archives
+      if: ${{ inputs.initialize-cache == 'true' && github.ref == 'refs/heads/main' && steps.native-dependencies.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: ${{ runner.temp }}/vcpkg-binary-cache
+        key: ${{ steps.native-cache.outputs.cache-primary-key }}
+    - name: Configure native binding generator
+      shell: pwsh
+      run: |
+        $clang = Join-Path $env:ProgramFiles 'LLVM/bin'
+        if (-not (Test-Path "$clang/libclang.dll")) { throw 'Runner LLVM/libclang is missing' }
+        "LIBCLANG_PATH=$clang" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append

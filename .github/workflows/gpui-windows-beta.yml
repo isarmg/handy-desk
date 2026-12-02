@@ -26,29 +26,21 @@ permissions:
 concurrency:
   group: gpui-windows-preview-${{ github.ref }}-${{ inputs.stream_debug && 'debug' || 'release' }}
   cancel-in-progress: false
+defaults:
+  run:
+    shell: pwsh
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
+  NATIVE_BUILD_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
+  PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
 jobs:
-  candidate:
+  sunshine:
     runs-on: windows-2025
     timeout-minutes: 180
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/gpui-desktop
-      NATIVE_BUILD_PROFILE: ${{ inputs.stream_debug && 'stream-debug' || 'release' }}
-      PACKAGE_VERSION: ${{ inputs.package_version || '4.0.0-beta.1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Validate candidate label
-        run: |
-          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            throw 'Expected a numeric version such as 1.0.0'
-          }
-      - name: Test desktop package capability gate
-        if: ${{ !inputs.build_only }}
-        run: python .github/scripts/test-gpui-package-mode.py
       - name: Install native Sunshine toolchain
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c
         with:
@@ -72,6 +64,7 @@ jobs:
         shell: msys2 {0}
         env:
           GH_TOKEN: ${{ github.token }}
+          CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: |
           set -euo pipefail
           export CC=gcc CXX=g++
@@ -79,50 +72,29 @@ jobs:
             --build "$(cygpath -m "$RUNNER_TEMP/sunshine-build")" \
             --output "$(cygpath -m "$RUNNER_TEMP/sunshine-stage")" \
             --windows-runtime "$(cygpath -m /ucrt64/bin)"
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          toolchain: 1.100.0
-          targets: x86_64-pc-windows-msvc
-          components: rustfmt,clippy
-      - name: Select pinned libsodium with the release CRT
-        run: ./.github/scripts/select-windows-libsodium.ps1
-      - name: Set up pinned native codec dependencies
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: windows-sunshine
+          path: ${{ runner.temp }}/sunshine-stage
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate candidate label
         run: |
-          python .github/scripts/test-pinned-asset-download.py
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned asset download regression failed' }
-          python .github/scripts/test-setup-pinned-vcpkg.py
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned native setup regression failed' }
-          python .github/scripts/setup-pinned-vcpkg.py --root "$env:RUNNER_TEMP/native-vcpkg"
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned native tool setup failed' }
-      - name: Record hosted native toolchain image
-        id: native-toolchain
-        run: |
-          if ($env:ImageVersion -notmatch '^[A-Za-z0-9._-]+$') {
-            throw 'Hosted runner image version is unavailable'
+          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
+            throw 'Expected a numeric version such as 1.0.0'
           }
-          "image_version=$env:ImageVersion" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Restore native dependency binary archives
-        id: native-cache
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - uses: ./.github/actions/setup-gpui-windows
         with:
-          path: ${{ runner.temp }}/vcpkg-binary-cache
-          key: vcpkg-files-v2-Windows-2025-${{ steps.native-toolchain.outputs.image_version }}-x64-windows-static-9e593bb18ea69cc5095e012465dcd675a822ed0d-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
-      - name: Build pinned native dependencies (no driver installation)
-        id: native-dependencies
-        env:
-          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
-          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-binary-cache,readwrite
-          GH_TOKEN: ${{ github.token }}
-          VCPKG_KEEP_ENV_VARS: GH_TOKEN
-        run: |
-          $assetDownloader = (Resolve-Path '.github/scripts/pinned_asset_download.py').Path
-          $assetCommand = '"{0}" "{1}" --url {{url}} --sha512 {{sha512}} --output {{dst}}' -f (Get-Command python).Source, $assetDownloader
-          $env:X_VCPKG_ASSET_SOURCES = 'x-script,' + $assetCommand.Replace('`', '``').Replace(',', '`,').Replace(';', '`;')
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/vcpkg-binary-cache" | Out-Null
-          & "$env:VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static "--x-install-root=$env:VCPKG_ROOT/installed"
-          if ($LASTEXITCODE -ne 0) { throw 'Native codec dependency build failed' }
+          cache-profile: ${{ env.NATIVE_BUILD_PROFILE }}
+          initialize-cache: 'true'
       - name: Test AMF asynchronous input and retirement
         env:
           NATIVE_BUILD_ONLY: ${{ inputs.build_only }}
@@ -143,26 +115,33 @@ jobs:
             python ./.github/scripts/test-gpui-amf-frame-owner.py --cc "$env:ProgramFiles/LLVM/bin/clang.exe" --cxx cl.exe --pkg-config $pkgconf
             if ($LASTEXITCODE -ne 0) { throw 'AMF CPU ownership regression failed' }
           }
-      - name: Save successful native dependency binary archives
-        # One writer per matrix; GitHub cache entries are immutable if another run saved first.
-        if: steps.native-dependencies.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: ${{ runner.temp }}/vcpkg-binary-cache
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Configure native binding generator
+      - name: Build standalone executable
         run: |
-          $clang = Join-Path $env:ProgramFiles 'LLVM/bin'
-          if (-not (Test-Path "$clang/libclang.dll")) { throw 'Runner LLVM/libclang is missing' }
-          "LIBCLANG_PATH=$clang" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          $features = 'native-host-vram'
+          cargo build --locked --profile $env:NATIVE_BUILD_PROFILE --manifest-path apps/desktop/Cargo.toml --features $features --bin handy-desk --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Build failed for profile $env:NATIVE_BUILD_PROFILE" }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-app
+          path: ${{ env.CARGO_TARGET_DIR }}/x86_64-pc-windows-msvc/${{ env.NATIVE_BUILD_PROFILE }}/handy-desk.exe
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+  desktop-tests:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    if: ${{ !inputs.build_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test desktop package capability gate
+        if: ${{ !inputs.build_only }}
+        run: python .github/scripts/test-gpui-package-mode.py
+      - uses: ./.github/actions/setup-gpui-windows
       - name: Check formatting
         if: ${{ !inputs.build_only }}
         run: cargo fmt --manifest-path apps/desktop/Cargo.toml -- --check
-      - name: Compile optional Windows VRAM reconfiguration path
-        if: ${{ !inputs.build_only }}
-        run: |
-          cargo check --locked --manifest-path Cargo.toml --lib --no-default-features --features use_dasp,gpui-host,hwcodec,vram --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'VRAM reconfiguration compile check failed' }
       - name: Lint Windows preview
         if: ${{ !inputs.build_only }}
         run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --features native-host-vram --target x86_64-pc-windows-msvc --all-targets -- -D warnings
@@ -187,6 +166,127 @@ jobs:
           $scrollExit = $LASTEXITCODE
           $scrollTests | Write-Output
           if ($scrollExit -ne 0 -or ($scrollTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') { throw 'Scroll position regression did not run' }
+  core-tests:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    if: ${{ !inputs.build_only || inputs.validate_virtual_display_driver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gpui-windows
+      - name: Compile optional Windows VRAM reconfiguration path
+        if: ${{ !inputs.build_only }}
+        run: |
+          cargo check --locked --manifest-path Cargo.toml --lib --no-default-features --features use_dasp,gpui-host,hwcodec,vram --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'VRAM reconfiguration compile check failed' }
+      - name: Prepare native root test executable
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Prepare
+      - name: Test native session and host regression coverage
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui"
+      - name: Test connection modifier ownership
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "server::input_service::modifier_keys::tests::"
+      - name: Test capture frame handling
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "portable_frame_outlives_shared_slot_reuse_and_teardown"
+      - name: Test configurable virtual display mode preservation
+        if: ${{ !inputs.build_only }}
+        run: |
+          $controlTests = & cargo test --locked -p windows-display-control --lib --target x86_64-pc-windows-msvc 2>&1
+          $controlExit = $LASTEXITCODE
+          $controlTests | Write-Output
+          if ($controlExit -ne 0 -or ($controlTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
+            throw 'Windows display control wire format tests did not pass'
+          }
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::mtt_vdd::profile::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::mtt_vdd::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::mtt_vdd::configuration::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::mtt_vdd::topology::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::mtt_vdd::presentation::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "server::display_service::session_resolution_cleanup_tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "platform::win_device::install_parameters::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "virtual_display_manager::windows::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "management::sunshine_host::display_change_tests"
+      - name: Test encrypted management handshake and connection-close errors
+        if: ${{ !inputs.build_only }}
+        run: |
+          foreach ($filter in @('management::transport::tests', 'management::sunshine_session::tests')) {
+            ./.github/scripts/test-gpui-root-filter.ps1 -Filter $filter
+          }
+      - name: Test TCP control and encrypted UDP streaming
+        if: ${{ !inputs.build_only }}
+        run: |
+          foreach ($case in @(@('hbb_common', 'udp'), @('base', 'direct_transport::udp_media::tests'))) {
+            $argsForCase = @('test', '--locked', '-p', $case[0], '--lib', '--target', 'x86_64-pc-windows-msvc')
+            if ($case[0] -eq 'base') { $argsForCase += @('--features', 'udp-media') }
+            $results = & cargo @argsForCase $case[1] 2>&1
+            $code = $LASTEXITCODE
+            $results | Write-Output
+            if ($code -ne 0 -or ($results | Out-String) -notmatch '(?m)^test result: ok\. [1-9][0-9]* passed;') {
+              throw "UDP test failed or matched zero tests: $($case[1])"
+            }
+          }
+          cargo test --locked -p session-transport --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
+          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::connection::tests', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
+            ./.github/scripts/test-gpui-root-filter.ps1 -Filter $filter
+          }
+      - name: Test capture release and Windows display handling
+        if: ${{ !inputs.build_only }}
+        run: |
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "server::capture_lifecycle::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "platform::windows::display_modes::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "platform::windows::cursor_bitmap::tests"
+      - name: Test high-refresh session FPS transport and adaptation
+        if: ${{ !inputs.build_only }}
+        run: |
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::streaming::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::io_loop::ui_send_tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::video_queue::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "clipboard::proto::tests" -ExpectedPassed 3
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui_session::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui_session::controls::tests::legacy_virtual_display" -ExpectedPassed 2
+            throw 'Legacy virtual display regressions did not pass both tests'
+          }
+      - name: Test independent audio playback backlogs
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::audio_state_tests::playback_sessions_shrink_backlogs_independently"
+      - name: Test managed IPC peer authorization
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "ipc::ipc_auth::tests"
+      - name: Test host management authorization policy
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "management::host_tests"
+      - name: Test native codec probe parser and failure handling
+        if: ${{ !inputs.build_only }}
+        run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::hwcodec::tests"
+      - name: Prepare disposable virtual display driver check
+        if: ${{ inputs.validate_virtual_display_driver }}
+        timeout-minutes: 10
+        run: |
+          $test = (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'gpui-root-tests.path') -Raw).Trim()
+          $stage = Join-Path $env:RUNNER_TEMP 'vdd-tests'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item -LiteralPath $test -Destination (Join-Path $stage 'gpui-root-tests.exe')
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ inputs.validate_virtual_display_driver }}
+        with:
+          name: windows-vdd-tests
+          path: ${{ runner.temp }}/vdd-tests/gpui-root-tests.exe
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+  crate-tests:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    if: ${{ !inputs.build_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-gpui-windows
       - name: Test FFmpeg RAM codec with native bindings
         if: ${{ !inputs.build_only }}
         run: |
@@ -209,15 +309,6 @@ jobs:
           if ($fallbackExit -ne 0 -or ($fallbackTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
             throw 'VRAM fallback regression tests failed or did not run both tests'
           }
-      - name: Test native session and host regression coverage
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "gpui"
-      - name: Test connection modifier ownership
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::input_service::modifier_keys::tests::"
-      - name: Test capture frame handling
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "portable_frame_outlives_shared_slot_reuse_and_teardown"
       - name: Test virtual display protocol and pipelined DXGI readback
         if: ${{ !inputs.build_only }}
         run: |
@@ -245,51 +336,9 @@ jobs:
           if ($conversionExit -ne 0 -or ($conversionTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') {
             throw 'NV12 blocked conversion regression did not pass'
           }
-      - name: Test configurable virtual display mode preservation
-        if: ${{ !inputs.build_only }}
-        run: |
-          $controlTests = & cargo test --locked -p windows-display-control --lib --target x86_64-pc-windows-msvc 2>&1
-          $controlExit = $LASTEXITCODE
-          $controlTests | Write-Output
-          if ($controlExit -ne 0 -or ($controlTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
-            throw 'Windows display control wire format tests did not pass'
-          }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::profile::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::configuration::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::topology::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::mtt_vdd::presentation::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::display_service::session_resolution_cleanup_tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::win_device::install_parameters::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::windows::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::sunshine_host::display_change_tests"
-      - name: Test encrypted management handshake and connection-close errors
-        if: ${{ !inputs.build_only }}
-        run: |
-          foreach ($filter in @('management::transport::tests', 'management::sunshine_session::tests')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
-          }
       - name: Test framed transport wire compatibility and blocked-write isolation
         if: ${{ !inputs.build_only }}
         run: cargo test --locked -p hbb_common --lib --target x86_64-pc-windows-msvc tcp::tests
-      - name: Test TCP control and encrypted UDP streaming
-        if: ${{ !inputs.build_only }}
-        run: |
-          foreach ($case in @(@('hbb_common', 'udp'), @('base', 'direct_transport::udp_media::tests'))) {
-            $argsForCase = @('test', '--locked', '-p', $case[0], '--lib', '--target', 'x86_64-pc-windows-msvc')
-            if ($case[0] -eq 'base') { $argsForCase += @('--features', 'udp-media') }
-            $results = & cargo @argsForCase $case[1] 2>&1
-            $code = $LASTEXITCODE
-            $results | Write-Output
-            if ($code -ne 0 -or ($results | Out-String) -notmatch '(?m)^test result: ok\. [1-9][0-9]* passed;') {
-              throw "UDP test failed or matched zero tests: $($case[1])"
-            }
-          }
-          cargo test --locked -p session-transport --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw 'Session transport integration tests failed' }
-          foreach ($filter in @('gpui_session::tests::connection_type_reports_the_actual_transport', 'gpui_session::connection::tests', 'gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame')) {
-            ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter $filter
-          }
       - name: Test frame-rate-aware codec budget and timestamp duration
         if: ${{ !inputs.build_only }}
         run: |
@@ -307,32 +356,6 @@ jobs:
           if ($limitExit -ne 0 -or ($limitTests | Out-String) -notmatch '(?m)^test result: ok\. [1-9][0-9]* passed;') {
             throw 'Explicit bitrate tests failed or matched no tests'
           }
-      - name: Test capture release and Windows display handling
-        if: ${{ !inputs.build_only }}
-        run: |
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::capture_lifecycle::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::display_modes::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::windows::cursor_bitmap::tests"
-      - name: Test high-refresh session FPS transport and adaptation
-        if: ${{ !inputs.build_only }}
-        run: |
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::streaming::tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::io_loop::ui_send_tests"
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::video_queue::tests"
-          $clipboardTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc clipboard::proto::tests 2>&1
-          $clipboardExit = $LASTEXITCODE
-          $clipboardTests | Write-Output
-          if ($clipboardExit -ne 0 -or ($clipboardTests | Out-String) -notmatch '(?m)^test result: ok\. 3 passed; 0 failed;') { throw 'Clipboard protocol regressions did not pass all three tests' }
-          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "gpui_session::tests"
-          $legacyTests = & cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc gpui_session::controls::tests::legacy_virtual_display 2>&1
-          $legacyExit = $LASTEXITCODE
-          $legacyTests | Write-Output
-          if ($legacyExit -ne 0 -or ($legacyTests | Out-String) -notmatch '(?m)^test result: ok\. 2 passed; 0 failed;') {
-            throw 'Legacy virtual display regressions did not pass both tests'
-          }
-      - name: Test independent audio playback backlogs
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::audio_state_tests::playback_sessions_shrink_backlogs_independently"
       - name: Test Enigo parse error formatting
         if: ${{ !inputs.build_only }}
         run: |
@@ -342,26 +365,31 @@ jobs:
           if ($parseExit -ne 0 -or ($parseTests | Out-String) -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;') {
             throw 'Enigo parse error regression failed or matched no tests'
           }
-      - name: Test managed IPC peer authorization
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "ipc::ipc_auth::tests"
-      - name: Test host management authorization policy
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::host_tests"
-      - name: Test native codec probe parser and failure handling
-        if: ${{ !inputs.build_only }}
-        run: ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "client::hwcodec::tests"
-      - name: Prepare disposable virtual display driver check
-        if: inputs.validate_virtual_display_driver
-        timeout-minutes: 10
-        run: |
-          cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec,vram" --target x86_64-pc-windows-msvc --no-run --message-format=json > (Join-Path $env:RUNNER_TEMP 'vdd-test-build.jsonl')
-          if ($LASTEXITCODE -ne 0) { throw 'Native VDD test executable build failed' }
-      - name: Build standalone executable
-        run: |
-          $features = 'native-host-vram'
-          cargo build --locked --profile $env:NATIVE_BUILD_PROFILE --manifest-path apps/desktop/Cargo.toml --features $features --bin handy-desk --target x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { throw "Build failed for profile $env:NATIVE_BUILD_PROFILE" }
+  candidate:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    needs: [sunshine, app, desktop-tests, core-tests, crate-tests]
+    if: >-
+      ${{ !cancelled() && needs.sunshine.result == 'success' && needs.app.result == 'success' &&
+        (inputs.build_only || (needs.desktop-tests.result == 'success' && needs.crate-tests.result == 'success')) &&
+        (inputs.build_only && !inputs.validate_virtual_display_driver || needs.core-tests.result == 'success') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-app
+          path: ${{ env.CARGO_TARGET_DIR }}/x86_64-pc-windows-msvc/${{ env.NATIVE_BUILD_PROFILE }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: windows-sunshine
+          path: ${{ runner.temp }}/sunshine-stage
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: ${{ inputs.validate_virtual_display_driver }}
+        with:
+          name: windows-vdd-tests
+          path: ${{ runner.temp }}/vdd-tests
       - name: Prepare and verify final application manifest
         run: ./.github/scripts/prepare-gpui-manifest.ps1
       - name: Verify existing elevated runner token for host CLI

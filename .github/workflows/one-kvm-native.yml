@@ -6,11 +6,16 @@ on:
   pull_request:
     paths: ['one-kvm/**', 'crates/management/**', 'crates/native-management/**', 'crates/session-transport/**', 'server/crates/protocol/**', 'server/Cargo.toml', 'libs/base/**', 'libs/hbb_common/**', 'Cargo.toml', '.cargo/**', 'res/vcpkg/**', 'res/native-package-build/**', 'vendor/cargo-registry/**', 'vendor/platform/**', '.github/scripts/pinned_asset_download.py', '.github/scripts/setup-pinned-vcpkg.py', '.github/workflows/one-kvm-native.yml']
   workflow_dispatch:
+    inputs:
+      package_native:
+        description: Build and upload the Linux and Windows release packages
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: one-kvm-native-${{ github.ref }}
-  cancel-in-progress: true
+  group: one-kvm-native-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 defaults:
   run:
     working-directory: one-kvm
@@ -70,10 +75,13 @@ jobs:
       - name: Test native host logic in the x86_64 build environment
         run: bash build/linux/build-images.sh test
       - name: Build native Linux binaries and Debian packages
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_native }}
         run: |
           bash build/linux/build-images.sh
           bash build/linux/package-deb.sh
-      - uses: actions/upload-artifact@v4
+      - name: Upload Debian packages
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_native }}
+        uses: actions/upload-artifact@v4
         with:
           name: one-kvm-linux-deb
           path: one-kvm/target/debian/*.deb
@@ -99,11 +107,31 @@ jobs:
       - name: Prepare pinned native build tool
         shell: pwsh
         run: |
-          python ..\.github\scripts\setup-pinned-vcpkg.py --root (Join-Path $env:RUNNER_TEMP "one-kvm-native-build")
+          $nativeRoot = Join-Path $env:RUNNER_TEMP 'one-kvm-native-build'
+          python ..\.github\scripts\setup-pinned-vcpkg.py --root $nativeRoot
           if ($LASTEXITCODE -ne 0) { throw "Native build tool setup failed" }
-      - name: Build repository-owned Windows libraries
+          # The Rust tests and package both link the release libraries in this triplet.
+          Add-Content -LiteralPath (Join-Path $nativeRoot 'triplets/x64-windows-static.cmake') -Value 'set(VCPKG_BUILD_TYPE release)'
+      - name: Record hosted Windows toolchain image
+        id: native-toolchain
         shell: pwsh
         run: |
+          if ($env:ImageVersion -notmatch '^[A-Za-z0-9._-]+$') {
+            throw 'Hosted runner image version is unavailable'
+          }
+          "image_version=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: Restore Windows native dependency archives
+        id: native-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/one-kvm-vcpkg-binary-cache
+          key: one-kvm-vcpkg-windows-2022-${{ steps.native-toolchain.outputs.image_version }}-x64-windows-static-release-${{ hashFiles('one-kvm/vcpkg*.json', 'one-kvm/build/windows/ports/**', 'one-kvm/build/native-sources/**', 'res/vcpkg/**', 'res/native-package-build/**', '.github/scripts/setup-pinned-vcpkg.py', '.github/scripts/pinned_asset_download.py') }}
+      - name: Build repository-owned Windows libraries
+        shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/one-kvm-vcpkg-binary-cache,readwrite
+        run: |
+          New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'one-kvm-vcpkg-binary-cache') | Out-Null
           $env:VCPKG_DEFAULT_TRIPLET = "x64-windows-static"
           $env:VCPKG_INSTALLED_DIR = Join-Path $pwd "vcpkg_installed"
           & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet $env:VCPKG_DEFAULT_TRIPLET --x-install-root="$env:VCPKG_INSTALLED_DIR"
@@ -116,6 +144,12 @@ jobs:
           "TURBOJPEG_LIB_DIR=$(Join-Path $tripletRoot 'lib')" | Out-File $env:GITHUB_ENV -Append
           "TURBOJPEG_INCLUDE_DIR=$(Join-Path $tripletRoot 'include')" | Out-File $env:GITHUB_ENV -Append
           "LIBOPUS_LIB_DIR=$(Join-Path $tripletRoot 'lib')" | Out-File $env:GITHUB_ENV -Append
+      - name: Save Windows native dependency archives
+        if: ${{ steps.native-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/one-kvm-vcpkg-binary-cache
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Test and lint Windows host logic
         id: windows-host-logic
         shell: pwsh
@@ -133,21 +167,28 @@ jobs:
         timeout-minutes: 2
         shell: pwsh
         run: ..\.github\scripts\windows-test-diagnostics.ps1 -DebugDir target\x86_64-pc-windows-msvc\debug -Package one-kvm
-      - name: Build and package Windows Web host
-        shell: pwsh
-        run: .\build\windows\build.ps1 -Configuration release -Package
-      - name: Validate executable and startup script syntax
+      - name: Validate Windows startup script syntax
         shell: pwsh
         run: |
-          & .\target\x86_64-pc-windows-msvc\release\one-kvm.exe --help
-          if ($LASTEXITCODE -ne 0) { throw "Windows host help failed" }
           Get-ChildItem build/windows/*.ps1 | ForEach-Object {
             $parseErrors = $null
             $parseTokens = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$parseTokens, [ref]$parseErrors) | Out-Null
             if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
           }
-      - uses: actions/upload-artifact@v4
+      - name: Build and package Windows Web host
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_native }}
+        shell: pwsh
+        run: .\build\windows\build.ps1 -Configuration release -Package
+      - name: Validate packaged Windows executable
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_native }}
+        shell: pwsh
+        run: |
+          & .\target\x86_64-pc-windows-msvc\release\one-kvm.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "Windows host help failed" }
+      - name: Upload Windows package
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.package_native }}
+        uses: actions/upload-artifact@v4
         with:
           name: one-kvm-windows-native
           path: |
