@@ -145,6 +145,22 @@ def ensure_external_receipt(stage):
     release_sbom.physical_directory(directory)
     return path
 
+def helper_source(snapshot, private, product, revision, helper_revision):
+    if product == 'handy-desk-server':
+        if helper_revision != revision:
+            raise ValueError('installed helper must belong to the product revision')
+        return snapshot/'tools/installer', (snapshot, revision)
+
+    helper=private/'helper';helper.mkdir()
+    for name in ('Cargo.toml','Cargo.lock','rust-toolchain.toml'):
+        shutil.copyfile(ROOT/name,helper/name)
+    shutil.copytree(ROOT/'src',helper/'src')
+    shutil.copytree(ROOT/'support',helper/'support')
+    (helper/'scripts').mkdir()
+    shutil.copyfile(ROOT/'scripts/install-contract.schema.json',helper/'scripts/install-contract.schema.json')
+    return helper, (helper, helper_revision)
+
+
 def build(args):
     if args.product not in PRODUCTS:raise ValueError('unsupported product')
     helper_revision=git(ROOT,'rev-parse','HEAD')
@@ -193,13 +209,8 @@ def build(args):
                 return [name for name in names if name in ('.git','node_modules','target','__pycache__') or Path(current)/name==source/'web/runtime-dist']
             shutil.copytree(source,snapshot,dirs_exist_ok=True,ignore=ignored)
             if source_digest(snapshot)!=before_source:raise ValueError('private source copy differs')
-        helper=private/'helper';helper.mkdir()
-        for name in ('Cargo.toml','Cargo.lock','rust-toolchain.toml'):shutil.copyfile(ROOT/name,helper/name)
-        shutil.copytree(ROOT/'src',helper/'src')
-        shutil.copytree(ROOT/'support',helper/'support')
+        helper, helper_source_identity=helper_source(snapshot,private,args.product,revision,helper_revision)
         product_path=snapshot/('crates/server' if args.product in ('handy-desk-server','xsos','xszs') else '')
-        (helper/'scripts').mkdir()
-        shutil.copyfile(ROOT/'scripts/install-contract.schema.json',helper/'scripts/install-contract.schema.json')
         environment=build_environment()
         target=Path(environment.get('CARGO_TARGET_DIR',str(ROOT/'target'))).absolute()
         environment['CARGO_TARGET_DIR']=str(target)
@@ -219,8 +230,8 @@ def build(args):
         shutil.copyfile(target/TARGET/'release/setup',args.stage/'libexec/setup');(args.stage/'libexec/setup').chmod(0o755)
         (args.stage/'share').mkdir(parents=True,exist_ok=True)
         shutil.copyfile(helper/'Cargo.lock',args.stage/'share/setup-Cargo.lock')
-        local_sources=[(helper,helper_revision)]
-        sbom.inventory(helper,helper/'Cargo.toml','xssi',None,environment,args.stage,'setup',local_sources)
+        sbom.inventory(helper,helper/'Cargo.toml','xssi',None,environment,args.stage,'setup',
+                       [helper_source_identity])
         product_environment=build_environment()
         sbom.vendor(snapshot,product_environment)
         product_environment['CARGO_HOME']=str(isolated_cargo)

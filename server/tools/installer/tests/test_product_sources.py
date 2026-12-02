@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import shutil
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -36,6 +38,32 @@ class ProductSourceTests(unittest.TestCase):
         subprocess.run(['git','-C',str(self.source),'-c','user.name=Owned fixture','-c',
                         'user.email=fixture@example.invalid','commit','--quiet','-m','Record source fixture'],check=True)
         self.revision=subprocess.check_output(['git','-C',str(self.source),'rev-parse','HEAD'],text=True).strip()
+
+    def test_private_helper_resolves_shared_contract_from_the_product_snapshot(self):
+        scripts=Path(__file__).resolve().parents[1]/'scripts'
+        spec=importlib.util.spec_from_file_location('build_helper', scripts/'build-helper.py')
+        build_helper=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build_helper)
+
+        helper=self.source/'tools/installer'
+        source_root=build_helper.ROOT.parents[1]
+        for relative in ('tools/installer/support/Cargo.toml', 'crates/state-contracts/Cargo.toml'):
+            destination=self.source/relative
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source_root/relative,destination)
+
+        manifest,authority=build_helper.helper_source(
+            self.source,self.source.parent,'handy-desk-server',self.revision,self.revision)
+        support=manifest/'support'
+        package=tomllib.loads((support/'Cargo.toml').read_text())
+        path=package['dependencies']['server-state-contracts']['path']
+        contract=tomllib.loads(((support/path).resolve()/'Cargo.toml').read_text())
+        self.assertEqual(manifest,helper)
+        self.assertEqual(authority,(self.source,self.revision))
+        self.assertEqual(contract['package']['name'],'server-state-contracts')
+        with self.assertRaisesRegex(ValueError,'product revision'):
+            build_helper.helper_source(self.source,self.source.parent,'handy-desk-server',
+                                       self.revision,'f'*40)
 
     def test_local_runtime_needs_no_third_party_receipt(self):
         stage=self.source.parent/'stage'
