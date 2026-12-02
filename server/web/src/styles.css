@@ -193,7 +193,7 @@ td button { min-height: calc(var(--row) - 2px); padding-inline: 0; }
   gap: 8px;
   padding: 16px 26px;
   border: 0;
-  border-radius: 48px;
+  corner-shape: round;
 }
 .login-card form :is(label, input, button) { font-size: clamp(1rem, 5.55vw, 21px); }
 .login-field {
