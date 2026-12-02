@@ -1372,14 +1372,11 @@ impl Render for ManagementMenu {
                     .occlude()
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                     .when(fullscreen && expanded, |menu| {
-                        menu.p_3()
-                            .max_h(px((f32::from(window.viewport_size().height) - 24.).max(1.)))
-                            .overflow_y_scroll()
-                            .child(theme::surface(
-                                rgb(palette.panel),
-                                Some(rgb(palette.border)),
-                                theme::PANEL_EXTENT,
-                            ))
+                        menu.p_3().child(theme::surface(
+                            rgb(palette.panel),
+                            Some(rgb(palette.border)),
+                            theme::PANEL_EXTENT,
+                        ))
                     })
             })
             .child(content)
