@@ -174,7 +174,7 @@ fn trusted_install_environment_from_paths(
     ))
 }
 
-struct ShellComGuard;
+pub(super) struct ShellComGuard;
 
 impl Drop for ShellComGuard {
     fn drop(&mut self) {
@@ -182,7 +182,7 @@ impl Drop for ShellComGuard {
     }
 }
 
-fn initialize_shell_com() -> ResultType<Option<ShellComGuard>> {
+pub(super) fn initialize_shell_com() -> ResultType<Option<ShellComGuard>> {
     let result = unsafe {
         Com::CoInitializeEx(
             None,

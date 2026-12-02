@@ -84,6 +84,7 @@ struct ManagementPanel {
     addresses: Entity<TextField>,
     direct_address: Entity<TextField>,
     host: bool,
+    host_settings_pending: bool,
     viewer: bool,
     initialized: bool,
     status: Option<Status>,
@@ -114,6 +115,31 @@ struct ManagementPanel {
 }
 
 impl ManagementPanel {
+    #[cfg(all(windows, feature = "native-host"))]
+    fn launch_host_settings(&mut self, cx: &mut Context<Self>) {
+        if self.host_settings_pending {
+            return;
+        }
+        self.host_settings_pending = true;
+        self.notice.clear();
+        // UAC can dispatch native messages while it waits for approval.
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { gpui_host::open_host_settings() })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.host_settings_pending = false;
+                if let Err(error) = result {
+                    view.notice = format!("无法打开被控设置：{error}");
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn refresh(&mut self, manual: bool) {
         if !self.initialized || self.action_pending {
             return;
@@ -587,17 +613,27 @@ impl ManagementPanel {
                     .gap_2()
                     .when(cfg!(feature = "native-host") && !self.host, |actions| {
                         actions.child(
-                            header_button("host-settings", "被控设置", false, true).on_click(
-                                cx.listener(|view, _, _, cx| {
-                                    #[cfg(feature = "native-host")]
-                                    if let Err(error) = gpui_host::open_host_settings() {
-                                        view.notice = format!("无法打开被控设置：{error}");
-                                        cx.notify();
-                                    }
-                                    #[cfg(not(feature = "native-host"))]
-                                    let _ = (view, cx);
-                                }),
-                            ),
+                            header_button(
+                                "host-settings",
+                                if self.host_settings_pending {
+                                    "正在打开…"
+                                } else {
+                                    "被控设置"
+                                },
+                                false,
+                                !self.host_settings_pending,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                #[cfg(all(windows, feature = "native-host"))]
+                                view.launch_host_settings(cx);
+                                #[cfg(all(not(windows), feature = "native-host"))]
+                                if let Err(error) = gpui_host::open_host_settings() {
+                                    view.notice = format!("无法打开被控设置：{error}");
+                                    cx.notify();
+                                }
+                                #[cfg(not(feature = "native-host"))]
+                                let _ = (view, cx);
+                            })),
                         )
                     })
                     .when_some(
@@ -1859,6 +1895,7 @@ pub fn run(
                         }),
                         direct_address,
                         host,
+                        host_settings_pending: false,
                         viewer: viewer_mode,
                         initialized,
                         status: None,
@@ -1912,6 +1949,10 @@ pub fn run(
         cx.activate(true);
     });
     if let Some(error) = startup_error.lock().unwrap().take() {
+        #[cfg(all(windows, feature = "native-host"))]
+        if host {
+            gpui_host::log_host_settings_startup_error(&error);
+        }
         return Err(error.into());
     }
     Ok(())

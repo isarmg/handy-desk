@@ -2,9 +2,21 @@
 
 ## 统一桌面应用
 
-安装 Handy Desk 后，从开始菜单进入控制端。要让当前电脑被访问，打开「被控设置」并批准
-Windows 管理员提示。两个模式各自保存设备凭据，可使用同一账号登录。被控设置支持
-逗号分隔的多个域名或 IP。控制端依次尝试这些地址，也可输入 IP 或域名直连授权设备。
+用安装程序安装 Handy Desk 后，从开始菜单打开控制端。点击窗口顶部的「被控设置」，
+批准 Windows 管理员提示，然后在新窗口的「被控地址」输入控制端能访问的本机 IP 或域名，
+例如 `192.168.1.23` 或 `desktop.example.com:21118`。首次设置时填写「登录被控端」表单并点击
+「登录」，已登录时点击「保存地址」。最多可填四个逗号分隔的地址，按连接顺序排列。
+端口默认为 TCP 21118，留空则自动上报默认网卡的地址。两个模式各自保存设备凭据，
+可使用同一账号登录。
+
+如果控制端按钮无法打开窗口，可在 PowerShell 直接启动已安装的被控设置，并批准管理员提示。
+
+```powershell
+Start-Process -FilePath "$env:ProgramFiles\Handy Desk\handy-desk.exe" -ArgumentList '--host' -Verb RunAs
+```
+
+该窗口依赖 Windows 服务「Handy Desk Host」。可在 `services.msc` 查看服务状态。
+如果服务不存在，使用 Handy Desk 安装程序完成安装。 [Windows 被控服务](windows-host-service.md)
 
 ## 历史候选记录（0.1.0-beta.5）
 

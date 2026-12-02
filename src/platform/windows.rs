@@ -2107,6 +2107,12 @@ pub fn run_background(exe: &str, arg: &str) -> ResultType<bool> {
     }
 }
 
+#[cfg(feature = "gpui-host")]
+pub(crate) fn run_elevated_host_settings(exe: &str) -> ResultType<bool> {
+    let _com = installer_shell::initialize_shell_com()?;
+    run_uac(exe, "--host")
+}
+
 pub fn run_uac(exe: &str, arg: &str) -> ResultType<bool> {
     let wop = wide_string("runas");
     let wexe = wide_string(exe);

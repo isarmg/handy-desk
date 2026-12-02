@@ -86,6 +86,11 @@ fn initialize_logger(name: &str) {
     LOGGER.get_or_init(|| hbb_common::init_log(false, name));
 }
 
+#[cfg(all(windows, feature = "gpui-host"))]
+pub fn log_host_settings_startup_error(error: &str) {
+    hbb_common::log::error!("Could not start host settings: {error}");
+}
+
 #[cfg(feature = "gpui-host")]
 pub fn open_host_settings() -> hbb_common::ResultType<()> {
     let executable = std::env::current_exe()?;
@@ -96,7 +101,7 @@ pub fn open_host_settings() -> hbb_common::ResultType<()> {
         let executable = executable.to_str().ok_or_else(|| {
             std::io::Error::other("The Handy Desk installation path contains invalid text")
         })?;
-        if !crate::platform::windows::run_uac(executable, "--host")? {
+        if !crate::platform::windows::run_elevated_host_settings(executable)? {
             hbb_common::bail!("Could not open host settings with administrator approval");
         }
     }
