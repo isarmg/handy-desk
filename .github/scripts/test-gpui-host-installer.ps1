@@ -49,8 +49,8 @@ if ('Handy Desk Host' -in $servicesBefore -or (Test-Path $installed) -or (Test-P
 }
 if (-not (Test-Path $installer)) { throw 'Host candidate installer is missing' }
 
-function Invoke-Installer([string] $Path) {
-    $process = Start-Process $Path -ArgumentList '/S' -PassThru
+function Invoke-Installer([string] $Path, [string] $Arguments = '/S') {
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
     try {
         if (-not $process.WaitForExit(90000)) {
             $process.Kill($true)
@@ -74,7 +74,7 @@ function Write-RemainingPackageProcesses {
         Write-Warning 'No running process matching the installed Handy Desk executable paths was found'
     }
     foreach ($item in $running) {
-        $role = [regex]::Match([string]$item.CommandLine, '\s(--(?:service|server|xscc-managed))$').Groups[1].Value
+        $role = [regex]::Match([string]$item.CommandLine, '\s(--(?:service|server|xscc-managed|managed-host|version))\s*$').Groups[1].Value
         Write-Warning "Installed process $($item.Name) $role PID=$($item.ProcessId) parent=$($item.ParentProcessId) session=$($item.SessionId)"
     }
 }
@@ -140,14 +140,20 @@ try {
         -not (Test-Path (Join-Path $installed 'sunshine/assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
         throw 'Embedded Sunshine or its Windows capture shaders are missing'
     }
-    $sunshineProfile = $env:SUNSHINE_PROFILE
+    $versionOutput = Join-Path $env:RUNNER_TEMP 'sunshine-version.txt'
+    $versionProbe = Start-Process -FilePath $sunshine -ArgumentList '--version' -NoNewWindow -PassThru `
+        -RedirectStandardOutput $versionOutput -Environment @{
+            SUNSHINE_PROFILE = (Join-Path $env:RUNNER_TEMP 'sunshine-embedded-smoke')
+        }
     try {
-        $env:SUNSHINE_PROFILE = Join-Path $env:RUNNER_TEMP 'sunshine-embedded-smoke'
-        $sunshineVersion = & $sunshine --version 2>&1
-        if ($LASTEXITCODE -ne 0 -or ($sunshineVersion | Out-String) -notmatch 'Sunshine version:\s+\d+\.\d+\.\d+') {
+        if (-not $versionProbe.WaitForExit(10000)) {
+            $versionProbe.Kill($true)
+            throw 'Installed Sunshine version probe timed out'
+        }
+        if ($versionProbe.ExitCode -ne 0 -or (Get-Content -LiteralPath $versionOutput -Raw) -notmatch 'Sunshine version:\s+\d+\.\d+\.\d+') {
             throw 'Installed Sunshine failed to start with its packaged dependencies'
         }
-    } finally { $env:SUNSHINE_PROFILE = $sunshineProfile }
+    } finally { $versionProbe.Dispose() }
     $stage = 'verify-service'
     Write-Host 'HOST_CI_STAGE=verify-service'
     foreach ($program in @(@{ Name = 'Handy Desk Host'; Path = $exe }, @{ Name = 'Handy Desk Sunshine'; Path = $sunshine })) {
@@ -299,13 +305,19 @@ public static extern uint WTSGetActiveConsoleSessionId();
 } finally {
     # Remove only the host installed by this test, including when a later assertion fails.
     try {
-        if (Test-Path (Join-Path $installed 'Uninstall.exe')) {
+        $installedUninstaller = Join-Path $installed 'Uninstall.exe'
+        if (Test-Path -LiteralPath $installedUninstaller -PathType Leaf) {
             Write-Host 'HOST_CI_STAGE=uninstall'
-            try { Invoke-Installer (Join-Path $installed 'Uninstall.exe') }
+            $testUninstaller = Join-Path $env:RUNNER_TEMP 'handy-desk-smoke-uninstall.exe'
+            Copy-Item -LiteralPath $installedUninstaller -Destination $testUninstaller
+            # NSIS reads _?= unquoted at the end. Run the copy directly and let it delete the installed executable.
+            try { Invoke-Installer $testUninstaller "/S _?=$installed" }
             catch {
                 Write-SmokeFailure 'uninstall' $_
                 Write-RemainingPackageProcesses
                 throw
+            } finally {
+                Remove-Item -LiteralPath $testUninstaller -Force -ErrorAction SilentlyContinue
             }
         }
     } finally {
@@ -321,9 +333,12 @@ $deadline = (Get-Date).AddSeconds(45)
 while (((Get-HostService) -or (Test-Path $exe) -or (Test-Path $key)) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
 }
-if ((Get-HostService) -or (Test-Path $key)) {
+$remainingService = Get-HostService
+$remainingKey = Test-Path -LiteralPath $key
+if ($remainingService -or $remainingKey) {
     Write-RemainingPackageProcesses
-    throw 'Service/uninstall registration remains after uninstall'
+    $serviceState = if ($remainingService) { $remainingService.State } else { 'absent' }
+    throw "Host registrations remain after uninstall (service state: $serviceState, uninstall registry key present: $remainingKey)"
 }
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'

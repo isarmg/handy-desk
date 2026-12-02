@@ -38,6 +38,8 @@ struct Running {
     host: Arc<Host>,
     output: Option<String>,
     _owner_lock: File,
+    #[cfg(windows)]
+    _child_job: std::os::windows::io::OwnedHandle,
 }
 
 enum Request {
@@ -240,6 +242,8 @@ impl Running {
         let mut child = command
             .spawn()
             .context("Could not start embedded Sunshine")?;
+        #[cfg(windows)]
+        let child_job = terminate_on_windows_owner_exit(&child)?;
 
         let admin = tokio::time::timeout(STARTUP_TIMEOUT, async {
             loop {
@@ -285,6 +289,8 @@ impl Running {
             }),
             output,
             _owner_lock: profile.owner_lock,
+            #[cfg(windows)]
+            _child_job: child_job,
         })
     }
 
@@ -299,6 +305,42 @@ impl Running {
                 log::warn!("Could not stop embedded Sunshine: {error}");
             }
         }
+    }
+}
+
+#[cfg(windows)]
+fn terminate_on_windows_owner_exit(
+    child: &tokio::process::Child,
+) -> ResultType<std::os::windows::io::OwnedHandle> {
+    use std::{mem::size_of_val, os::windows::io::FromRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        },
+    };
+
+    let process = child
+        .raw_handle()
+        .context("Embedded Sunshine exited before setup")?;
+    // The handle belongs to the host. Windows closes it even if the host is terminated
+    // during capture initialization, before Sunshine can respond to its owner pipe.
+    unsafe {
+        let handle = CreateJobObjectW(None, None)?;
+        let job = std::os::windows::io::OwnedHandle::from_raw_handle(handle.0);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            handle,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            size_of_val(&limits) as u32,
+        )?;
+        AssignProcessToJobObject(handle, HANDLE(process))
+            .context("Could not attach embedded Sunshine to its Windows host process")?;
+        Ok(job)
     }
 }
 
@@ -455,6 +497,33 @@ mod display_change_tests {
         assert!(slots.iter().all(|slot| slot.try_acquire().is_err()));
         drop(idle);
         assert!(slots.iter().all(|slot| slot.try_acquire().is_ok()));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn host_job_stops_the_child_when_its_owner_releases_it() -> ResultType<()> {
+        let mut child = tokio::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
+            .kill_on_drop(true)
+            .spawn()?;
+        let job = terminate_on_windows_owner_exit(&child)?;
+        assert!(child.try_wait()?.is_none());
+        drop(job);
+        tokio::time::timeout(Duration::from_secs(5), child.wait()).await??;
+        Ok(())
     }
 }
 

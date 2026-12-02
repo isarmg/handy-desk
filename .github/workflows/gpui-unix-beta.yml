@@ -292,8 +292,15 @@ jobs:
           [[ "$(sw_vers -productVersion)" == 26.* ]]
           xcrun --sdk macosx --show-sdk-path
           xcrun --sdk macosx metal --version
-          brew install llvm nasm pkg-config cmake ninja openssl@3 opus
-          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+          brew install nasm pkg-config cmake ninja openssl@3 opus
+          clang=$(xcrun --find clang)
+          libclang_dir="$(dirname "$clang")/../lib"
+          if [[ ! -f "$libclang_dir/libclang.dylib" ]]; then
+            brew install llvm
+            libclang_dir="$(brew --prefix llvm)/lib"
+          fi
+          echo "Using libclang from $libclang_dir"
+          echo "LIBCLANG_PATH=$libclang_dir" >> "$GITHUB_ENV"
       - name: Test macOS packaging validation
         if: matrix.task == 'lint'
         run: python3 .github/scripts/test-gpui-macos-package.py
