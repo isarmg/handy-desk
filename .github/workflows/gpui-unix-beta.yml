@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [lint, tests, platform-tests, app]
+        task: [lint, tests, platform-tests, app, sunshine]
     defaults:
       run:
         shell: bash
@@ -49,11 +49,13 @@ jobs:
         if: matrix.task == 'lint'
         run: '[[ "$PACKAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]'
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        if: matrix.task != 'sunshine'
         with:
           toolchain: 1.100.0
           targets: x86_64-unknown-linux-gnu
           components: rustfmt,clippy
       - name: Set up pinned native codec dependencies
+        if: matrix.task != 'sunshine'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -61,17 +63,20 @@ jobs:
           python3 .github/scripts/test-setup-pinned-vcpkg.py
           python3 .github/scripts/setup-pinned-vcpkg.py --root "$GITHUB_WORKSPACE/vcpkg"
       - name: Identify the Linux native compiler toolchain
+        if: matrix.task != 'sunshine'
         id: native-toolchain
         run: |
           compiler=$({ "$CC" --version; "$CXX" --version; } | sha256sum | cut -c1-16)
           echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
       - name: Restore native dependency archives
+        if: matrix.task != 'sunshine'
         id: native-cache
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: .vcpkg-binary-cache
           key: gpui-unix-linux-v2-x64-linux-${{ steps.native-toolchain.outputs.compiler }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'res/native-package-build/**') }}
       - name: Build pinned native dependencies
+        if: matrix.task != 'sunshine'
         id: native-dependencies
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,19 +171,20 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Wayland capture ownership regression did not run' >&2; exit 1; }
       - name: Build vendored Linux Sunshine host
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'sunshine'
         env:
           GH_TOKEN: ${{ github.token }}
           CC: gcc
           CXX: g++
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
         run: >-
           python3 .github/scripts/build-gpui-sunshine.py --platform linux-x86_64
           --build "$RUNNER_TEMP/sunshine-build" --output "$RUNNER_TEMP/sunshine-stage"
       - name: Stage Sunshine payload
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'sunshine'
         run: tar -cf sunshine.tar -C "$RUNNER_TEMP" sunshine-stage
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'sunshine'
         with:
           name: gpui-unix-linux-sunshine
           path: sunshine.tar
