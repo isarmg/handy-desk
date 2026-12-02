@@ -11,7 +11,7 @@ use base::direct_transport::client::DIRECT_PORT;
 use gpui::{
     App, AppContext, Context, Entity, EntityInputHandler, Window, div, prelude::*, px, rgb,
 };
-use librustdesk::gpui_management::{Command, Status};
+use librustdesk::gpui_management::{self, Command, Status};
 
 pub(super) struct HostSettings {
     controller: Entity<ManagementPanel>,
@@ -113,7 +113,7 @@ impl ManagementPanel {
                                 "管理被控"
                             },
                             true,
-                            !self.status_pending,
+                            !self.status_pending && !self.local_virtual_pending,
                             palette,
                         )
                         .role(gpui::Role::Button)
@@ -125,6 +125,9 @@ impl ManagementPanel {
                     ),
             )
             .child(compact_form_row("被控地址").child(placeholder("IP 或域名").flex_1().min_w_0()))
+            .when(gpui_management::local_virtual_display_supported(), |card| {
+                card.child(self.render_host_virtual_display_controls(palette, cx))
+            })
     }
 
     pub(super) fn request_host_port(&mut self, requested: Option<u16>) {
@@ -300,6 +303,9 @@ impl ManagementPanel {
             )
             .when_some(hint, |card, hint| {
                 card.child(div().text_color(rgb(palette.muted)).child(hint))
+            })
+            .when(gpui_management::local_virtual_display_supported(), |card| {
+                card.child(self.render_host_virtual_display_controls(palette, cx))
             })
     }
 }

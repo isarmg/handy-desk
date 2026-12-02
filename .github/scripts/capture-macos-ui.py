@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture a real packaged macOS controller window on a CI graphical session."""
+"""Capture the packaged macOS main window in a CI graphical session."""
 import argparse
 import hashlib
 import json
@@ -52,12 +52,12 @@ print(String(decoding: data, as: UTF8.self))
 
 def capture(app, output):
     output.mkdir(parents=True, exist_ok=True)
-    report = {'platform': 'macOS CI runner, native packaged controller',
+    report = {'platform': 'macOS CI runner, native packaged desktop app',
               'status': 'not-captured', 'app': str(app),
               'source_sha': os.environ.get('APP_SOURCE_SHA', os.environ.get('GITHUB_SHA', 'unknown')),
               'workflow_sha': os.environ.get('GITHUB_SHA', 'unknown'),
               'run_id': os.environ.get('GITHUB_RUN_ID', 'local'),
-              'scope': 'Real initial application window only; no remote connection or physical-device acceptance',
+              'scope': 'Packaged main window on default launch; no remote connection or physical-device acceptance',
               'visual_review': 'required'}
     process = None
     try:
@@ -101,7 +101,7 @@ def capture(app, output):
                 time.sleep(3)
                 if process.poll() is not None:
                     raise RuntimeError('Application exited before its first screenshot')
-                png = output / 'macos-controller.png'
+                png = output / 'macos-window.png'
                 result = subprocess.run(['/usr/sbin/screencapture', '-x', '-o', '-l', str(window['kCGWindowNumber']), str(png)],
                                         capture_output=True, text=True, timeout=20)
                 report['screencapture'] = {'exit_code': result.returncode, 'stderr': result.stderr}

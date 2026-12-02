@@ -28,14 +28,13 @@ Linux DRM 光标 IPC 的每条 `DrmCursor` 消息必须明确携带布尔字段 
 
 ```sh
 cargo run --locked -p desktop-app
-cargo run --locked -p desktop-app -- --host
 ```
 
 移动应用在 `apps/mobile` 构建，安装包需要对应平台的打包和验证流程。见 [移动维护说明](../platforms/mobile.md)。
 
 ## GPUI 桌面应用
 
-同一桌面程序可运行控制界面和被控设置，两个角色使用各自的本地设备身份。
+桌面主窗口同时显示远程设备和本机被控设置。控制端和被控端共用服务器上的一个设备 ID，各自使用独立的本地凭据。
 
 - [Windows 11 构建与打包](../platforms/windows.md)
 - [Linux Wayland 构建与运行](../platforms/linux.md)

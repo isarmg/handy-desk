@@ -12,7 +12,6 @@ pub struct ViewerOptions {
 
 pub struct Options {
     pub diagnostic: bool,
-    pub host: bool,
     pub virtual_display: Option<crate::virtual_display_cli::Command>,
     pub width: u32,
     pub height: u32,
@@ -102,10 +101,6 @@ impl Options {
                 result.diagnostic = true;
                 continue;
             }
-            if key == "--host" && cfg!(feature = "native-host") {
-                result.host = true;
-                continue;
-            }
             let value = arguments.next().ok_or("each option requires a value")?;
             match key.as_str() {
                 "--width" => result.width = value.parse()?,
@@ -133,9 +128,6 @@ impl Options {
             || result.ivf.is_some()
             || result.report.is_some()
             || result.state_dir.is_some();
-        if result.host && result.diagnostic {
-            return Err("Host settings and local diagnostics require separate launches".into());
-        }
         if result.diagnostic && result.seconds.is_none() {
             result.seconds = Some(15);
         }
@@ -151,7 +143,6 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             diagnostic: false,
-            host: false,
             virtual_display: None,
             width: 1280,
             height: 720,
@@ -167,21 +158,33 @@ impl Default for Options {
 
 fn help_text() -> String {
     let (name, normal) = if cfg!(feature = "native-host") {
-        let normal = if cfg!(windows) {
-            "handy-desk.exe opens the controller. Switch to host settings in the same window or start there with --host. Select 管理被控 to request administrator approval for the installed SYSTEM service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)"
+        let (command, extra) = if cfg!(windows) {
+            (
+                "handy-desk.exe",
+                " Select 管理被控 to request administrator approval for the installed SYSTEM service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)",
+            )
         } else if crate::virtual_display_cli::SUPPORTED_BUILD {
-            "handy-desk opens the controller. Switch to host settings in the same window or start there with --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
+            (
+                "handy-desk",
+                "\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)",
+            )
         } else {
-            "handy-desk opens the controller. Switch to host settings in the same window or start there with --host."
+            ("handy-desk", "")
         };
-        ("Handy Desk Desktop", normal)
+        (
+            "Handy Desk Desktop",
+            format!("{command} shows remote devices and local host settings in one window.{extra}"),
+        )
     } else if cfg!(feature = "live-session") {
         (
             "Handy Desk Controller Beta",
-            "handy-desk-controller.exe\nBind a controller instance, then connect only to hosts on its server-authorized list.",
+            "handy-desk-controller.exe\nBind a controller instance, then connect only to hosts on its server-authorized list.".into(),
         )
     } else {
-        ("Handy Desk GPUI diagnostics", "handy-desk --diagnostic")
+        (
+            "Handy Desk GPUI diagnostics",
+            "handy-desk --diagnostic".into(),
+        )
     };
     format!(
         "{name}\n\nNormal use:\n  {normal}\n\nDiagnostics (local test frames, not a remote session):\n  --diagnostic [--width N] [--height N] [--fps 1..120] [--seconds 1..600]\n  [--ivf VP9.ivf] [--state-dir /absolute/private/path] [--report new.json]\nDebug and diagnostic-only builds retain console output; release application output can be redirected to a pipe.\n  --help  Show this help"
@@ -208,7 +211,7 @@ mod tests {
         );
         if cfg!(feature = "native-host") {
             assert!(help.contains("Handy Desk Desktop"));
-            assert!(help.contains("--host"));
+            assert!(help.contains("remote devices and local host settings in one window"));
         } else if cfg!(feature = "live-session") {
             assert!(help.contains("Handy Desk Controller Beta"));
         }
@@ -234,17 +237,13 @@ mod tests {
     fn default_launch_is_idle_and_persistent() {
         let options = parse(&[]).unwrap();
         assert!(!options.diagnostic);
-        assert!(!options.host);
         assert_eq!(options.seconds, None);
     }
 
     #[test]
-    #[cfg(feature = "native-host")]
-    fn host_settings_can_be_the_initial_page_of_the_desktop_app() {
-        assert!(help_text().contains("host settings in the same window"));
-        assert!(parse(&["--host"]).unwrap().host);
-        assert!(parse(&["--host", "--diagnostic"]).is_err());
-        assert!(parse(&["--host", "--state-dir", "/tmp/handy-desk-isolated"]).is_err());
+    fn separate_host_page_is_no_longer_a_launch_option() {
+        assert!(!help_text().contains("--host"));
+        assert!(parse(&["--host"]).is_err());
     }
 
     #[test]

@@ -33,7 +33,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(40)
     do {
         $process.Refresh()
-        if ($process.HasExited) { throw "Controller exited before displaying a window (code $($process.ExitCode))." }
+        if ($process.HasExited) { throw "Desktop app exited before displaying a window (code $($process.ExitCode))." }
         $hwnd = $process.MainWindowHandle
         if ($hwnd -ne [IntPtr]::Zero -and [ScreenshotWindow]::IsWindowVisible($hwnd)) { break }
         Start-Sleep -Milliseconds 500
@@ -43,11 +43,11 @@ try {
     }
     [uint32]$owner = 0
     [ScreenshotWindow]::GetWindowThreadProcessId($hwnd, [ref]$owner) | Out-Null
-    if ($owner -ne $process.Id -or $process.MainWindowTitle -notlike '*Handy Desk*') { throw 'Window does not belong to the expected controller.' }
+    if ($owner -ne $process.Id -or $process.MainWindowTitle -notlike '*Handy Desk*') { throw 'Window does not belong to the expected desktop app.' }
     [ScreenshotWindow]::ShowWindow($hwnd, 9) | Out-Null
     [ScreenshotWindow]::SetForegroundWindow($hwnd) | Out-Null
     Start-Sleep -Seconds 4
-    if ([ScreenshotWindow]::GetForegroundWindow() -ne $hwnd) { throw 'Controller is not the foreground window; screenshot would be misleading.' }
+    if ([ScreenshotWindow]::GetForegroundWindow() -ne $hwnd) { throw 'The desktop app is not the foreground window; screenshot would be misleading.' }
     $rect = [ScreenshotWindow+Rect]::new()
     if (-not [ScreenshotWindow]::GetWindowRect($hwnd, [ref]$rect)) { throw 'Unable to read the application window bounds.' }
     $width = $rect.Right - $rect.Left
@@ -67,7 +67,7 @@ try {
     [ordered]@{
         source = $env:SOURCE_SHA
         platform = (Get-CimInstance Win32_OperatingSystem).Caption
-        context = 'GitHub hosted Windows desktop; actual packaged controller; no injected peers or remote session'
+        context = 'GitHub hosted Windows desktop; packaged main window on default launch; no injected peers or remote session'
         visual_review = 'required; color checks only reject obviously blank frames'
         process_id = $process.Id
         session_id = $process.SessionId

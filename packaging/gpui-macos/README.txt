@@ -4,9 +4,9 @@ Target: macOS 26 on Apple Silicon. HandyDesk.app includes the controller and hos
 This candidate is not signed or notarized for distribution. Packaging does not
 install the app, register a service, or grant macOS privacy permissions.
 
-Open 被控设置 to start host mode from the controller. Sign in with your account
-in each role you use. Host mode runs in the logged-in desktop session. Keep it running during
-remote sessions. Unattended login-window hosting and launchd installation are
+The main window shows remote devices and local host settings. Sign in once,
+then enable hosting in the local settings. Keep the application open in the
+logged-in desktop session while hosting. Unattended login-window hosting and launchd installation are
 not included. Controller does not need screen-recording/accessibility grants
 merely to view and control a remote computer.
 

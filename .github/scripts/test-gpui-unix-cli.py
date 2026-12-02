@@ -13,8 +13,9 @@ def check(binary):
                               text=True, timeout=timeout, check=False)
 
     help_result = run('--help')
-    if help_result.returncode != 0 or '--host' not in help_result.stdout:
-        raise ValueError(f'Combined desktop --help failed: {help_result.stderr}')
+    if (help_result.returncode != 0
+            or 'remote devices and local host settings in one window' not in help_result.stdout):
+        raise ValueError(f'Unified desktop --help failed: {help_result.stderr}')
     rejected = run('--check-hwcodec-config')
     prefix = 'RUSTDESK_HWCODEC_CONFIG='
     if rejected.returncode != 2 or prefix in rejected.stdout:

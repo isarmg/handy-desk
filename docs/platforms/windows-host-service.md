@@ -1,8 +1,7 @@
 # Windows GPUI host lifecycle
 
-The Windows installer includes `native-host` support in its single executable,
-`Program Files\Handy Desk\handy-desk.exe`. It opens the controller by default. Select
-「被控设置」 in the same window or pass `--host` to open that page directly. The app requests
+The Windows installer includes `native-host` support in `Program Files\Handy Desk\handy-desk.exe`.
+The main window shows remote devices and local host settings. Select 「管理被控」 to request
 administrator approval for a headless helper that accesses the installed Host service.
 
 ## Service and configuration
@@ -15,9 +14,8 @@ administrator approval for a headless helper that accesses the installed Host se
   session supervisor launches the same executable with `--server` as SYSTEM in
   the active Windows session. That process runs actual desktop capture, encoded
   transport, input, and the single management owner.
-- `handy-desk.exe --host`: opens the main window on the Host settings page. After
-  administrator approval, its helper forwards the supported settings operations to the
-  service. If the service is absent or stopped, the page reports it.
+- `handy-desk.exe` opens the main window. After administrator approval, its helper forwards
+  local host settings operations to the service. The host section reports a missing or stopped service.
 - `handy-desk.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
   configuration. The installer must not delete application files when this fails.
@@ -33,7 +31,7 @@ system account's Known Folder LocalAppData `handy-desk-management` directory, wi
 private DACL enforcement. Uninstall keeps this directory; reinstall therefore
 keeps identity. There is no second user-profile host identity.
 
-Sign in on the controller page, then enable hosting from Host settings. The controller
+Sign in from the main window, then enable hosting in the local host settings. The controller
 and service use the same server device ID with separately scoped local credentials.
 Set the TCP listener port in Host settings. Its default is 21118. Enter up to four
 reachable IP addresses or domains, separated by commas. An explicit port can identify a

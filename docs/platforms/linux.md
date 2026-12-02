@@ -6,9 +6,8 @@ The Linux x86_64 package runs in a logged-in Wayland desktop session. Sunshine
 provides capture, encoding, audio and input on the host. The controller uses
 Moonlight for Handy Desk desktop sessions. Keep the desktop app open while hosting.
 
-The default desktop build includes controller and host mode. After signing in, open
-被控设置 in the same window and enable hosting. Run `./launch.sh --host` to open the
-settings page directly. [Authorized direct connections](../testing/lan-direct.md)
+Run `./launch.sh` to open remote devices and local host settings in the same window.
+Sign in once, then enable hosting in the local host settings. [Authorized direct connections](../testing/lan-direct.md)
 
 ## Build and package
 
@@ -50,8 +49,8 @@ workflow lists the native build dependencies for the capture engine.
   package includes `sunshine/60-sunshine.rules` for the host's udev configuration.
 - Capture and playback use PulseAudio-compatible audio. On PipeWire desktops,
   use `pipewire-pulse` and verify that the appropriate audio device is available.
-- Each role uses a private device identity for its signed-in account. The host
-  runs for the duration of the foreground application.
+- The two roles share one server device ID and keep separate local credentials.
+  The host runs for the duration of the foreground application.
 - Hardware codec availability is probed at runtime. Verify the actual capture,
   encoder and controller decoder on the machines you plan to use.
 

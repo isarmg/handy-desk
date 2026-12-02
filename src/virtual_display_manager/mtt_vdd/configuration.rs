@@ -58,11 +58,11 @@ pub(super) fn capture_idle_for_change(
 }
 
 pub(super) fn automatic_headless_allowed() -> ResultType<bool> {
-    let state = query()?;
-    if state.status == "external_owned" {
+    let (state, folder) = query_with_folder(&bundle_path()?)?;
+    let Some(folder) = folder else {
         bail!("{}", state.message);
-    }
-    Ok(policy(&bundle_path()?.join("config"))?.is_none_or(|config| config.count > 0))
+    };
+    Ok(policy(&folder)?.is_none_or(|config| config.count > 0))
 }
 
 pub(super) fn present_count() -> ResultType<usize> {
@@ -82,8 +82,10 @@ fn display_query_error(error: anyhow::Error, problem: u32) -> anyhow::Error {
 }
 
 pub(super) fn query() -> ResultType<VirtualDisplayState> {
-    let bundle = bundle_path()?;
-    let folder = bundle.join("config");
+    Ok(query_with_folder(&bundle_path()?)?.0)
+}
+
+fn query_with_folder(bundle: &Path) -> ResultType<(VirtualDisplayState, Option<PathBuf>)> {
     let installed = device()?.is_some();
     let registered = registered_path()?;
     let mut state = VirtualDisplayState {
@@ -93,27 +95,15 @@ pub(super) fn query() -> ResultType<VirtualDisplayState> {
         message: String::new(),
         ..Default::default()
     };
-    if registered.as_ref().is_some_and(|path| {
-        !path
-            .trim_end_matches(['\\', '/'])
-            .eq_ignore_ascii_case(&ordinary_path(&folder))
-    }) || installed && (!folder.join("owner.txt").exists() || registered.is_none())
-    {
+    let Some(folder) = configuration_folder(bundle, installed, registered.as_deref())? else {
         state.status = "external_owned".into();
         state.message = "现有虚拟显示驱动由其他应用管理，Handy Desk 不会接管。".into();
-        return Ok(state);
-    }
-    if folder.exists() {
-        check_path(&folder, true)?;
-        if bounded(&folder.join("owner.txt"), 128)? != OWNER {
-            state.status = "external_owned".into();
-            state.message = "虚拟显示配置所有权不属于 Handy Desk。".into();
-            return Ok(state);
-        }
-        if let Some(config) = policy(&folder)? {
-            state.persistent = config.persistent;
-            state.configured_count = config.count;
-        }
+        return Ok((state, None));
+    };
+    let configured = policy(&folder)?;
+    if let Some(config) = &configured {
+        state.persistent = config.persistent;
+        state.configured_count = config.count;
     }
     let profile = if folder.join("vdd_settings.xml").exists() {
         folder.join("vdd_settings.xml")
@@ -133,10 +123,10 @@ pub(super) fn query() -> ResultType<VirtualDisplayState> {
         .collect();
     if !installed {
         state.message = "驱动随程序提供，应用配置时将按需安装。".into();
-        return Ok(state);
+        return Ok((state, Some(folder)));
     }
     let problem = problem()?;
-    if policy(&folder)?.is_none() {
+    if configured.is_none() {
         state.configured_count = if problem == CM_PROB_DISABLED {
             0
         } else {
@@ -171,17 +161,30 @@ pub(super) fn query() -> ResultType<VirtualDisplayState> {
     } else {
         state.message = "数量与当前模式由 Windows 实际枚举确认；显卡最大虚拟屏数未知。".into();
     }
-    Ok(state)
+    Ok((state, Some(folder)))
 }
 
 pub(crate) fn state() -> VirtualDisplayState {
-    query().unwrap_or_else(|error| VirtualDisplayState {
-        protocol_version: PROTOCOL_VERSION,
-        driver: "mtt_vdd".into(),
-        status: "error".into(),
-        message: format!("{error:#}"),
-        ..Default::default()
-    })
+    let bundle = match bundle_path() {
+        Ok(bundle) => bundle,
+        Err(error) => {
+            return VirtualDisplayState {
+                message: format!(
+                    "请使用 Windows 安装包安装 Handy Desk 主机和虚拟显示驱动：{error:#}"
+                ),
+                ..Default::default()
+            };
+        }
+    };
+    query_with_folder(&bundle)
+        .map(|(state, _)| state)
+        .unwrap_or_else(|error| VirtualDisplayState {
+            protocol_version: PROTOCOL_VERSION,
+            driver: "mtt_vdd".into(),
+            status: "error".into(),
+            message: format!("{error:#}"),
+            ..Default::default()
+        })
 }
 
 pub(crate) fn prepare() -> ResultType<VirtualDisplayState> {
@@ -482,15 +485,17 @@ pub(super) fn cleanup_session() -> ResultType<()> {
 }
 
 fn cleanup_displays() -> ResultType<()> {
-    let state = query()?;
-    if state.status == "external_owned" || state.persistent || device()?.is_none() {
+    let (state, folder) = query_with_folder(&bundle_path()?)?;
+    let Some(folder) = folder else {
+        return Ok(());
+    };
+    if state.persistent || device()?.is_none() {
         return Ok(());
     }
     let active_virtual = state.displays.iter().filter(|screen| screen.active).count();
     if windows::get_device_names(None).len() <= active_virtual {
         return Ok(());
     }
-    let folder = bundle_path()?.join("config");
     let mut config = policy(&folder)?.unwrap_or(VirtualDisplayConfiguration {
         count: 0,
         modes: Vec::new(),

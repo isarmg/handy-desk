@@ -79,7 +79,7 @@ PY
     printf 'source=%s\n' "${SOURCE_SHA:?}"
     printf 'platform=Linux Ubuntu 26.04; GitHub Actions; headless Sway Wayland; Lavapipe software Vulkan\n'
     printf 'visual_review=required; color checks only reject obviously blank frames\n'
-    printf 'capture=actual packaged controller window; no test peers or remote session injected\n'
+    printf 'capture=packaged main window on default launch; no test peers or remote session injected\n'
     printf 'pid=%s\nwindow_id=%s\ngeometry=%s\n' "$app_pid" "$id" "$geometry"
     sha256sum "$exe" "$out/linux-wayland-window.png"
 } > "$out/provenance.txt"

@@ -21,7 +21,7 @@
 cargo run --locked -p desktop-app
 ```
 
-从桌面应用首页打开「被控设置」，也可使用同一可执行文件加 `--host` 直接打开。平台依赖与安装方式见 [Windows](docs/platforms/windows.md)、[Linux Wayland](docs/platforms/linux.md)、[macOS](docs/platforms/macos.md) 和 [移动端](docs/platforms/mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
+桌面主窗口同时显示远程设备和本机被控设置。平台依赖与安装方式见 [Windows](docs/platforms/windows.md)、[Linux Wayland](docs/platforms/linux.md)、[macOS](docs/platforms/macos.md) 和 [移动端](docs/platforms/mobile.md)。服务端构建和安装见 [服务端文档](server/README.md)。
 
 ## 从旧安装切换
 
@@ -29,7 +29,7 @@ cargo run --locked -p desktop-app
 
 ## 直接连接
 
-1. 在桌面被控设置登录账号，可保存控制端能访问的 IP 或域名，并添加允许连接的共享用户。
+1. 在桌面主窗口登录账号，再从本机被控设置启用被控。可以保存控制端能访问的 IP 或域名，并添加允许连接的共享用户。
 2. 在控制端登录后选择有权访问的设备。也可以为该设备填写手动地址，默认端口为 `21118`。
 3. 服务端下发连接地址和许可。控制端与被控端验证授权后直接建立画面、音频和输入通道。
 

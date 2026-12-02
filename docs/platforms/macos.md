@@ -48,7 +48,7 @@ is not a distribution-ready release.
 
 ## Permissions and lifecycle
 
-After signing in, open 被控设置 in the same Handy Desk window and enable hosting.
+After signing in, enable hosting under the local host settings in the main Handy Desk window.
 Keep the app open in the logged-in desktop session. There is no GPUI macOS launchd installer or
 login-window host support. Do not reuse the legacy RustDesk service/update
 installer: use the GPUI desktop bundle.

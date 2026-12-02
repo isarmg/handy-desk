@@ -84,48 +84,62 @@ function Assert-Unbound {
         throw 'Host unexpectedly has management binding state; no endpoint or credentials are permitted in this test'
     }
 }
-function Test-HostSettingsLaunch {
+function Test-DesktopLaunch {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     if (-not [Environment]::UserInteractive -or $session -eq 0) {
-        Write-Host 'HOST_CI_SETTINGS_LAUNCH=skipped-no-interactive-desktop'
-        Write-Warning 'Host Settings launch skipped because the runner has no interactive Windows desktop'
+        Write-Host 'HOST_CI_DESKTOP_LAUNCH=skipped-no-interactive-desktop'
+        Write-Warning 'Desktop launch skipped because the runner has no interactive Windows desktop'
         return
     }
-    $controller = Start-Process -FilePath $exe -ArgumentList '--host' -WorkingDirectory $installed -PassThru
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $automationId = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+    $devices = [System.Windows.Automation.PropertyCondition]::new($automationId, 'dashboard-devices')
+    $addDisplay = [System.Windows.Automation.PropertyCondition]::new($automationId, 'host-virtual-display-add')
+    $descendants = [System.Windows.Automation.TreeScope]::Descendants
+    $app = Start-Process -FilePath $exe -WorkingDirectory $installed -PassThru
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
-        $windowVisible = $false
+        $dashboardReady = $false
         do {
-            $controller.Refresh()
-            if ($controller.HasExited) {
-                throw "Installed Host Settings app exited early with code $($controller.ExitCode)"
+            $app.Refresh()
+            if ($app.HasExited) {
+                throw "Installed Desktop app exited early with code $($app.ExitCode)"
             }
             $bridge = Get-CimInstance Win32_Process -Filter "Name='handy-desk.exe' AND SessionId=$session" |
                 Where-Object { ([string]$_.ExecutablePath).Replace('\\?\', '') -ieq $exe -and
                     $_.CommandLine -match '\s--host-settings-bridge\s' -and
-                    ($_.ParentProcessId -eq $controller.Id -or $_.CommandLine -match "\s$($controller.Id)\s*$") }
-            if ($bridge) { throw 'Opening Host Settings unexpectedly launched the administrator helper' }
-            if (-not $windowVisible -and $controller.MainWindowHandle -ne [IntPtr]::Zero -and
-                $controller.MainWindowTitle -like '*Handy Desk*') {
-                $windowVisible = $true
-                # Watch briefly for a helper launched asynchronously after the window appears.
-                $deadline = [DateTime]::UtcNow.AddSeconds(3)
+                    ($_.ParentProcessId -eq $app.Id -or $_.CommandLine -match "\s$($app.Id)\s*$") }
+            if ($bridge) { throw 'Opening the unified Desktop unexpectedly launched the administrator helper' }
+            if (-not $dashboardReady -and $app.MainWindowHandle -ne [IntPtr]::Zero -and
+                $app.MainWindowTitle -like '*Handy Desk*') {
+                try {
+                    $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                    $dashboardReady = $null -ne $window -and
+                        $null -ne $window.FindFirst($descendants, $devices) -and
+                        $null -ne $window.FindFirst($descendants, $addDisplay)
+                } catch [System.Windows.Automation.ElementNotAvailableException] {
+                    # The native window may appear before its first accessibility tree.
+                }
+                if ($dashboardReady) {
+                    # Watch briefly for a helper launched asynchronously after the dashboard appears.
+                    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+                }
             }
             Start-Sleep -Milliseconds 200
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $windowVisible) { throw 'Installed app did not display its Host Settings window' }
-        Write-Host 'HOST_CI_SETTINGS_LAUNCH=visible-no-helper-observed'
-        'Installed Host Settings opened a window using the existing hosted runner token. No administrator helper was observed during launch.' |
+        if (-not $dashboardReady) { throw 'The installed main window did not expose both devices and the virtual display Add button' }
+        Write-Host 'HOST_CI_DESKTOP_LAUNCH=unified-no-helper-observed'
+        'The installed app exposed the device list and virtual display Add button in the same main window. No administrator helper was observed during launch.' |
             Add-Content $env:GITHUB_STEP_SUMMARY
     } finally {
-        if (-not $controller.HasExited) {
-            $controller.CloseMainWindow() | Out-Null
-            if (-not $controller.WaitForExit(3000)) {
-                $controller.Kill()
-                if (-not $controller.WaitForExit(3000)) { throw 'Installed Host Settings test process did not exit' }
+        if (-not $app.HasExited) {
+            $app.CloseMainWindow() | Out-Null
+            if (-not $app.WaitForExit(3000)) {
+                $app.Kill()
+                if (-not $app.WaitForExit(3000)) { throw 'Installed Desktop test process did not exit' }
             }
         }
-        $controller.Dispose()
+        $app.Dispose()
     }
 }
 
@@ -213,8 +227,8 @@ public static extern uint WTSGetActiveConsoleSessionId();
     Assert-Unbound
     try { $identityHash = (Get-FileHash $identity -Algorithm SHA256).Hash }
     catch [System.UnauthorizedAccessException] { Write-Warning 'Identity contents are inaccessible; no ACL changes will be made' }
-    $stage = 'host-settings-launch'
-    Test-HostSettingsLaunch
+    $stage = 'desktop-launch'
+    Test-DesktopLaunch
     $stage = 'verify-service'
     if ($env:VALIDATE_VIRTUAL_DISPLAY_DRIVER -eq 'true') {
         $driver = Get-Content -Raw (Join-Path $root 'packaging/gpui-windows/virtual-display-vdd-driver.json') | ConvertFrom-Json

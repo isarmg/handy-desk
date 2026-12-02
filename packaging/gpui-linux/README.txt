@@ -4,10 +4,9 @@ Extract the entire archive, then run ./launch.sh from a logged-in Linux x86_64
 Wayland desktop. Do not run as root. This archive does not install a system
 service, modify input-device permissions, or configure unattended access.
 
-Launch opens the controller. Use 被控设置 to start host mode from the same
-application, or run ./launch.sh --host. Sign in with your account in each role
-you use. Keep host mode open for the foreground session. The embedded Sunshine
-process uses your logged-in desktop session. Approve screen sharing if your
+The main window shows remote devices and local host settings. Sign in once,
+then enable hosting in the local settings. Keep the application open while hosting.
+The embedded Sunshine process uses your logged-in desktop session. Approve screen sharing if your
 desktop portal asks. The included sunshine/60-sunshine.rules documents the
 input-device access required for remote keyboard and pointer input. The
 sunshine/60-sunshine.conf example loads the uhid module for virtual gamepads.

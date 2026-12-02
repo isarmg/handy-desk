@@ -52,6 +52,7 @@ pub(super) const DEVICE_STRING: &str = "Virtual Display Driver\0";
 const HARDWARE_ID: &str = r"Root\MttVDD";
 const REGISTRY: &str = r"SOFTWARE\MikeTheTech\VirtualDisplayDriver";
 const OWNER: &[u8] = b"Handy Desk owns this VDD configuration v1\n";
+const LEGACY_OWNER: &[u8] = b"XSCC owns this VDD configuration v1\n";
 const MANIFEST: &str = include_str!("../../packaging/gpui-windows/virtual-display-vdd-driver.json");
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -296,36 +297,66 @@ fn ordinary_path(path: &Path) -> String {
         .to_owned()
 }
 
-fn owned_folder(bundle: &Path, present: bool) -> ResultType<PathBuf> {
-    let path = bundle.join("config");
-    let registered = registered_path()?;
-    if registered.as_ref().is_some_and(|value| {
-        !value
-            .trim_end_matches(['\\', '/'])
-            .eq_ignore_ascii_case(&ordinary_path(&path))
-    }) {
-        bail!("The existing VDD configuration is managed outside Handy Desk; refusing to replace it");
+fn matches_registration(folder: &Path, registered: &str) -> bool {
+    ordinary_path(folder).eq_ignore_ascii_case(registered.trim_end_matches(['\\', '/']))
+}
+
+fn configuration_folder(
+    bundle: &Path,
+    present: bool,
+    registered: Option<&str>,
+) -> ResultType<Option<PathBuf>> {
+    let folder = bundle.join("config");
+    let (folder, owner) = match registered {
+        None if present => return Ok(None),
+        None => (folder, OWNER),
+        Some(path) if matches_registration(&folder, path) => (folder, OWNER),
+        Some(path) if cfg!(feature = "gpui-host") => {
+            let Some(program_files) = bundle.parent().and_then(Path::parent) else {
+                return Ok(None);
+            };
+            let legacy_root = program_files.join("XSCC");
+            let legacy_bundle = legacy_root.join("mtt_vdd");
+            let legacy_folder = legacy_bundle.join("config");
+            // The XSCC uninstaller preserved the registered profile when it removed its host.
+            if !matches_registration(&legacy_folder, path)
+                || legacy_root.join("xscc-desktop.exe").exists()
+                || !legacy_folder.exists()
+            {
+                return Ok(None);
+            }
+            check_path(&legacy_root, true)?;
+            check_path(&legacy_bundle, true)?;
+            (legacy_folder, LEGACY_OWNER)
+        }
+        Some(_) => return Ok(None),
+    };
+    if !folder.exists() {
+        return Ok(registered.is_none().then_some(folder));
     }
-    let marker = path.join("owner.txt");
-    if path.exists() {
-        check_path(&path, true)?;
-        if bounded(&marker, 128)? != OWNER {
-            bail!("VDD configuration ownership differs");
-        }
-    } else {
-        if present || registered.is_some() {
-            bail!("Existing VDD device has no Handy Desk ownership evidence");
-        }
+    check_path(&folder, true)?;
+    let marker = folder.join("owner.txt");
+    if !marker.exists() || bounded(&marker, 128)? != owner {
+        return Ok(None);
+    }
+    Ok(Some(folder))
+}
+
+fn owned_folder(bundle: &Path, present: bool) -> ResultType<PathBuf> {
+    let registered = registered_path()?;
+    let Some(path) = configuration_folder(bundle, present, registered.as_deref())? else {
+        bail!(
+            "The existing VDD configuration is managed outside Handy Desk; refusing to replace it"
+        );
+    };
+    if registered.is_none() && !path.exists() {
         fs::create_dir(&path)?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&marker)?;
+            .open(path.join("owner.txt"))?;
         file.write_all(OWNER)?;
         file.sync_all()?;
-    }
-    if present && registered.is_none() {
-        bail!("Existing VDD device configuration ownership is unknown");
     }
     Ok(path)
 }

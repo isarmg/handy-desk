@@ -193,6 +193,16 @@ pub fn local_virtual_display_supported() -> bool {
     cfg!(all(windows, feature = "gpui-host"))
 }
 
+pub async fn local_virtual_display_status() -> ResultType<VirtualDisplayState> {
+    #[cfg(all(windows, feature = "gpui-host"))]
+    return Ok(hbb_common::tokio::task::spawn_blocking(
+        crate::virtual_display_manager::configuration_state,
+    )
+    .await?);
+    #[cfg(not(all(windows, feature = "gpui-host")))]
+    virtual_display_status().await
+}
+
 pub async fn virtual_display_status() -> ResultType<VirtualDisplayState> {
     request_owner(OwnerRequest::Display(DisplayRequest::Query)).await
 }
