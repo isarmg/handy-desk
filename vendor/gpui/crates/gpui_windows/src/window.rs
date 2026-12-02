@@ -643,6 +643,33 @@ impl Drop for WindowsWindow {
     }
 }
 
+fn cursor_position_in_window(
+    cursor: windows::core::Result<POINT>,
+    scale_factor: f32,
+    to_client: impl FnOnce(&mut POINT) -> windows::core::Result<()>,
+) -> Point<Pixels> {
+    // A missing position must stay outside the window for hit testing.
+    let outside = point(px(-1.0), px(-1.0));
+    let mut cursor = match cursor {
+        Ok(cursor) => cursor,
+        Err(error) => {
+            // Windows denies access to the cursor while the input desktop is unavailable.
+            if error.code() != E_ACCESSDENIED {
+                log::error!("unable to get cursor position: {error}");
+            }
+            return outside;
+        }
+    };
+    if to_client(&mut cursor)
+        .context("unable to convert cursor position to client coordinates")
+        .log_err()
+        .is_none()
+    {
+        return outside;
+    }
+    logical_point(cursor.x as f32, cursor.y as f32, scale_factor)
+}
+
 impl PlatformWindow for WindowsWindow {
     fn bounds(&self) -> Bounds<Pixels> {
         self.state.bounds()
@@ -702,16 +729,11 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn mouse_position(&self) -> Point<Pixels> {
-        let scale_factor = self.scale_factor();
-        let point = unsafe {
-            let mut point: POINT = std::mem::zeroed();
-            GetCursorPos(&mut point)
-                .context("unable to get cursor position")
-                .log_err();
-            ScreenToClient(self.0.hwnd, &mut point).ok().log_err();
-            point
-        };
-        logical_point(point.x as f32, point.y as f32, scale_factor)
+        let mut cursor = POINT::default();
+        let position = unsafe { GetCursorPos(&mut cursor) }.map(|()| cursor);
+        cursor_position_in_window(position, self.scale_factor(), |cursor| {
+            unsafe { ScreenToClient(self.0.hwnd, cursor) }.ok()
+        })
     }
 
     fn modifiers(&self) -> Modifiers {
@@ -1697,9 +1719,37 @@ fn set_non_rude_hwnd(hwnd: HWND, non_rude: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::ClickState;
-    use gpui::{DevicePixels, MouseButton, point};
+    use super::{ClickState, cursor_position_in_window};
+    use gpui::{DevicePixels, MouseButton, point, px};
     use std::time::Duration;
+    use windows::{
+        Win32::Foundation::{E_ACCESSDENIED, E_FAIL, POINT},
+        core::Error,
+    };
+
+    #[test]
+    fn denied_cursor_position_is_outside_the_window() {
+        let position =
+            cursor_position_in_window(Err(Error::from_hresult(E_ACCESSDENIED)), 1.0, |_| Ok(()));
+        assert_eq!(position, point(px(-1.0), px(-1.0)));
+    }
+
+    #[test]
+    fn failed_cursor_conversion_is_outside_the_window() {
+        let position = cursor_position_in_window(Ok(POINT { x: 80, y: 60 }), 1.0, |_| {
+            Err(Error::from_hresult(E_FAIL))
+        });
+        assert_eq!(position, point(px(-1.0), px(-1.0)));
+    }
+
+    #[test]
+    fn cursor_position_uses_scaled_client_coordinates() {
+        let position = cursor_position_in_window(Ok(POINT { x: 80, y: 60 }), 2.0, |cursor| {
+            *cursor = POINT { x: 40, y: 20 };
+            Ok(())
+        });
+        assert_eq!(position, point(px(20.0), px(10.0)));
+    }
 
     #[test]
     fn test_double_click_interval() {
