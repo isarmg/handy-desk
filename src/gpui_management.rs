@@ -1,13 +1,134 @@
 //! Typed management operations for native UI callers; authorization stays with the owner.
+pub use crate::management::SharingRequest;
+use crate::management::{DisplayRequest, OwnerRequest};
 use device_management::protocol::HostAddress;
 use hbb_common::ResultType;
 use native_management::manager::Request;
 pub use native_management::manager::Status;
-pub use crate::management::SharingRequest;
+use serde::de::DeserializeOwned;
 
-pub async fn sharing(request: SharingRequest) -> ResultType<Vec<String>> {
+#[cfg(all(feature = "gpui-host", unix))]
+use crate::gpui_host::unix_management as host_management;
+#[cfg(all(feature = "gpui-host", windows))]
+use crate::gpui_host::windows_management as host_management;
+
+#[derive(Clone)]
+pub struct HostManagement {
+    #[cfg(feature = "gpui-host")]
+    connection: std::sync::Arc<host_management::HostConnection>,
+    #[cfg(not(feature = "gpui-host"))]
+    unavailable: std::convert::Infallible,
+}
+
+pub async fn open_host_management() -> ResultType<HostManagement> {
+    #[cfg(feature = "gpui-host")]
+    return Ok(HostManagement {
+        connection: std::sync::Arc::new(host_management::HostConnection::open().await?),
+    });
+    #[cfg(not(feature = "gpui-host"))]
+    hbb_common::bail!("This build only supports controlling other devices");
+}
+
+impl HostManagement {
+    pub fn is_closed(&self) -> bool {
+        #[cfg(feature = "gpui-host")]
+        return self.connection.is_closed();
+        #[cfg(not(feature = "gpui-host"))]
+        match self.unavailable {}
+    }
+
+    async fn request<T: DeserializeOwned>(&self, request: OwnerRequest) -> ResultType<T> {
+        #[cfg(feature = "gpui-host")]
+        return Ok(serde_json::from_value(
+            self.connection.request(request).await?,
+        )?);
+        #[cfg(not(feature = "gpui-host"))]
+        {
+            let _ = request;
+            match self.unavailable {}
+        }
+    }
+
+    pub async fn status(&self) -> ResultType<Status> {
+        self.request(OwnerRequest::Management(Request::Status {}))
+            .await
+    }
+
+    pub async fn execute(&self, command: Command) -> ResultType<Status> {
+        self.request(OwnerRequest::Management(command.into_request()))
+            .await
+    }
+
+    pub async fn activate(&self, addresses: Vec<HostAddress>) -> ResultType<Status> {
+        let Status {
+            server: Some(server),
+            account: Some(account),
+            binding: Some(binding),
+            configured: true,
+            ..
+        } = status().await?
+        else {
+            hbb_common::bail!("请先在控制端登录账号");
+        };
+        let target = self
+            .request(OwnerRequest::Management(Request::PrepareHostActivation {
+                server: server.clone(),
+                binding: binding.clone(),
+            }))
+            .await?;
+        let activation: device_management::protocol::HostActivation =
+            request_owner(OwnerRequest::Management(Request::IssueHostActivation {
+                target,
+            }))
+            .await?;
+        if activation.binding != binding {
+            hbb_common::bail!("控制端账号已更改，请重新启用被控");
+        }
+        self.request(OwnerRequest::Management(Request::CompleteHostActivation {
+            server,
+            account,
+            activation,
+            addresses,
+        }))
+        .await
+    }
+
+    pub async fn listen_port(&self) -> ResultType<u16> {
+        self.request(OwnerRequest::Management(Request::HostListenPort {}))
+            .await
+    }
+
+    pub async fn set_listen_port(&self, port: u16) -> ResultType<u16> {
+        self.request(OwnerRequest::Management(Request::SetHostListenPort {
+            port,
+        }))
+        .await
+    }
+
+    pub async fn sharing(&self, request: SharingRequest) -> ResultType<Vec<String>> {
+        self.request(OwnerRequest::Sharing(request)).await
+    }
+
+    pub async fn virtual_display_status(&self) -> ResultType<VirtualDisplayState> {
+        self.request(OwnerRequest::Display(DisplayRequest::Query))
+            .await
+    }
+
+    pub async fn configure_virtual_displays(
+        &self,
+        configuration: VirtualDisplayConfiguration,
+    ) -> ResultType<VirtualDisplayState> {
+        configuration.validate()?;
+        self.request(OwnerRequest::Display(DisplayRequest::Configure {
+            configuration,
+        }))
+        .await
+    }
+}
+
+async fn request_owner<T: DeserializeOwned>(request: OwnerRequest) -> ResultType<T> {
     Ok(serde_json::from_value(
-        crate::management::rpc_owner(crate::management::OwnerRequest::Sharing(request)).await?,
+        crate::management::rpc_owner(request).await?,
     )?)
 }
 
@@ -58,9 +179,7 @@ pub async fn execute(command: Command) -> ResultType<Status> {
 }
 
 async fn request_status(request: Request) -> ResultType<Status> {
-    Ok(serde_json::from_value(
-        crate::management::rpc(request).await?,
-    )?)
+    request_owner(OwnerRequest::Management(request)).await
 }
 
 pub use base::session_protocol::virtual_display::{
@@ -75,29 +194,17 @@ pub fn local_virtual_display_supported() -> bool {
 }
 
 pub async fn virtual_display_status() -> ResultType<VirtualDisplayState> {
-    virtual_display_rpc(crate::management::DisplayRequest::Query).await
-}
-
-pub async fn prepare_virtual_displays() -> ResultType<VirtualDisplayState> {
-    virtual_display_rpc(crate::management::DisplayRequest::Prepare).await
+    request_owner(OwnerRequest::Display(DisplayRequest::Query)).await
 }
 
 pub async fn configure_virtual_displays(
     config: VirtualDisplayConfiguration,
 ) -> ResultType<VirtualDisplayState> {
     config.validate()?;
-    virtual_display_rpc(crate::management::DisplayRequest::Configure {
+    request_owner(OwnerRequest::Display(DisplayRequest::Configure {
         configuration: config,
-    })
+    }))
     .await
-}
-
-async fn virtual_display_rpc(
-    request: crate::management::DisplayRequest,
-) -> ResultType<VirtualDisplayState> {
-    Ok(serde_json::from_value(
-        crate::management::rpc_owner(crate::management::OwnerRequest::Display(request)).await?,
-    )?)
 }
 
 #[cfg(test)]

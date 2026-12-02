@@ -2,21 +2,17 @@
 
 ## 统一桌面应用
 
-用安装程序安装 Handy Desk 后，从开始菜单打开控制端。点击窗口顶部的「被控设置」，
-批准 Windows 管理员提示，然后在新窗口的「被控地址」输入控制端能访问的本机 IP 或域名，
-例如 `192.168.1.23` 或 `desktop.example.com:21118`。首次设置时填写「登录被控端」表单并点击
-「登录」，已登录时点击「保存地址」。最多可填四个逗号分隔的地址，按连接顺序排列。
-端口默认为 TCP 21118，留空则自动上报默认网卡的地址。两个模式各自保存设备凭据，
-可使用同一账号登录。
+用安装程序安装 Handy Desk 后，从开始菜单打开桌面应用并登录普通用户账号。点击窗口顶部的
+「被控设置」在当前窗口打开设置。批准 Windows 管理员提示后，点击「启用被控」。控制端和被控端
+共用服务器上的一个设备 ID。
 
-如果控制端按钮无法打开窗口，可在 PowerShell 直接启动已安装的被控设置，并批准管理员提示。
+「监听端口」决定本机实际接受连接的 TCP 端口，默认为 `21118`。「被控地址」填写控制端能访问的
+IP 或域名，最多四项，以逗号分隔。例如 `192.168.1.23`，或端口转发后的 `desktop.example.com:32118`。
+地址不带端口时，保存地址会带上当时的监听端口。修改监听端口后可重新保存这些地址。
+留空自动上报默认网卡的地址及当前监听端口。
 
-```powershell
-Start-Process -FilePath "$env:ProgramFiles\Handy Desk\handy-desk.exe" -ArgumentList '--host' -Verb RunAs
-```
-
-该窗口依赖 Windows 服务「Handy Desk Host」。可在 `services.msc` 查看服务状态。
-如果服务不存在，使用 Handy Desk 安装程序完成安装。 [Windows 被控服务](windows-host-service.md)
+本机「虚拟显示器」可在被控设置页配置。配置时请先结束本机正在接收的远程串流，以便重新枚举屏幕。
+Windows 的「Handy Desk Host」服务状态可在 `services.msc` 查看。 [Windows 被控服务](windows-host-service.md)
 
 ## 历史候选记录（0.1.0-beta.5）
 

@@ -46,6 +46,8 @@ use native_management::{
 
 static MANAGER: OnceLock<Result<Arc<NativeManager>, String>> = OnceLock::new();
 static UI_RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+#[cfg(not(all(target_os = "android", feature = "gpui-mobile-session")))]
+pub(crate) const OWNER_NOT_INITIALIZED: &str = "Native management owner is unavailable";
 
 pub(crate) fn attach_ui_runtime() {
     let _ = UI_RUNTIME.set(tokio::runtime::Handle::current());
@@ -109,13 +111,12 @@ impl NativeHost for Host {
         }
     }
     async fn addresses(&self, configured: &[HostAddress]) -> Vec<HostAddress> {
-        if !crate::direct_server::direct_server_running() {
+        let Some(port) = crate::direct_server::listening_port() else {
             return Vec::new();
-        }
+        };
         if !configured.is_empty() {
             return configured.to_vec();
         }
-        let port = crate::direct_server::get_direct_port();
         tokio::task::spawn_blocking(move || {
             let Ok(interface) = default_net::get_default_interface() else {
                 return Vec::new();
@@ -199,7 +200,7 @@ fn owner() -> ResultType<&'static Arc<NativeManager>> {
     match MANAGER.get() {
         Some(Ok(manager)) => Ok(manager),
         Some(Err(error)) => bail!("Native management owner is unavailable: {error}"),
-        None => bail!("Native management owner is unavailable"),
+        None => bail!(OWNER_NOT_INITIALIZED),
     }
 }
 
@@ -236,6 +237,23 @@ pub(crate) async fn handle(request: OwnerRequest) -> Reply {
     match request {
         OwnerRequest::Display(request) => owner::display(request).await,
         OwnerRequest::Sharing(request) => owner::sharing(request).await,
+        #[cfg(feature = "gpui-host")]
+        OwnerRequest::Management(Request::HostListenPort {}) if crate::gpui_host::is_host() => {
+            Reply {
+                value: Some(serde_json::json!(crate::direct_server::get_direct_port())),
+                error: None,
+            }
+        }
+        #[cfg(feature = "gpui-host")]
+        OwnerRequest::Management(Request::SetHostListenPort { port }) if crate::gpui_host::is_host() => {
+            match crate::direct_server::set_listen_port(port).await {
+                Ok(port) => Reply {
+                    value: Some(serde_json::json!(port)),
+                    error: None,
+                },
+                Err(error) => Reply::error(error),
+            }
+        }
         OwnerRequest::Management(request) => match owner() {
             Ok(manager) => manager.handle(request).await,
             Err(error) => Reply::error(error),
@@ -250,6 +268,14 @@ pub(crate) async fn rpc(request: Request) -> ResultType<serde_json::Value> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) async fn rpc_owner(request: OwnerRequest) -> ResultType<serde_json::Value> {
+    request_on(crate::ipc::connect(1500, "").await?, request).await
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) async fn request_on(
+    mut connection: crate::ipc::ConnectionTmpl<parity_tokio_ipc::ConnectionClient>,
+    request: OwnerRequest,
+) -> ResultType<serde_json::Value> {
     let timeout = if matches!(
         &request,
         OwnerRequest::Display(_) | OwnerRequest::Sharing(_)
@@ -257,13 +283,15 @@ pub(crate) async fn rpc_owner(request: OwnerRequest) -> ResultType<serde_json::V
                 Request::SignIn { .. }
                     | Request::Unbind { .. }
                     | Request::Resume {}
+                    | Request::PrepareHostActivation { .. }
+                    | Request::IssueHostActivation { .. }
+                    | Request::CompleteHostActivation { .. }
             )
     ) {
         50_000
     } else {
         2000
     };
-    let mut connection = crate::ipc::connect(1500, "").await?;
     crate::ipc::verify_managed_owner(&connection)?;
     connection.send(&crate::ipc::Data::Managed(request)).await?;
     match connection.next_timeout(timeout).await? {

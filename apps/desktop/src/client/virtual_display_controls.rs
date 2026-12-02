@@ -38,8 +38,8 @@ fn remote_virtual_display_menu_enabled(connected: bool, controls: &MediaControls
 
 impl ManagementPanel {
     pub(super) fn virtual_display_menu_enabled(&self) -> bool {
-        if self.host {
-            self.initialized
+        if self.host.is_some() {
+            self.initialized()
         } else {
             remote_virtual_display_menu_enabled(
                 self.video_state.connected,
@@ -49,7 +49,7 @@ impl ManagementPanel {
     }
 
     fn virtual_display_state(&self) -> Option<form::State> {
-        if self.host {
+        if self.host.is_some() {
             self.local_virtual_display.clone()
         } else {
             remote_configuration(&self.video_state.media_controls).map(project)
@@ -57,8 +57,8 @@ impl ManagementPanel {
     }
 
     fn virtual_display_idle(&self) -> bool {
-        if self.host {
-            self.initialized && !self.local_virtual_pending && !self.action_pending
+        if self.host.is_some() {
+            self.initialized() && !self.local_virtual_pending && !self.action_pending
         } else {
             self.video_state.connected
                 && !self.video_state.switching_monitor
@@ -68,10 +68,10 @@ impl ManagementPanel {
     }
 
     fn request_local_virtual_displays(&mut self, request: LocalRequest) {
-        if !self.host
-            || !self.virtual_display_idle()
-            || !gpui_management::local_virtual_display_supported()
-        {
+        let Some(host) = self.host_management() else {
+            return;
+        };
+        if !self.virtual_display_idle() || !gpui_management::local_virtual_display_supported() {
             return;
         }
         self.local_virtual_pending = true;
@@ -80,9 +80,9 @@ impl ManagementPanel {
         self.runtime.spawn(async move {
             let operation = async move {
                 match request {
-                    LocalRequest::Query => gpui_management::virtual_display_status().await,
+                    LocalRequest::Query => host.virtual_display_status().await,
                     LocalRequest::Configure(configuration) => {
-                        gpui_management::configure_virtual_displays(configuration).await
+                        host.configure_virtual_displays(configuration).await
                     }
                 }
             };
@@ -108,7 +108,7 @@ impl ManagementPanel {
         if !self.virtual_display_idle() {
             return;
         }
-        if self.host {
+        if self.host.is_some() {
             self.query_local_virtual_displays();
         } else if remote_configuration(&self.video_state.media_controls).is_some() {
             self.video
@@ -122,7 +122,7 @@ impl ManagementPanel {
         }
         let Some(configuration) = self
             .virtual_display_state()
-            .and_then(|state| state.configuration_step(increase, self.host))
+            .and_then(|state| state.configuration_step(increase, self.host.is_some()))
         else {
             return;
         };
@@ -131,7 +131,7 @@ impl ManagementPanel {
             persistent: configuration.persistent,
             modes: Vec::new(),
         };
-        if self.host {
+        if self.host.is_some() {
             self.request_local_virtual_displays(LocalRequest::Configure(configuration));
         } else {
             self.video.update(cx, |video, cx| {
@@ -161,8 +161,12 @@ impl ManagementPanel {
             let idle = self.virtual_display_idle();
             form::count_controls(
                 Some(state.configured_count),
-                idle && state.configuration_step(false, self.host).is_some(),
-                idle && state.configuration_step(true, self.host).is_some(),
+                idle && state
+                    .configuration_step(false, self.host.is_some())
+                    .is_some(),
+                idle && state
+                    .configuration_step(true, self.host.is_some())
+                    .is_some(),
                 control_height,
                 theme::palette(window.appearance()),
                 cx.listener(|view, increase: &bool, _, cx| {
@@ -170,7 +174,7 @@ impl ManagementPanel {
                     cx.stop_propagation();
                 }),
             )
-        } else if self.host {
+        } else if self.host.is_some() {
             form::count_controls(
                 None,
                 false,

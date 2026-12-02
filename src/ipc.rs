@@ -414,6 +414,18 @@ pub async fn start(postfix: &str) -> ResultType<()> {
                                     break;
                                 }
                                 Ok(Some(data)) => {
+                                    // Full configuration writes can replace listener settings.
+                                    // Apply the managed Host authorization to those writes too.
+                                    #[cfg(all(windows, feature = "gpui-host"))]
+                                    if crate::gpui_host::is_host()
+                                        && matches!(
+                                            &data,
+                                            Data::Options(Some(_)) | Data::SyncConfig(Some(_))
+                                        )
+                                        && ipc_auth::authorize_managed_client(&stream).is_err()
+                                    {
+                                        break;
+                                    }
                                     // On Linux/macOS, the protected `_service` channel is used only for
                                     // syncing config between root service and the active user process.
                                     //
@@ -989,7 +1001,10 @@ where
 }
 
 #[inline]
-async fn connect_with_path(ms_timeout: u64, path: &str) -> ResultType<ConnectionTmpl<ConnClient>> {
+pub(crate) async fn connect_with_path(
+    ms_timeout: u64,
+    path: &str,
+) -> ResultType<ConnectionTmpl<ConnClient>> {
     let client = timeout(ms_timeout, Endpoint::connect(path)).await??;
     Ok(ConnectionTmpl::new(client))
 }
@@ -1205,6 +1220,11 @@ where
         Self {
             inner: Framed::new(conn, BytesCodec::new()),
         }
+    }
+
+    #[cfg(all(windows, feature = "gpui-host"))]
+    pub(crate) fn set_max_packet_length(&mut self, bytes: usize) {
+        self.inner.codec_mut().set_max_packet_length(bytes);
     }
 
     pub async fn send(&mut self, data: &Data) -> ResultType<()> {

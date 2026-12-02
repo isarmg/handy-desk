@@ -67,7 +67,11 @@ pub(super) async fn send(stream: &mut Stream, message: &WireMessage) -> ResultTy
     stream.send_raw(serde_json::to_vec(message)?).await
 }
 pub(super) async fn receive(stream: &mut Stream) -> ResultType<WireMessage> {
-    let packet = hbb_common::timeout(CONNECT_TIMEOUT, stream.next())
+    receive_with_timeout(stream, CONNECT_TIMEOUT).await
+}
+
+async fn receive_with_timeout(stream: &mut Stream, timeout_ms: u64) -> ResultType<WireMessage> {
+    let packet = hbb_common::timeout(timeout_ms, stream.next())
         .await
         .context("Management handshake timed out")?
         .ok_or_else(|| {
@@ -410,6 +414,65 @@ pub(crate) async fn sunshine_outputs(
     .await
 }
 
+#[cfg(all(
+    feature = "gpui-session",
+    not(any(target_os = "android", target_os = "ios"))
+))]
+pub(crate) async fn sunshine_virtual_displays(
+    id: uuid::Uuid,
+    direct_address: Option<HostAddress>,
+    count: Option<u32>,
+) -> ResultType<base::session_protocol::virtual_display::VirtualDisplayState> {
+    if config::is_incoming_only() {
+        bail!("Unsupported managed session type");
+    }
+    let target = try_target_addresses(id, direct_address, |target| async { Ok(target) }).await?;
+    if target.backend != SessionBackend::Sunshine {
+        bail!("此被控端不支持虚拟显示器。");
+    }
+    request_virtual_displays(target.stream, count).await
+}
+
+#[cfg(all(
+    feature = "gpui-session",
+    not(any(target_os = "android", target_os = "ios"))
+))]
+async fn request_virtual_displays(
+    mut stream: Stream,
+    count: Option<u32>,
+) -> ResultType<base::session_protocol::virtual_display::VirtualDisplayState> {
+    use base::session_protocol::virtual_display::{VirtualDisplayState, PROTOCOL_VERSION};
+
+    stream.set_max_packet_length(SUNSHINE_CONTROL_LIMIT);
+    send(
+        &mut stream,
+        &WireMessage::SunshineVirtualDisplayRequest { count },
+    )
+    .await?;
+    let response = receive_with_timeout(&mut stream, 30_000)
+        .await
+        .map_err(|error| {
+            if handshake_closed(&error) {
+                hbb_common::anyhow::anyhow!(
+                    "被控端未提供虚拟显示器设置。请检查被控端版本和访问权限。"
+                )
+            } else {
+                error
+            }
+        })?;
+    match response {
+        WireMessage::SunshineVirtualDisplayState { state } => {
+            let state: VirtualDisplayState = serde_json::from_value(state)?;
+            if state.protocol_version != PROTOCOL_VERSION {
+                bail!("被控端的虚拟显示器协议版本不受支持。");
+            }
+            Ok(state)
+        }
+        WireMessage::SunshineVirtualDisplayError { message } => bail!("{message}"),
+        _ => bail!("被控端返回了无法识别的虚拟显示器状态。"),
+    }
+}
+
 #[cfg(feature = "gpui-session")]
 async fn request_sunshine_outputs(mut stream: Stream) -> ResultType<Vec<String>> {
     stream.set_max_packet_length(SUNSHINE_CONTROL_LIMIT);
@@ -740,6 +803,52 @@ mod tests {
                     result.unwrap_err().to_string(),
                     "Sunshine host reported invalid outputs"
                 );
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "gpui-session",
+        not(any(target_os = "android", target_os = "ios"))
+    ))]
+    #[tokio::test]
+    async fn encrypted_virtual_display_requests_report_state_and_refusal() {
+        use base::session_protocol::virtual_display::{VirtualDisplayState, PROTOCOL_VERSION};
+
+        let state = VirtualDisplayState {
+            protocol_version: PROTOCOL_VERSION,
+            configured_count: 1,
+            ..Default::default()
+        };
+        for (count, response) in [
+            (
+                None,
+                WireMessage::SunshineVirtualDisplayState {
+                    state: serde_json::to_value(&state).unwrap(),
+                },
+            ),
+            (
+                Some(2),
+                WireMessage::SunshineVirtualDisplayError {
+                    message: "Active remote session".into(),
+                },
+            ),
+        ] {
+            let (controller, mut host, _) = encrypted_pair().await;
+            let host = async move {
+                let WireMessage::SunshineVirtualDisplayRequest { count: actual } =
+                    receive(&mut host).await.unwrap()
+                else {
+                    panic!("Expected a virtual display request");
+                };
+                assert_eq!(actual, count);
+                send(&mut host, &response).await.unwrap();
+            };
+            let (result, ()) = tokio::join!(request_virtual_displays(controller, count), host);
+            if count.is_some() {
+                assert_eq!(result.unwrap_err().to_string(), "Active remote session");
+            } else {
+                assert_eq!(result.unwrap(), state);
             }
         }
     }

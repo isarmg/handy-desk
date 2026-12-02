@@ -2,7 +2,7 @@
 
 ## 客户端账号
 
-普通账号由管理员创建。桌面和移动客户端使用 `POST /device-management/v4/account/enroll` 验证账号凭据并绑定设备。之后，设备使用自己的 Bearer 凭据请求设备管理接口。[设备管理协议](client-management-v4.md)
+普通账号由管理员创建。桌面和移动客户端通过原生接口登录。桌面被控服务使用主控向服务端申请的一次性票据激活，共用同一个公开设备 ID，两个角色各自持有 Bearer 凭据。[设备管理协议](client-management-v4.md)
 
 ## 管理员
 

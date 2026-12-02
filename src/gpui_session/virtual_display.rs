@@ -5,6 +5,17 @@ pub use base::session_protocol::virtual_display::{
     VirtualDisplayState,
 };
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub async fn remote_virtual_displays(
+    device_id: &str,
+    endpoint: Option<&str>,
+    count: Option<u32>,
+) -> ResultType<VirtualDisplayState> {
+    let device_id = uuid::Uuid::parse_str(device_id)?;
+    let address = endpoint.map(super::parse_direct_address).transpose()?;
+    crate::management::transport::sunshine_virtual_displays(device_id, address, count).await
+}
+
 #[derive(Default)]
 pub(super) struct Requests {
     next: u64,

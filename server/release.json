@@ -3,7 +3,7 @@
   "application": "handy-desk-server",
   "version": "4.0.0",
   "api_prefix": "/api/v1",
-  "schema_revision": 6,
-  "schema_sha256": "36b2de15119017ad4bed668004349d83a6d14eef8f6f4896c2168b0ff2cde711",
+  "schema_revision": 7,
+  "schema_sha256": "ec22b536fa0a18502aae8fb38ec3d7346cc65869e9f8de68fe988352f55f5ddf",
   "target": "x86_64-unknown-linux-gnu"
 }

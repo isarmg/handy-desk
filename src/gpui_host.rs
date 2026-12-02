@@ -2,6 +2,13 @@
 use hbb_common::config;
 use std::sync::OnceLock;
 
+#[cfg(all(windows, feature = "gpui-host"))]
+pub(crate) mod windows_management;
+
+#[cfg(all(feature = "gpui-host", any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod unix_management;
+
+const HOST_APP_NAME: &str = "Handy Desk Host";
 static HOST_ROLE: OnceLock<bool> = OnceLock::new();
 
 pub fn is_host() -> bool {
@@ -16,7 +23,7 @@ fn select_role(host: bool) -> Result<(), String> {
         return Err("The desktop process already owns a different role".into());
     }
     *config::APP_NAME.write().unwrap() = if is_host() {
-        "Handy Desk Host"
+        HOST_APP_NAME
     } else {
         "Handy Desk Controller"
     }
@@ -86,37 +93,6 @@ fn initialize_logger(name: &str) {
     LOGGER.get_or_init(|| hbb_common::init_log(false, name));
 }
 
-#[cfg(all(windows, feature = "gpui-host"))]
-pub fn log_host_settings_startup_error(error: &str) {
-    hbb_common::log::error!("Could not start host settings: {error}");
-}
-
-#[cfg(feature = "gpui-host")]
-pub fn open_host_settings() -> hbb_common::ResultType<()> {
-    let executable = std::env::current_exe()?;
-    #[cfg(windows)]
-    {
-        // Resolve the protected installed binary before prompting to elevate it.
-        windows_host::installed_executable()?;
-        let executable = executable.to_str().ok_or_else(|| {
-            std::io::Error::other("The Handy Desk installation path contains invalid text")
-        })?;
-        if !crate::platform::windows::run_elevated_host_settings(executable)? {
-            hbb_common::bail!("Could not open host settings with administrator approval");
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let mut child = std::process::Command::new(executable).arg("--host").spawn()?;
-        std::thread::Builder::new().name("host-settings".into()).spawn(move || {
-            if let Err(error) = child.wait() {
-                hbb_common::log::warn!("Could not wait for host settings: {error}");
-            }
-        })?;
-    }
-    Ok(())
-}
-
 #[cfg(all(
     feature = "gpui-host",
     any(windows, all(target_os = "macos", target_arch = "aarch64"))
@@ -128,7 +104,7 @@ pub fn initialize_virtual_display_cli() -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        // The running graphical Host owns the displays for their full lifetime.
+        // The background Host owns the displays for their full lifetime.
         select_role(true)
     }
 }
@@ -139,6 +115,14 @@ fn is_stdout_codec_probe(arguments: &[String]) -> bool {
 }
 
 pub fn handle_background_command() -> bool {
+    #[cfg(all(windows, feature = "gpui-host"))]
+    if std::env::args().nth(1).as_deref() == Some(windows_management::ARGUMENT) {
+        if let Err(error) = windows_management::run() {
+            eprintln!("Handy Desk host settings helper: {error:#}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     #[cfg(feature = "hwcodec")]
     {
         let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -192,6 +176,11 @@ pub fn handle_background_command() -> bool {
     #[cfg(not(all(windows, feature = "gpui-host")))]
     {
         if argument == "--server" {
+            #[cfg(all(feature = "gpui-host", any(target_os = "linux", target_os = "macos")))]
+            if std::env::args().nth(2).as_deref() == Some(unix_management::PARENT_OWNER_ARGUMENT) {
+                crate::server::start_parent_owned_host();
+                return true;
+            }
             crate::start_server(true, false);
             true
         } else {

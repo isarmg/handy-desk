@@ -80,6 +80,25 @@ pub struct RemoteVideo {
 
 impl EventEmitter<VideoState> for RemoteVideo {}
 
+pub(crate) fn controller_resolution(window: &Window, cx: &App) -> Option<(i32, i32)> {
+    let display = window.display(cx)?;
+    let size = display.physical_size().unwrap_or_else(|| {
+        display
+            .bounds()
+            .size
+            .to_device_pixels(window.scale_factor())
+    });
+    Some((size.width.0, size.height.0))
+}
+
+fn display_stream_profile(window: &Window, cx: &App) -> Option<StreamProfile> {
+    let (width, height) = controller_resolution(window, cx)?;
+    Some(StreamProfile::StandardDisplay {
+        width: u32::try_from(width).ok()?,
+        height: u32::try_from(height).ok()?,
+    })
+}
+
 impl RemoteVideo {
     pub fn new(
         runtime: tokio::runtime::Handle,
@@ -190,7 +209,25 @@ impl RemoteVideo {
     }
 
     pub fn connect(&mut self, viewer: ViewerOptions, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_connect(viewer);
+        let profile = if viewer.low_bandwidth {
+            Some(StreamProfile::LowBandwidth)
+        } else {
+            display_stream_profile(window, cx)
+        };
+        if let Some(profile) = profile {
+            self.start_connect(viewer, profile);
+        } else {
+            // Wayland may only identify the output once the window maps.
+            let view = cx.entity().downgrade();
+            window.on_next_frame(move |window, cx| {
+                let profile = display_stream_profile(window, cx).unwrap_or_default();
+                let _ = view.update(cx, |video, cx| {
+                    video.start_connect(viewer, profile);
+                    video.publish(cx);
+                    cx.notify();
+                });
+            });
+        }
         self.focus.focus(window, cx);
         self.publish(cx);
         cx.notify();
@@ -225,7 +262,7 @@ impl RemoteVideo {
         cx.notify();
     }
 
-    fn start_connect(&mut self, viewer: ViewerOptions) {
+    fn start_connect(&mut self, viewer: ViewerOptions, profile: StreamProfile) {
         if self.connection_task.is_some() || self.session.is_some() {
             return;
         }
@@ -235,11 +272,6 @@ impl RemoteVideo {
         self.notice = "正在验证授权并连接…".into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
-        let profile = if viewer.low_bandwidth {
-            StreamProfile::LowBandwidth
-        } else {
-            StreamProfile::Standard
-        };
         self.connection_task = Some(self.runtime.spawn(async move {
             let result = gpui_session::connect_viewer(
                 &viewer.device_id.to_string(),

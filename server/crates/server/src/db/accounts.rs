@@ -17,15 +17,16 @@ macro_rules! account_access_sql {
     ($body:literal) => {
         concat!(
             "WITH account_controlled_devices AS NOT MATERIALIZED ( \
-                 SELECT a.account_id,a.device_id FROM account_devices a JOIN devices d USING(device_id) \
+                 SELECT a.account_id,a.device_id,d.desktop_controller_id FROM account_devices a JOIN devices d USING(device_id) \
                  WHERE d.role='controlled' AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL \
-                 UNION ALL SELECT g.recipient_id,g.device_id FROM account_device_grants g JOIN devices d USING(device_id) \
+                 UNION ALL SELECT g.recipient_id,g.device_id,d.desktop_controller_id FROM account_device_grants g JOIN devices d USING(device_id) \
                  WHERE d.role='controlled' AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL \
              ), account_device_access AS NOT MATERIALIZED ( \
                  SELECT c.device_id AS controller_id,h.device_id AS controlled_id \
                  FROM account_devices c JOIN devices d USING(device_id) \
                  JOIN account_controlled_devices h ON h.account_id=c.account_id \
                  WHERE d.role='controller' AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL \
+                 AND c.device_id IS NOT h.desktop_controller_id \
              ) ",
             $body
         )
@@ -321,12 +322,7 @@ pub(crate) async fn enroll_affected(
         }
         device_id
     } else {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices")
-            .fetch_one(&mut *tx)
-            .await?;
-        if count >= MAX_DEVICES {
-            return Err(AppError::Conflict("设备容量已满".into()));
-        }
+        check_device_capacity(&mut tx).await?;
         let device_id = Uuid::new_v4();
         let id = device_id.to_string();
         let code = secrets.encrypt_client_authorization(&id, &random_authorization_code())?;
@@ -365,6 +361,16 @@ pub(crate) async fn enroll_affected(
         },
         affected,
     ))
+}
+
+async fn check_device_capacity(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices")
+        .fetch_one(&mut **tx)
+        .await?;
+    if count >= MAX_DEVICES {
+        return Err(AppError::Conflict("设备容量已满".into()));
+    }
+    Ok(())
 }
 
 async fn check_peer_capacity(
@@ -445,9 +451,9 @@ async fn account_controllers(
 async fn sharing_host(
     tx: &mut Transaction<'_, Sqlite>,
     credential: &[u8; 32],
-) -> AppResult<(String, String)> {
-    let (device, role, owner): (String, String, Option<String>) = sqlx::query_as(
-        "SELECT d.device_id,d.role,a.account_id FROM devices d \
+) -> AppResult<(String, String, String)> {
+    let (device, canonical, role, owner): (String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT d.device_id,COALESCE(d.desktop_controller_id,d.device_id),d.role,a.account_id FROM devices d \
          LEFT JOIN account_devices a ON a.device_id=d.device_id AND a.installation_id=d.installation_id \
          WHERE d.credential_hash=? AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL",
     )
@@ -458,7 +464,7 @@ async fn sharing_host(
     let owner = owner
         .filter(|_| role == "controlled")
         .ok_or_else(|| AppError::Forbidden("只能管理本账号的被控设备共享".into()))?;
-    Ok((device, owner))
+    Ok((device, canonical, owner))
 }
 
 pub(crate) async fn host_grants(
@@ -466,7 +472,7 @@ pub(crate) async fn host_grants(
     credential: &[u8; 32],
 ) -> AppResult<Vec<String>> {
     let mut tx = pool.begin().await?;
-    let (host, _) = sharing_host(&mut tx, credential).await?;
+    let (host, _, _) = sharing_host(&mut tx, credential).await?;
     let users = sqlx::query_scalar(
         "SELECT a.username FROM account_device_grants g \
          JOIN accounts a ON a.account_id=g.recipient_id WHERE g.device_id=? ORDER BY a.username",
@@ -485,7 +491,7 @@ pub(crate) async fn set_host_grant(
     allowed: bool,
 ) -> AppResult<Vec<String>> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (host, owner) = sharing_host(&mut tx, credential).await?;
+    let (host, canonical, owner) = sharing_host(&mut tx, credential).await?;
     let recipient = grant_recipient(&mut tx, &owner, username).await?;
     let sql = if allowed {
         "INSERT INTO account_device_grants(device_id,recipient_id) VALUES(?,?) \
@@ -512,8 +518,10 @@ pub(crate) async fn set_host_grant(
     } else {
         "account.device.unshare"
     };
-    audit(&mut tx, action, &host, &owner, Some(&recipient)).await?;
+    audit(&mut tx, action, &canonical, &owner, Some(&recipient)).await?;
     tx.commit().await?;
     affected.push(host);
     Ok(affected)
 }
+mod desktop;
+pub(crate) use desktop::{issue_host_activation, redeem_host_activation};

@@ -99,6 +99,8 @@ mod desktop;
 pub(crate) mod display_modes;
 mod installer_handoff;
 mod installer_shell;
+#[cfg(feature = "gpui-host")]
+pub(crate) use installer_shell::launch_elevated;
 mod legacy_test_certificate;
 mod msi_registry;
 mod platform_version;
@@ -2105,12 +2107,6 @@ pub fn run_background(exe: &str, arg: &str) -> ResultType<bool> {
         );
         return Ok(ret as i32 > 32);
     }
-}
-
-#[cfg(feature = "gpui-host")]
-pub(crate) fn run_elevated_host_settings(exe: &str) -> ResultType<bool> {
-    let _com = installer_shell::initialize_shell_com()?;
-    run_uac(exe, "--host")
 }
 
 pub fn run_uac(exe: &str, arg: &str) -> ResultType<bool> {

@@ -65,6 +65,33 @@ pub(crate) fn active_session_count() -> usize {
         .count()
 }
 
+#[cfg(any(test, windows, target_os = "macos"))]
+fn reserve_idle_slots(
+    slots: &[tokio::sync::Semaphore],
+) -> ResultType<Vec<tokio::sync::SemaphorePermit<'_>>> {
+    slots
+        .iter()
+        .map(|slot| {
+            slot.try_acquire()
+                .context("请先断开远程会话，再修改虚拟显示器。")
+        })
+        .collect()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) async fn configure_outputs<T: Send + 'static>(
+    configure: impl FnOnce() -> ResultType<T> + Send + 'static,
+) -> ResultType<T> {
+    let idle = reserve_idle_slots(&STREAM_SLOTS)?;
+    stop().await;
+    tokio::task::spawn_blocking(move || {
+        // The caller can close while the system is applying the display change.
+        let _idle = idle;
+        configure()
+    })
+    .await?
+}
+
 pub(crate) async fn reserve_output(
     output: Option<String>,
 ) -> ResultType<(Arc<Host>, tokio::sync::SemaphorePermit<'static>)> {
@@ -406,6 +433,28 @@ fn sunshine_executable() -> ResultType<PathBuf> {
             "Embedded Sunshine executable is missing: {}",
             sunshine.display()
         )
+    }
+}
+
+#[cfg(test)]
+mod display_change_tests {
+    use super::*;
+
+    #[test]
+    fn display_changes_require_idle_stream_slots() {
+        let slots = [
+            tokio::sync::Semaphore::new(1),
+            tokio::sync::Semaphore::new(1),
+        ];
+        let active = slots[1].try_acquire().unwrap();
+        assert!(reserve_idle_slots(&slots).is_err());
+        assert!(slots[0].try_acquire().is_ok());
+
+        drop(active);
+        let idle = reserve_idle_slots(&slots).unwrap();
+        assert!(slots.iter().all(|slot| slot.try_acquire().is_err()));
+        drop(idle);
+        assert!(slots.iter().all(|slot| slot.try_acquire().is_ok()));
     }
 }
 

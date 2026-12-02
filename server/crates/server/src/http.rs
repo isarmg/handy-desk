@@ -185,6 +185,14 @@ pub fn router(
             post(accounts::enroll),
         )
         .route(
+            device_management_protocol::HOST_ACTIVATION_PATH,
+            post(accounts::issue_host_activation),
+        )
+        .route(
+            device_management_protocol::REDEEM_HOST_ACTIVATION_PATH,
+            post(accounts::redeem_host_activation),
+        )
+        .route(
             "/device-management/v4/sharing",
             get(accounts::device_grants),
         )

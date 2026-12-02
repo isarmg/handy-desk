@@ -284,9 +284,48 @@ async fn policy(app: &Router, token: &str) -> device_management_protocol::Access
     serde_json::from_value(payload).unwrap()
 }
 
+async fn issue_activation(
+    app: &Router,
+    controller: &str,
+    installation_id: uuid::Uuid,
+    credential: &str,
+) -> Value {
+    let (status, body) = request(
+        app,
+        Method::POST,
+        device_management_protocol::HOST_ACTIVATION_PATH,
+        Some(controller),
+        Some(serde_json::json!({"installation_id": installation_id,
+            "credential_sha256": hex::encode(db::token_hash(credential))})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+async fn redeem_activation(
+    app: &Router,
+    activation: &Value,
+    installation_id: uuid::Uuid,
+    credential: &str,
+) -> (StatusCode, Value) {
+    request(
+        app,
+        Method::POST,
+        device_management_protocol::REDEEM_HOST_ACTIVATION_PATH,
+        None,
+        Some(
+            serde_json::json!({"ticket":activation["ticket"], "installation_id":installation_id,
+            "credential":credential}),
+        ),
+    )
+    .await
+}
+
 #[tokio::test]
-async fn native_account_enrollment_preserves_device_identity_and_account_policy() {
+async fn native_account_enrollment_exposes_one_binding_with_separate_role_scopes() {
     use crate::db::accounts;
+    use device_management_protocol::{IDENTITY_PATH, UNBIND_PATH};
     use serde_json::json;
 
     let state = test_state().await;
@@ -298,44 +337,76 @@ async fn native_account_enrollment_preserves_device_identity_and_account_policy(
             .await
             .unwrap();
     }
-
-    let enrollment = |username: &str, password: &str, role: &str, token: &str| {
-        json!({
-            "username": username, "password": password, "role": role, "name": role,
-            "installation_id": uuid::Uuid::new_v4(), "credential": token
-        })
-    };
-    let enroll = |body| {
+    let enrollment = |username: &str, password: &str, role: &str, credential: &str| {
         request(
             &app,
             Method::POST,
             "/device-management/v4/account/enroll",
             None,
-            Some(body),
+            Some(
+                json!({"username":username,"password":password,"role":role,"name":role,
+                "installation_id":uuid::Uuid::new_v4(),"credential":credential}),
+            ),
         )
     };
+    let primary = db::random_token();
+    assert_eq!(
+        enrollment(
+            "alice@example.test",
+            "Incorrect-password!",
+            "controller",
+            &primary
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        enrollment("alice@example.test", password, "controlled", &primary)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, binding) =
+        enrollment("alice@example.test", password, "controller", &primary).await;
+    assert_eq!(status, StatusCode::OK);
     let host = db::random_token();
-    for (username, password) in [
-        ("alice@example.test", "Incorrect-password!"),
-        ("Alice@example.test", password),
-    ] {
+    let installation = uuid::Uuid::new_v4();
+    let activation = issue_activation(&app, &primary, installation, &host).await;
+    assert_eq!(activation["binding"], binding);
+    assert_eq!(
+        redeem_activation(&app, &activation, installation, &db::random_token())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        redeem_activation(&app, &activation, uuid::Uuid::new_v4(), &host)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    for _ in 0..2 {
         assert_eq!(
-            enroll(enrollment(username, password, "controlled", &host))
-                .await
-                .0,
-            StatusCode::UNAUTHORIZED
+            redeem_activation(&app, &activation, installation, &host).await,
+            (StatusCode::OK, binding.clone())
         );
     }
-    let host_enrollment = enrollment("alice@example.test", password, "controlled", &host);
-    let result = enroll(host_enrollment.clone()).await;
-    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
-    assert_eq!(enroll(host_enrollment).await, result);
+    for token in [&primary, &host] {
+        assert_eq!(
+            request(&app, Method::GET, IDENTITY_PATH, Some(token), None).await,
+            (StatusCode::OK, binding.clone())
+        );
+        assert!(policy(&app, token).await.peers.is_empty());
+    }
 
     let alice = db::random_token();
     let bob = db::random_token();
     for (username, token) in [("alice@example.test", &alice), ("bob@example.test", &bob)] {
-        let (status, body) = enroll(enrollment(username, password, "controller", token)).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            enrollment(username, password, "controller", token).await.0,
+            StatusCode::OK
+        );
     }
     let host_policy = policy(&app, &host).await;
     let own = policy(&app, &alice).await;
@@ -345,6 +416,180 @@ async fn native_account_enrollment_preserves_device_identity_and_account_policy(
     assert_eq!(host_policy.peers[0].binding, own.binding);
     assert_eq!(own.peers[0].session_key, host_policy.peers[0].session_key);
     assert!(policy(&app, &bob).await.peers.is_empty());
+    assert_eq!(db::list_devices(&state.pool).await.unwrap().len(), 3);
+
+    let recipient = "/device-management/v4/sharing/bob@example.test";
+    assert_eq!(
+        request(
+            &app,
+            Method::PUT,
+            recipient,
+            Some(&host),
+            Some(json!({"allowed":true}))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        policy(&app, &bob).await.peers[0].binding,
+        host_policy.binding
+    );
+    assert_eq!(
+        request(&app, Method::POST, UNBIND_PATH, Some(&host), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        redeem_activation(&app, &activation, installation, &host)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&app, Method::GET, IDENTITY_PATH, Some(&primary), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    let successor = db::random_token();
+    let reattach = issue_activation(&app, &primary, installation, &successor).await;
+    assert_eq!(
+        redeem_activation(&app, &reattach, installation, &successor).await,
+        (StatusCode::OK, binding)
+    );
+    assert_eq!(
+        policy(&app, &bob).await.peers[0].binding,
+        host_policy.binding
+    );
+    assert_eq!(
+        request(&app, Method::POST, UNBIND_PATH, Some(&primary), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    for token in [&primary, &successor] {
+        assert_eq!(
+            request(&app, Method::GET, IDENTITY_PATH, Some(token), None)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        redeem_activation(&app, &reattach, installation, &successor)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(policy(&app, &bob).await.peers.is_empty());
+}
+
+#[tokio::test]
+async fn desktop_role_scopes_can_connect_concurrently_with_the_same_binding() {
+    use crate::db::accounts;
+    use device_management_protocol::{
+        Backend, Binding, CONNECT_PATH, Capabilities, ClientOs, ExecutionMode, InstanceRole,
+        PROTOCOL,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let password = xcss::admin_auth::hash_password("fixture-password-2026").unwrap();
+    let user = accounts::create_user(
+        &state.pool,
+        "desktop@example.test".into(),
+        &password,
+        "fixture",
+    )
+    .await
+    .unwrap();
+    let token = db::random_token();
+    let binding = accounts::enroll(
+        &state.pool,
+        &state.secrets,
+        &user.account_id.to_string(),
+        accounts::Enrollment {
+            installation_id: uuid::Uuid::new_v4(),
+            name: "Desktop",
+            role: InstanceRole::Controller,
+            credential: &token,
+        },
+    )
+    .await
+    .unwrap();
+    let host_token = db::random_token();
+    let host_installation = uuid::Uuid::new_v4();
+    let activation = issue_activation(&app, &token, host_installation, &host_token).await;
+    let host = redeem_activation(&app, &activation, host_installation, &host_token).await;
+    assert_eq!(host.0, StatusCode::OK);
+    assert_eq!(serde_json::from_value::<Binding>(host.1).unwrap(), binding);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}{}", listener.local_addr().unwrap(), CONNECT_PATH);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut sockets = Vec::new();
+    for (token, role) in [
+        (&token, InstanceRole::Controller),
+        (&host_token, InstanceRole::Controlled),
+    ] {
+        let mut request = url.as_str().into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            WEBSOCKET_SUBPROTOCOL.parse().unwrap(),
+        );
+        let (mut socket, _) = connect_async(request).await.unwrap();
+        let hello = ClientMessage::Hello {
+            binding: binding.clone(),
+            capabilities: Capabilities {
+                protocol: PROTOCOL.into(),
+                client_version: "fixture".into(),
+                os: ClientOs::LinuxX86_64,
+                backend: Backend::Rustdesk,
+                role,
+                execution_mode: ExecutionMode::Embedded,
+                diagnostics: true,
+            },
+            active_operation: None,
+        };
+        socket
+            .send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+            .await
+            .unwrap();
+        let frame = timeout(Duration::from_secs(3), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let response =
+            device_management_protocol::decode_manager_message(frame.to_text().unwrap().as_bytes())
+                .unwrap();
+        let ManagerMessage::AccessPolicy { policy } = response else {
+            panic!("expected authenticated policy");
+        };
+        assert_eq!(policy.binding, binding);
+        assert_eq!(policy.role, role);
+        assert!(policy.peers.is_empty());
+        sockets.push(socket);
+    }
+
+    let session_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT session_id) FROM devices WHERE device_id=? OR desktop_controller_id=?",
+    ).bind(binding.device_id.to_string()).bind(binding.device_id.to_string())
+        .fetch_one(&state.pool).await.unwrap();
+    assert_eq!(session_count, 2);
+    drop(sockets);
+    server.abort();
 }
 
 async fn test_device_administrator(
@@ -1955,7 +2200,7 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
         .unwrap()
         .account_id
         .to_string();
-    let controller = {
+    let host = {
         let token = db::random_token();
         let binding = accounts::enroll(
             &state.pool,
@@ -1963,8 +2208,8 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
             &account_id,
             accounts::Enrollment {
                 installation_id: uuid::Uuid::new_v4(),
-                name: "Account controller",
-                role: InstanceRole::Controller,
+                name: "Account host",
+                role: InstanceRole::Controlled,
                 credential: &token,
             },
         )
@@ -1975,8 +2220,8 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
     let installation_id = uuid::Uuid::new_v4();
     let enrollment = |credential: &str| {
         let payload = serde_json::json!({
-            "username": username, "password": password, "role": "controlled",
-            "name": "Account host", "installation_id": installation_id, "credential": credential,
+            "username": username, "password": password, "role": "controller",
+            "name": "Account controller", "installation_id": installation_id, "credential": credential,
         });
         request(
             &app,
@@ -1988,8 +2233,8 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
     };
     let old = db::random_token();
     assert_eq!(enrollment(&old).await.0, StatusCode::OK);
-    let wake = state.operations.wake_for_device(&controller);
-    let _guard = state.compact_wakes.register(&controller, &wake);
+    let wake = state.operations.wake_for_device(&host);
+    let _guard = state.compact_wakes.register(&host, &wake);
     assert_eq!(enrollment(&old).await.0, StatusCode::OK);
     assert!(wake.notified().now_or_never().is_none());
 
@@ -2329,7 +2574,7 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
     let (status, binding) = request(
         &app, Method::POST, "/device-management/v4/account/enroll", None,
         Some(json!({"username":credentials["username"],"password":credentials["password"],
-            "role":"controlled","name":"host","installation_id":uuid::Uuid::new_v4(),"credential":token})),
+            "role":"controller","name":"controller","installation_id":uuid::Uuid::new_v4(),"credential":token})),
     ).await;
     assert_eq!(status, StatusCode::OK, "{binding}");
     let device_id = binding["device_id"].as_str().unwrap();
@@ -2424,12 +2669,19 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
             None,
             Some(
                 json!({"username":username, "password":password, "name":"Fixture host",
-            "role":"controlled", "installation_id":installation, "credential":token}),
+            "role":"controller", "installation_id":installation, "credential":token}),
             ),
         )
     };
     let binding = enroll(old_password).await;
     assert_eq!(binding.0, StatusCode::OK);
+    let host = db::random_token();
+    let host_installation = uuid::Uuid::new_v4();
+    let activation = issue_activation(&app, &token, host_installation, &host).await;
+    assert_eq!(
+        redeem_activation(&app, &activation, host_installation, &host).await,
+        binding
+    );
     let sharing_path = "/device-management/v4/sharing";
     let grant_path = format!("{sharing_path}/{recipient}");
     assert_eq!(
@@ -2437,7 +2689,7 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
             &app,
             Method::PUT,
             &grant_path,
-            Some(&token),
+            Some(&host),
             Some(json!({"allowed":true}))
         )
         .await
@@ -2541,7 +2793,7 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
         accounts::Enrollment {
             installation_id: installation,
             name: "Fixture host",
-            role: device_management_protocol::InstanceRole::Controlled,
+            role: device_management_protocol::InstanceRole::Controller,
             credential: &db::random_token(),
         },
         false,
@@ -2560,7 +2812,7 @@ async fn administrator_password_reset_updates_native_login_and_preserves_devices
         binding
     );
     assert_eq!(
-        request(&app, Method::GET, sharing_path, Some(&token), None).await,
+        request(&app, Method::GET, sharing_path, Some(&host), None).await,
         (StatusCode::OK, json!({"users":[recipient]}))
     );
 

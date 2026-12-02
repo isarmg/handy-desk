@@ -19,6 +19,8 @@ use std::{
 };
 use sunshine_host::stream_control::{PreparedStream, VideoMode};
 
+const MAX_H264_DIMENSION: u32 = 4096;
+
 enum Backend {
     OneKvm(ManagedConnection),
     Sunshine {
@@ -34,21 +36,36 @@ enum Backend {
 pub enum StreamProfile {
     #[default]
     Standard,
+    StandardDisplay {
+        width: u32,
+        height: u32,
+    },
     LowBandwidth,
 }
 
 impl StreamProfile {
     fn target_fps(self) -> TargetFps {
         match self {
-            Self::Standard => TargetFps::FPS_60,
+            Self::Standard | Self::StandardDisplay { .. } => TargetFps::FPS_60,
             Self::LowBandwidth => TargetFps::FPS_30,
         }
     }
 
-    pub(super) fn video_mode(self) -> VideoMode {
+    fn video_mode(self) -> VideoMode {
+        let (width, height) = match self {
+            Self::StandardDisplay { width, height } if width >= 2 && height >= 2 => {
+                let limit = u64::from(MAX_H264_DIMENSION.max(width).max(height));
+                let fit = |side| {
+                    let pixels = u64::from(side) * u64::from(MAX_H264_DIMENSION) / limit;
+                    (pixels as u16 & !1).max(2)
+                };
+                (fit(width), fit(height))
+            }
+            _ => (1280, 720),
+        };
         VideoMode {
-            width: NonZeroU16::new(1280).expect("invariant: preset width is positive"),
-            height: NonZeroU16::new(720).expect("invariant: preset height is positive"),
+            width: NonZeroU16::new(width).expect("invariant: stream width is positive"),
+            height: NonZeroU16::new(height).expect("invariant: stream height is positive"),
             fps: NonZeroU16::new(self.target_fps().value() as u16)
                 .expect("invariant: preset FPS is positive"),
         }
@@ -56,7 +73,7 @@ impl StreamProfile {
 
     pub(super) fn bitrate_kbps(self) -> NonZeroU32 {
         NonZeroU32::new(match self {
-            Self::Standard => 6_000,
+            Self::Standard | Self::StandardDisplay { .. } => 6_000,
             Self::LowBandwidth => 2_500,
         })
         .expect("invariant: preset bitrate is positive")
@@ -342,6 +359,19 @@ mod tests {
                 (1280, 720, expected_fps)
             );
             assert_eq!(profile.bitrate_kbps().get(), expected_bitrate);
+        }
+    }
+
+    #[test]
+    fn sunshine_standard_uses_the_display_extent_within_the_h264_limit() {
+        for (width, height, expected) in [
+            (2560, 1440, (2560, 1440)),
+            (1081, 1921, (1080, 1920)),
+            (5120, 2880, (4096, 2304)),
+        ] {
+            let mode = StreamProfile::StandardDisplay { width, height }.video_mode();
+            assert_eq!((mode.width.get(), mode.height.get()), expected);
+            assert_eq!(mode.fps.get(), 60);
         }
     }
 

@@ -2,7 +2,7 @@ use super::{ManagementPanel, Reply};
 use crate::{dashboard as ui, text_field::TextField, theme::Palette};
 use device_management::protocol::Binding;
 use gpui::{AppContext, Context, Entity, div, prelude::*, rgb};
-use librustdesk::gpui_management::{self, SharingRequest};
+use librustdesk::gpui_management::SharingRequest;
 use native_management::account::valid_email;
 
 pub(super) struct SharingEditor {
@@ -28,7 +28,7 @@ impl SharingEditor {
 impl ManagementPanel {
     pub(super) fn sync_sharing(&mut self) -> bool {
         let binding = self.status.as_ref().and_then(|status| {
-            if self.host && status.account.is_some() {
+            if self.host.is_some() && status.account.is_some() {
                 status.binding.clone()
             } else {
                 None
@@ -46,7 +46,8 @@ impl ManagementPanel {
     }
 
     fn request_sharing(&mut self, request: SharingRequest) {
-        let Some(binding) = self.sharing.binding.clone() else {
+        let (Some(binding), Some(host)) = (self.sharing.binding.clone(), self.host_management())
+        else {
             return;
         };
         if !self.can_act() || self.sharing.pending {
@@ -57,7 +58,8 @@ impl ManagementPanel {
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.runtime.spawn(async move {
-            let result = gpui_management::sharing(request)
+            let result = host
+                .sharing(request)
                 .await
                 .map_err(|error| error.to_string());
             let _ = sender.send(Reply::Sharing(binding, result));

@@ -1,7 +1,8 @@
 use crate::{account::valid_email, identity::ApplicationIdentity};
 use device_management::{
     protocol::{
-        self, Binding, EnrollmentRequest, PairingRequest, PairingResponse,
+        self, Binding, EnrollmentRequest, HostActivation, HostActivationRequest, PairingRequest,
+        PairingResponse, RedeemHostActivationRequest,
         compact_access::{COMPACT_WEBSOCKET_SUBPROTOCOL, MANAGEMENT_SUBPROTOCOL_HEADER},
     },
     transport::is_local_manager_host,
@@ -192,7 +193,7 @@ struct Sharing {
     users: Vec<String>,
 }
 
-fn new_credential() -> Result<Zeroizing<String>> {
+pub(crate) fn new_credential() -> Result<Zeroizing<String>> {
     let mut random = Zeroizing::new([0u8; 32]);
     SysRng
         .try_fill_bytes(random.as_mut())
@@ -223,6 +224,45 @@ impl EnrollmentClient {
         }
         self.pairing(code).await?;
         Ok(())
+    }
+
+    pub(crate) async fn issue_host_activation(
+        &self,
+        saved: &SavedBinding,
+        request: &HostActivationRequest,
+    ) -> Result<HostActivation> {
+        let response = self
+            .http
+            .post(self.server.endpoint(protocol::HOST_ACTIVATION_PATH))
+            .header(AUTHORIZATION, self.authorization(saved)?)
+            .json(request)
+            .send()
+            .await
+            .map_err(|_| EnrollmentError::Unavailable)?;
+        let activation: HostActivation = decode(response).await?;
+        verify_binding(saved.binding(), &activation.binding)?;
+        Ok(activation)
+    }
+
+    pub(crate) async fn redeem_host_activation(
+        &self,
+        saved: &SavedBinding,
+        installation_id: Uuid,
+        ticket: String,
+    ) -> Result<()> {
+        let response = self
+            .http
+            .post(self.server.endpoint(protocol::REDEEM_HOST_ACTIVATION_PATH))
+            .json(&RedeemHostActivationRequest {
+                installation_id,
+                ticket,
+                credential: saved.credential().to_owned(),
+            })
+            .send()
+            .await
+            .map_err(|_| EnrollmentError::Unavailable)?;
+        let binding: Binding = decode(response).await?;
+        verify_binding(saved.binding(), &binding)
     }
 
     pub(crate) async fn sign_in(

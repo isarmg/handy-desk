@@ -1,5 +1,7 @@
 mod bitrate_controls;
+mod host_settings;
 mod media_controls;
+mod remote_virtual_display;
 mod resolution_controls;
 mod session_window;
 mod sharing;
@@ -16,13 +18,13 @@ use crate::{
 };
 use device_management::protocol::InstanceRole;
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, EntityInputHandler, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions, Window,
-    WindowBounds, WindowControlArea, WindowOptions, div, point, prelude::*, px, rgb, size,
+    App, AppContext, Bounds, Context, Entity, EventEmitter, Focusable, IntoElement, KeyDownEvent,
+    MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
+    WindowControlArea, WindowOptions, div, point, prelude::*, px, rgb, size,
 };
 use librustdesk::{
     gpui_host,
-    gpui_management::{self, Command, Status},
+    gpui_management::{self, Command, HostManagement, Status},
     gpui_session,
 };
 use native_management::{
@@ -31,6 +33,7 @@ use native_management::{
 };
 use std::{
     collections::HashSet,
+    future::Future,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
@@ -44,6 +47,7 @@ enum ConnectionRequest {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ManagementAction {
     SignIn,
+    EnableHost,
     Resume,
     Unbind,
     SetAddresses,
@@ -51,11 +55,16 @@ enum ManagementAction {
 
 impl ManagementAction {
     fn replaces_address_draft(self) -> bool {
-        matches!(self, Self::SignIn | Self::Unbind | Self::SetAddresses)
+        matches!(self, Self::EnableHost | Self::SetAddresses)
     }
 }
 
 enum Reply {
+    HostOpened(Result<HostManagement, String>),
+    ListenPort {
+        saved: bool,
+        result: Result<u16, String>,
+    },
     ViewerClosed(session_window::ViewerKey, Result<(), String>),
     Outputs {
         device_id: String,
@@ -66,10 +75,17 @@ enum Reply {
     Status(u64, Result<Status, String>),
     Action(ManagementAction, Result<Status, String>),
     VirtualDisplay(Result<virtual_display_controls::form::State, String>),
+    RemoteVirtualDisplay(Result<virtual_display_controls::form::State, String>),
     Sharing(
         device_management::protocol::Binding,
         Result<Vec<String>, String>,
     ),
+}
+
+#[derive(Clone)]
+enum ManagementConnection {
+    Controller,
+    Host(HostManagement),
 }
 
 struct ManagementPanel {
@@ -81,12 +97,10 @@ struct ManagementPanel {
     username: Entity<TextField>,
     password: Entity<TextField>,
     device_name: Entity<TextField>,
-    addresses: Entity<TextField>,
     direct_address: Entity<TextField>,
-    host: bool,
-    host_settings_pending: bool,
+    host: Option<host_settings::HostSettings>,
+    management_connection: Option<ManagementConnection>,
     viewer: bool,
-    initialized: bool,
     status: Option<Status>,
     status_pending: bool,
     manual_refresh_pending: bool,
@@ -109,41 +123,50 @@ struct ManagementPanel {
     resolution: resolution_controls::ResolutionEditor,
     local_virtual_display: Option<virtual_display_controls::form::State>,
     local_virtual_pending: bool,
+    remote_virtual_display: Option<remote_virtual_display::Editor>,
     sharing: sharing::SharingEditor,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<gpui::Task<()>>,
 }
 
+#[derive(Clone, Copy)]
+enum ManagementPage {
+    Controller,
+    Host,
+}
+
+impl EventEmitter<ManagementPage> for ManagementPanel {}
+
 impl ManagementPanel {
-    #[cfg(all(windows, feature = "native-host"))]
-    fn launch_host_settings(&mut self, cx: &mut Context<Self>) {
-        if self.host_settings_pending {
-            return;
-        }
-        self.host_settings_pending = true;
-        self.notice.clear();
-        // UAC can dispatch native messages while it waits for approval.
-        cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async { gpui_host::open_host_settings() })
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                view.host_settings_pending = false;
-                if let Err(error) = result {
-                    view.notice = format!("无法打开被控设置：{error}");
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+    fn open_host_management(&mut self) {
+        self.management_connection = None;
+        self.status_pending = true;
+        self.manual_refresh_pending = true;
+        self.status_error = None;
+        let sender = self.sender.clone();
+        let wake = self.wake.clone();
+        self.runtime.spawn(async move {
+            let result = gpui_management::open_host_management().await;
+            let _ = sender.send(Reply::HostOpened(result.map_err(|error| error.to_string())));
+            wake.notify_one();
+        });
     }
 
     fn refresh(&mut self, manual: bool) {
-        if !self.initialized || self.action_pending {
+        if self.action_pending {
             return;
         }
+        if self.host.is_some()
+            && manual
+            && !self.status_pending
+            && self.host_management().is_none_or(|host| host.is_closed())
+        {
+            self.open_host_management();
+            return;
+        }
+        let Some(connection) = self.management_connection.clone() else {
+            return;
+        };
         self.manual_refresh_pending |= manual;
         if self.status_pending {
             return;
@@ -153,45 +176,82 @@ impl ManagementPanel {
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.runtime.spawn(async move {
-            let result = gpui_management::status()
-                .await
-                .map_err(|error| error.to_string());
-            let _ = sender.send(Reply::Status(revision, result));
+            let result = match connection {
+                ManagementConnection::Host(host) => host.status().await,
+                ManagementConnection::Controller => gpui_management::status().await,
+            };
+            let _ = sender.send(Reply::Status(
+                revision,
+                result.map_err(|error| error.to_string()),
+            ));
             wake.notify_one();
         });
     }
 
+    fn initialized(&self) -> bool {
+        self.management_connection.is_some()
+    }
+
+    fn host_management(&self) -> Option<HostManagement> {
+        match &self.management_connection {
+            Some(ManagementConnection::Host(host)) => Some(host.clone()),
+            _ => None,
+        }
+    }
+
     fn can_act(&self) -> bool {
-        management_actions_enabled(self.initialized, self.action_pending)
+        management_actions_enabled(self.initialized(), self.action_pending)
     }
 
     fn action(&mut self, request: Command) {
-        if !self.can_act() {
+        let Some(connection) = self.management_connection.clone() else {
+            return;
+        };
+        let action = match &request {
+            Command::SignIn { .. } => ManagementAction::SignIn,
+            Command::Resume => ManagementAction::Resume,
+            Command::Unbind => ManagementAction::Unbind,
+            Command::SetAddresses { .. } => ManagementAction::SetAddresses,
+        };
+        self.run_management_action(action, async move {
+            match connection {
+                ManagementConnection::Host(host) => host.execute(request).await,
+                ManagementConnection::Controller => gpui_management::execute(request).await,
+            }
+            .map_err(|error| error.to_string())
+        });
+    }
+
+    fn run_management_action(
+        &mut self,
+        action: ManagementAction,
+        request: impl Future<Output = Result<Status, String>> + Send + 'static,
+    ) {
+        if self.action_pending {
             return;
         }
         self.action_pending = true;
         self.action_revision = self.action_revision.wrapping_add(1);
-        let (action, notice) = match &request {
-            Command::SignIn { .. } => (ManagementAction::SignIn, "正在登录…"),
-            Command::Resume => (ManagementAction::Resume, "正在重新连接服务端…"),
-            Command::Unbind => (ManagementAction::Unbind, "正在退出登录…"),
-            Command::SetAddresses { .. } => (ManagementAction::SetAddresses, "正在保存访问地址…"),
-        };
         self.confirm_unbind = false;
-        self.notice = notice.into();
+        self.notice = match action {
+            ManagementAction::SignIn => "正在登录…",
+            ManagementAction::EnableHost => "正在启用被控…",
+            ManagementAction::Resume => "正在重新连接服务端…",
+            ManagementAction::Unbind if self.host.is_some() => "正在停用被控…",
+            ManagementAction::Unbind => "正在退出登录…",
+            ManagementAction::SetAddresses => "正在保存访问地址…",
+        }
+        .into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.runtime.spawn(async move {
-            let result = gpui_management::execute(request)
-                .await
-                .map_err(|error| error.to_string());
-            let _ = sender.send(Reply::Action(action, result));
+            let _ = sender.send(Reply::Action(action, request.await));
             wake.notify_one();
         });
     }
 
     fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_act() || self.status.is_none() {
+        if self.host.is_some() || !self.can_act() || self.status.is_none() {
             return;
         }
         let server = self.server.read(cx).value().trim().to_owned();
@@ -214,18 +274,6 @@ impl ManagementPanel {
             cx.notify();
             return;
         }
-        let addresses = if self.host {
-            match crate::host_address::parse(self.addresses.read(cx).value()) {
-                Ok(addresses) => addresses,
-                Err(error) => {
-                    self.notice = error;
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            Vec::new()
-        };
         self.password
             .update(cx, |field, cx| field.clear(window, cx));
         self.action(Command::SignIn {
@@ -233,19 +281,8 @@ impl ManagementPanel {
             username,
             password,
             name,
-            addresses,
+            addresses: Vec::new(),
         });
-        cx.notify();
-    }
-
-    fn save_address(&mut self, cx: &mut Context<Self>) {
-        if !self.host || !self.can_act() {
-            return;
-        }
-        match crate::host_address::parse(self.addresses.read(cx).value()) {
-            Ok(addresses) => self.action(Command::SetAddresses { addresses }),
-            Err(error) => self.notice = error,
-        }
         cx.notify();
     }
 
@@ -256,7 +293,7 @@ impl ManagementPanel {
     }
 
     fn connectable_status(&self) -> Option<&Status> {
-        if self.host || self.viewer || self.action_pending {
+        if self.host.is_some() || self.viewer || self.action_pending {
             return None;
         }
         self.current_peer_status()
@@ -271,6 +308,7 @@ impl ManagementPanel {
     ) -> bool {
         if self.connectable_status().is_none()
             || self.output_query.as_deref() == Some(device_id.as_str())
+            || self.remote_virtual_display_pending(&device_id)
         {
             return false;
         }
@@ -350,10 +388,23 @@ impl ManagementPanel {
         }
         let configured = (!self.enrollment_failed || !self.show_login)
             && self.status.as_ref().is_some_and(|status| status.configured);
+        let focused = |field: &Entity<TextField>| {
+            let field = field.read(cx);
+            field.focus_handle(cx).is_focused(window) && !field.is_composing()
+        };
+        if let Some(host) = &self.host {
+            if focused(&host.port) {
+                self.save_host_port(cx);
+            } else if focused(&host.addresses) {
+                self.apply_host_addresses(cx);
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            return;
+        }
         let mut fields = Vec::new();
-        if self.host {
-            fields.push(&self.addresses);
-        } else if configured {
+        if configured {
             fields.push(&self.direct_address);
         }
         if !configured && self.show_login {
@@ -364,15 +415,10 @@ impl ManagementPanel {
                 &self.device_name,
             ]);
         }
-        if !fields.into_iter().any(|field| {
-            let field = field.read(cx);
-            field.focus_handle(cx).is_focused(window) && !field.is_composing()
-        }) {
+        if !fields.into_iter().any(focused) {
             return;
         }
-        if configured && self.host {
-            self.save_address(cx);
-        } else if configured {
+        if configured {
             self.connect_direct(None, ConnectionRequest::DefaultOutput, window, cx);
         } else if self.show_login {
             self.sign_in(window, cx);
@@ -380,31 +426,29 @@ impl ManagementPanel {
         cx.stop_propagation();
     }
 
-    fn populate_address_fields(
-        &self,
-        status: &Status,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.host {
-            return;
-        }
-        let value = status
-            .addresses
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.addresses.update(cx, |field, cx| {
-            let range = 0..field.value().encode_utf16().count();
-            field.replace_text_in_range(Some(range), &value, window, cx);
-        });
-    }
-
     fn consume_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         while let Ok(reply) = self.receiver.try_recv() {
             match reply {
+                Reply::HostOpened(result) => {
+                    self.status_pending = false;
+                    self.manual_refresh_pending = false;
+                    match result {
+                        Ok(host) => {
+                            self.management_connection = Some(ManagementConnection::Host(host));
+                            self.refresh(true);
+                            self.request_host_port(None);
+                        }
+                        Err(error) => {
+                            self.status_error = Some(format!("无法打开被控设置：{error}"));
+                        }
+                    }
+                    changed = true;
+                }
+                Reply::ListenPort { saved, result } => {
+                    self.finish_host_port(saved, result, window, cx);
+                    changed = true;
+                }
                 Reply::ViewerClosed(key, result) => {
                     self.viewers.remove(&key);
                     if let Err(error) = result {
@@ -441,6 +485,10 @@ impl ManagementPanel {
                         Err(error) => self.notice = error,
                     }
                 }
+                Reply::RemoteVirtualDisplay(result) => {
+                    self.finish_remote_virtual_display(result);
+                    changed = true;
+                }
                 Reply::Status(revision, result) => {
                     self.status_pending = false;
                     let manual = self.manual_refresh_pending;
@@ -458,10 +506,14 @@ impl ManagementPanel {
                                 self.enrollment_failed = false;
                             }
                             if self.status.is_none()
-                                && self.addresses.read(cx).value().is_empty()
-                                && !self.addresses.read(cx).focus_handle(cx).is_focused(window)
+                                && let Some(host) = &self.host
                             {
-                                self.populate_address_fields(&status, window, cx);
+                                let field = host.addresses.read(cx);
+                                if field.value().is_empty()
+                                    && !field.focus_handle(cx).is_focused(window)
+                                {
+                                    host.populate_addresses(&status, window, cx);
+                                }
                             }
                             changed |= self.status.as_ref() != Some(&status)
                                 || self.status_error.is_some();
@@ -489,16 +541,19 @@ impl ManagementPanel {
                             if enrollment || !status.configured || status.binding.is_some() {
                                 self.enrollment_failed = false;
                             }
-                            if action.replaces_address_draft() {
-                                self.populate_address_fields(&status, window, cx);
+                            if action.replaces_address_draft()
+                                && let Some(host) = &self.host
+                            {
+                                host.populate_addresses(&status, window, cx);
                             }
                             if enrollment {
                                 self.show_login = false;
                             }
-                            self.notice = if status.configured {
-                                "设置已更新。"
-                            } else {
-                                "已退出登录。"
+                            self.notice = match action {
+                                ManagementAction::EnableHost => "已启用被控。",
+                                ManagementAction::Unbind if self.host.is_some() => "已停用被控。",
+                                ManagementAction::Unbind => "已退出登录。",
+                                _ => "设置已更新。",
                             }
                             .into();
                             self.show_login = binding_panel_open(
@@ -562,13 +617,23 @@ impl ManagementPanel {
         let configured = self.status.as_ref().is_some_and(|status| status.configured);
         let idle = self.can_act();
         let online = self.current_peer_status().is_some();
-        let status_text = if self.status_error.is_some() {
+        let opening_host = self.host.is_some() && !self.initialized() && self.status_pending;
+        let status_text = if opening_host {
+            "正在打开被控设置"
+        } else if self.status_error.is_some() {
             "状态待同步"
+        } else if self.host.is_some()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| !status.configured)
+        {
+            "被控未启用"
         } else {
             self.status
                 .as_ref()
                 .map(|status| management_status(status.configured, &status.phase))
-                .unwrap_or(if self.initialized {
+                .unwrap_or(if self.initialized() {
                     "正在读取状态"
                 } else {
                     "本机服务不可用"
@@ -611,35 +676,25 @@ impl ManagementPanel {
                     .whitespace_nowrap()
                     .occlude()
                     .gap_2()
-                    .when(cfg!(feature = "native-host") && !self.host, |actions| {
-                        actions.child(
-                            header_button(
-                                "host-settings",
-                                if self.host_settings_pending {
-                                    "正在打开…"
-                                } else {
-                                    "被控设置"
-                                },
-                                false,
-                                !self.host_settings_pending,
+                    .when(cfg!(feature = "native-host"), |actions| {
+                        let (id, label, page) = if self.host.is_some() {
+                            (
+                                "controller-settings",
+                                "返回控制端",
+                                ManagementPage::Controller,
                             )
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                #[cfg(all(windows, feature = "native-host"))]
-                                view.launch_host_settings(cx);
-                                #[cfg(all(not(windows), feature = "native-host"))]
-                                if let Err(error) = gpui_host::open_host_settings() {
-                                    view.notice = format!("无法打开被控设置：{error}");
-                                    cx.notify();
-                                }
-                                #[cfg(not(feature = "native-host"))]
-                                let _ = (view, cx);
-                            })),
+                        } else {
+                            ("host-settings", "被控设置", ManagementPage::Host)
+                        };
+                        actions.child(
+                            header_button(id, label, false, true)
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(page))),
                         )
                     })
                     .when_some(
                         self.status
                             .as_ref()
-                            .filter(|_| !self.host)
+                            .filter(|_| self.host.is_none())
                             .and_then(|status| status.server.clone()),
                         |actions, server| {
                             actions.child(
@@ -670,7 +725,7 @@ impl ManagementPanel {
                                 .children(
                                     [
                                         (
-                                            if self.host {
+                                            if self.host.is_some() {
                                                 "授权控制端"
                                             } else {
                                                 "授权设备"
@@ -712,40 +767,48 @@ impl ManagementPanel {
                         .py_0()
                         .bg(gpui::rgba(0)),
                     )
-                    .child(
-                        header_button(
-                            "login-menu",
-                            if configured && !self.enrollment_failed {
-                                if self.show_login {
-                                    "收起账号信息"
+                    .when(self.host.is_none() || configured, |row| {
+                        row.child(
+                            header_button(
+                                "login-menu",
+                                if configured && !self.enrollment_failed {
+                                    if self.show_login {
+                                        "收起账号信息"
+                                    } else {
+                                        "账号信息"
+                                    }
+                                } else if self.show_login {
+                                    "收起登录"
                                 } else {
-                                    "账号信息"
+                                    "登录"
+                                },
+                                true,
+                                self.initialized(),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if view.initialized() {
+                                    view.show_login = !view.show_login;
+                                    cx.notify();
                                 }
-                            } else if self.show_login {
-                                "收起登录"
-                            } else {
-                                "登录"
-                            },
-                            true,
-                            self.initialized,
+                            })),
                         )
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            if view.initialized {
-                                view.show_login = !view.show_login;
-                                cx.notify();
-                            }
-                        })),
-                    )
+                    })
                     .child(
                         header_button(
                             "refresh",
-                            if self.manual_refresh_pending {
+                            if opening_host {
+                                "正在打开…"
+                            } else if self.manual_refresh_pending {
                                 "刷新中…"
+                            } else if self.host.is_some() && !self.initialized() {
+                                "重试"
                             } else {
                                 "刷新"
                             },
                             false,
-                            idle && !self.manual_refresh_pending,
+                            (idle || self.host.is_some())
+                                && !self.manual_refresh_pending
+                                && !self.action_pending,
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.refresh(true);
@@ -755,10 +818,11 @@ impl ManagementPanel {
                     .when(
                         configured
                             && self.status.as_ref().is_some_and(|status| {
-                                !matches!(
-                                    status.phase.as_str(),
-                                    "online" | "connecting" | ACCOUNT_EMAIL_REQUIRED
-                                )
+                                (self.host.is_none() || !host_settings::needs_activation(status))
+                                    && !matches!(
+                                        status.phase.as_str(),
+                                        "online" | "connecting" | ACCOUNT_EMAIL_REQUIRED
+                                    )
                             }),
                         |row| {
                             row.child(header_button("resume", "重新连接", true, idle).on_click(
@@ -773,10 +837,11 @@ impl ManagementPanel {
                         row.child(
                             header_button(
                                 "unbind",
-                                if self.confirm_unbind {
-                                    "确认退出并断开"
-                                } else {
-                                    "退出登录"
+                                match (self.host.is_some(), self.confirm_unbind) {
+                                    (true, true) => "确认停用被控",
+                                    (true, false) => "停用被控",
+                                    (false, true) => "确认退出并断开",
+                                    (false, false) => "退出登录",
                                 },
                                 false,
                                 idle,
@@ -796,7 +861,7 @@ impl ManagementPanel {
                         )
                     })
                     .when(
-                        self.host && gpui_management::local_virtual_display_supported(),
+                        self.host.is_some() && gpui_management::local_virtual_display_supported(),
                         |row| row.child(self.render_virtual_display_dropdown(window, cx)),
                     )
                     .when(self.confirm_unbind, |row| {
@@ -815,16 +880,8 @@ impl ManagementPanel {
     fn render_binding(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
         ui::card(palette)
             .child(ui::heading(
-                if self.host {
-                    "登录被控端"
-                } else {
-                    "登录控制端"
-                },
-                if self.host {
-                    "使用访问此设备的账号登录，或在共享设置中授权其他账号。"
-                } else {
-                    "登录后可访问同账号及已共享的被控设备。"
-                },
+                "登录控制端",
+                "登录后可访问同账号及已共享的被控设备。",
                 palette,
             ))
             .child(
@@ -874,43 +931,6 @@ impl ManagementPanel {
                     )
                     .on_click(cx.listener(|view, _, window, cx| view.sign_in(window, cx))),
                 ),
-            )
-    }
-
-    fn render_addresses(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let configured = self.status.as_ref().is_some_and(|status| status.configured);
-        ui::card(palette)
-            .p_3()
-            .w_full()
-            .child(ui::heading(
-                "被控地址",
-                "使用逗号分隔地址，控制端按顺序尝试。留空自动上报。",
-                palette,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(self.addresses.clone()))
-                    .when(configured, |row| {
-                        row.child(
-                            ui::button(
-                                "save-address",
-                                if self.action_pending {
-                                    "正在保存…"
-                                } else {
-                                    "保存地址"
-                                },
-                                false,
-                                self.can_act(),
-                                palette,
-                            )
-                            .flex_shrink_0()
-                            .px_3()
-                            .on_click(cx.listener(|view, _, _, cx| view.save_address(cx))),
-                        )
-                    }),
             )
     }
 
@@ -966,7 +986,7 @@ impl Render for ManagementPanel {
             .and_then(|status| status.role)
             .map(|role| {
                 matches!(
-                    (role, self.host),
+                    (role, self.host.is_some()),
                     (InstanceRole::Controlled, true) | (InstanceRole::Controller, false)
                 )
             });
@@ -975,7 +995,7 @@ impl Render for ManagementPanel {
         let content_width = (panel_width - 32.).max(1.);
         let can_connect = self.connectable_status().is_some();
         let manual_address = !self.direct_address.read(cx).value().trim().is_empty();
-        div()
+        let mut panel = div()
             .id("management-panel")
             .size_full()
             .overflow_y_scroll()
@@ -1009,13 +1029,25 @@ impl Render for ManagementPanel {
                                 .child(format!("列表可能已过期，请刷新或检查本机服务。{error}")),
                         ),
                 )
-            })
+            });
+        if let Some(host) = &self.host {
+            if !self.initialized() {
+                return panel;
+            }
+            panel = panel.child(self.render_host_settings(host, configured, palette, cx));
+            if !configured {
+                return panel;
+            }
+        }
+        panel
             .when(configured && role_matches == Some(false), |root| {
-                root.child(
-                    ui::card(palette)
-                        .text_color(rgb(palette.danger))
-                        .child("当前设备的角色与登录方式不匹配。请退出后重新登录。"),
-                )
+                root.child(ui::card(palette).text_color(rgb(palette.danger)).child(
+                    if self.host.is_some() {
+                        "被控端的角色与绑定不匹配。请停用被控后重新启用。"
+                    } else {
+                        "当前设备的角色与登录方式不匹配。请退出后重新登录。"
+                    },
+                ))
             })
             .when(configured && self.show_login, |root| {
                 let status = self.status.as_ref();
@@ -1049,20 +1081,17 @@ impl Render for ManagementPanel {
                 )
             })
             .when(
-                (!configured || self.enrollment_failed)
+                self.host.is_none()
+                    && (!configured || self.enrollment_failed)
                     && self.show_login
-                    && self.initialized
+                    && self.initialized()
                     && self.status.is_some(),
                 |root| root.child(self.render_binding(palette, cx)),
-            )
-            .when(
-                self.host && self.initialized && self.status.is_some(),
-                |root| root.child(self.render_addresses(palette, cx)),
             )
             .when(self.sharing.binding.is_some(), |root| {
                 root.child(self.render_sharing(palette, cx))
             })
-            .when(configured && !self.host, |root| {
+            .when(configured && self.host.is_none(), |root| {
                 root.child(self.render_direct_address(can_connect, palette, cx))
             })
             .child(
@@ -1075,13 +1104,13 @@ impl Render for ManagementPanel {
                         div()
                             .text_size(px(18.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(if self.host {
+                            .child(if self.host.is_some() {
                                 "允许访问的控制端"
                             } else {
                                 "我的设备"
                             }),
                     )
-                    .when(configured && !self.host, |row| {
+                    .when(configured && self.host.is_none(), |row| {
                         row.flex_wrap()
                             .child(self.render_stream_profile(palette, cx))
                     })
@@ -1111,9 +1140,9 @@ impl Render for ManagementPanel {
                         .child(div().text_color(rgb(palette.muted)).child(description))
                         .when(!configured && !self.show_login, |empty| {
                             empty.child(
-                                ui::button("empty-bind", "登录", true, self.initialized, palette)
+                                ui::button("empty-bind", "登录", true, self.initialized(), palette)
                                     .on_click(cx.listener(|view, _, _, cx| {
-                                        if view.initialized {
+                                        if view.initialized() {
                                             view.show_login = true;
                                             cx.notify();
                                         }
@@ -1137,7 +1166,13 @@ impl Render for ManagementPanel {
                             && matches!(peer.role, InstanceRole::Controlled)
                             && (manual_address || !peer.addresses.is_empty());
                         let reading_outputs = self.output_query.as_deref() == Some(id.as_str());
-                        let available = eligible && !opened && !reading_outputs;
+                        let setting_displays = self.remote_virtual_display_pending(&id);
+                        let available =
+                            eligible && !opened && !reading_outputs && !setting_displays;
+                        let virtual_display = eligible
+                            .then(|| self.render_remote_virtual_display(&id, palette, cx))
+                            .flatten();
+                        let editing_displays = virtual_display.is_some();
                         let address = if peer.addresses.is_empty() {
                             "等待设备上报地址".into()
                         } else {
@@ -1149,7 +1184,7 @@ impl Render for ManagementPanel {
                         };
                         ui::card(palette)
                             .id(gpui::SharedString::from(id.clone()))
-                            .aspect_ratio(3. / 2.)
+                            .when(!editing_displays, |card| card.aspect_ratio(3. / 2.))
                             .min_h(px(0.))
                             .p_3()
                             .gap_2()
@@ -1187,18 +1222,20 @@ impl Render for ManagementPanel {
                                         .line_height(px(16.)),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h(px(0.))
-                                    .overflow_hidden()
-                                    .rounded_lg()
-                                    .bg(rgb(palette.page))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(ui::monitor(palette)),
-                            )
+                            .when(!editing_displays, |card| {
+                                card.child(
+                                    div()
+                                        .flex_1()
+                                        .min_h(px(0.))
+                                        .overflow_hidden()
+                                        .rounded_lg()
+                                        .bg(rgb(palette.page))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(ui::monitor(palette)),
+                                )
+                            })
                             .child(
                                 div()
                                     .h(px(16.))
@@ -1209,7 +1246,7 @@ impl Render for ManagementPanel {
                                     .truncate()
                                     .child(address),
                             )
-                            .when(!self.host, |card| {
+                            .when(self.host.is_none(), |card| {
                                 card.child(
                                     div()
                                         .relative()
@@ -1255,31 +1292,44 @@ impl Render for ManagementPanel {
                             })
                             .when(eligible, |card| {
                                 let id = id.clone();
+                                let virtual_display_action =
+                                    self.render_remote_virtual_display_action(&id, palette, cx);
+                                let can_open_outputs =
+                                    self.output_query.is_none() && !setting_displays;
                                 card.child(
-                                    ui::button(
-                                        "peer-all-displays",
-                                        "展开屏幕",
-                                        false,
-                                        self.output_query.is_none(),
-                                        palette,
-                                    )
-                                    .min_h(px(24.))
-                                    .py_0()
-                                    .px_2()
-                                    .text_size(px(12.))
-                                    .on_click(cx.listener(
-                                        move |view, _, window, cx| {
-                                            view.connect_card(
-                                                id.clone(),
-                                                ConnectionRequest::AllOutputs,
-                                                window,
-                                                cx,
-                                            );
-                                            cx.stop_propagation();
-                                        },
-                                    )),
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            ui::button(
+                                                "peer-all-displays",
+                                                "展开屏幕",
+                                                false,
+                                                can_open_outputs,
+                                                palette,
+                                            )
+                                            .flex_1()
+                                            .min_h(px(24.))
+                                            .py_0()
+                                            .px_2()
+                                            .text_size(px(12.))
+                                            .on_click(
+                                                cx.listener(move |view, _, window, cx| {
+                                                    view.connect_card(
+                                                        id.clone(),
+                                                        ConnectionRequest::AllOutputs,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                        )
+                                        .child(virtual_display_action.flex_1()),
                                 )
                             })
+                            .when_some(virtual_display, |card, editor| card.child(editor))
                             .when(available, |card| {
                                 card.cursor_pointer()
                                     .focusable()
@@ -1618,16 +1668,178 @@ impl ManagementPanel {
     }
 }
 
-struct Client {
+struct ManagementView {
     management: Entity<ManagementPanel>,
     menu: Entity<ManagementMenu>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl ManagementView {
+    fn new(
+        runtime: tokio::runtime::Handle,
+        video: &Entity<RemoteVideo>,
+        host_controller: Option<Entity<ManagementPanel>>,
+        viewer_mode: bool,
+        initialization: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Client>,
+    ) -> Self {
+        let video_state = video.read(cx).state();
+        let initialized = initialization.is_ok() && host_controller.is_none();
+        let initial_notice = initialization.err().unwrap_or_default();
+        let management = cx.new(|cx| {
+            let (sender, receiver) = mpsc::channel();
+            let direct_address = cx.new(|cx| TextField::new("IP 或域名，可带端口", false, cx));
+            let video_observer = cx.subscribe_in(
+                video,
+                window,
+                |view: &mut ManagementPanel, _, state: &VideoState, window, cx| {
+                    if view.video_state.connected && !state.connected && window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                    }
+                    view.sync_bitrate_editor(state, cx);
+                    view.video_state = state.clone();
+                    cx.notify();
+                },
+            );
+            let address_observer = cx.observe(&direct_address, |_, _, cx| cx.notify());
+            let mut subscriptions = vec![video_observer, address_observer];
+            let host = host_controller.map(|controller| {
+                subscriptions.push(cx.observe(&controller, |_, _, cx| cx.notify()));
+                host_settings::HostSettings::new(controller, cx)
+            });
+            let wake = Arc::new(tokio::sync::Notify::new());
+            let ui_wake = wake.clone();
+            let mut tasks = Vec::new();
+            if !viewer_mode {
+                tasks.push(cx.spawn_in(window, async move |view, cx| {
+                    loop {
+                        ui_wake.notified().await;
+                        if view
+                            .update_in(cx, |view: &mut ManagementPanel, window, cx| {
+                                if view.consume_updates(window, cx) {
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+                tasks.push(cx.spawn(async move |view, cx| {
+                    loop {
+                        if view
+                            .update(cx, |view: &mut ManagementPanel, _| {
+                                view.refresh(false);
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        cx.background_executor().timer(Duration::from_secs(2)).await;
+                    }
+                }));
+            }
+            ManagementPanel {
+                runtime,
+                sender,
+                receiver,
+                wake,
+                server: cx.new(|cx| TextField::new("服务端地址（本机可用 HTTP）", false, cx)),
+                username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
+                password: cx.new(|cx| TextField::credential("密码", true, cx)),
+                device_name: cx.new(|cx| TextField::new("这个设备显示的名称", false, cx)),
+                direct_address,
+                host,
+                viewer: viewer_mode,
+                management_connection: initialized.then_some(ManagementConnection::Controller),
+                status: None,
+                status_pending: false,
+                manual_refresh_pending: false,
+                action_revision: 0,
+                sidebar_visible: false,
+                toolbar_menu: None,
+                statistics: Statistics::Compact,
+                status_error: None,
+                action_pending: false,
+                enrollment_failed: false,
+                confirm_unbind: false,
+                show_login: true,
+                notice: initial_notice,
+                video: video.clone(),
+                video_state,
+                viewers: HashSet::new(),
+                output_query: None,
+                low_bandwidth: false,
+                bitrate: bitrate_controls::BitrateEditor::new(cx),
+                resolution: resolution_controls::ResolutionEditor::new(cx),
+                local_virtual_display: None,
+                local_virtual_pending: false,
+                remote_virtual_display: None,
+                sharing: sharing::SharingEditor::new(cx),
+                _subscriptions: subscriptions,
+                _tasks: tasks,
+            }
+        });
+        let menu = cx.new(|cx| ManagementMenu {
+            _subscription: cx.observe(&management, |_, _, cx| cx.notify()),
+            management: management.clone(),
+        });
+        let subscription = cx.observe(&management, |client, management, cx| {
+            if client.active_view().management == management {
+                cx.notify();
+            }
+        });
+        let navigation = cx.subscribe_in(&management, window, |client, _, page, window, cx| {
+            client.show_page(*page, window, cx);
+        });
+        Self {
+            management,
+            menu,
+            _subscriptions: [subscription, navigation],
+        }
+    }
+}
+
+struct Client {
+    controller: ManagementView,
+    host: Option<ManagementView>,
+    page: ManagementPage,
     video: Entity<RemoteVideo>,
-    _subscription: Subscription,
 }
 
 impl Client {
+    fn active_view(&self) -> &ManagementView {
+        match (self.page, &self.host) {
+            (ManagementPage::Host, Some(host)) => host,
+            _ => &self.controller,
+        }
+    }
+
+    fn show_page(&mut self, page: ManagementPage, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(page, ManagementPage::Host) && self.host.is_none() {
+            let runtime = self.controller.management.read(cx).runtime.clone();
+            let host = ManagementView::new(
+                runtime,
+                &self.video,
+                Some(self.controller.management.clone()),
+                false,
+                Ok(()),
+                window,
+                cx,
+            );
+            host.management.update(cx, |view, _| view.refresh(true));
+            self.host = Some(host);
+        }
+        self.page = page;
+        window.blur(cx);
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let viewer = self.management.read(cx).viewer;
+        let management = &self.active_view().management;
+        let viewer = management.read(cx).viewer;
         if viewer && self.video.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
@@ -1650,7 +1862,7 @@ impl Client {
             && !key.modifiers.platform
             && !viewer
         {
-            self.management.update(cx, |view, cx| {
+            management.update(cx, |view, cx| {
                 view.refresh(true);
                 cx.notify();
             });
@@ -1662,15 +1874,16 @@ impl Client {
 impl Render for Client {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(window.appearance());
+        let view = self.active_view();
         // Cached views require a definite viewport; panel content scrolls within it.
-        let settings_width = if self.management.read(cx).sidebar_visible {
+        let settings_width = if view.management.read(cx).sidebar_visible {
             (f32::from(window.viewport_size().width) - 24.).clamp(1., 680.)
         } else {
             44.
         };
         let settings_left =
             ((f32::from(window.viewport_size().width) - settings_width) / 2.).max(0.);
-        let remote_visible = self.management.read(cx).viewer;
+        let remote_visible = view.management.read(cx).viewer;
         div()
             .relative()
             .size_full()
@@ -1683,7 +1896,7 @@ impl Render for Client {
             .text_size(px(theme::BODY_SIZE))
             .line_height(px(theme::LINE_HEIGHT))
             .when(!remote_visible || !window.is_fullscreen(), |root| {
-                root.child(self.menu.clone())
+                root.child(view.menu.clone())
             })
             .child(
                 div()
@@ -1695,7 +1908,7 @@ impl Render for Client {
                     .when(!remote_visible, |row| {
                         row.child(
                             div().h_full().flex_shrink_0().w_full().child(
-                                self.management
+                                view.management
                                     .clone()
                                     .cached(StyleRefinement::default().size_full()),
                             ),
@@ -1716,7 +1929,7 @@ impl Render for Client {
                                     .top_3()
                                     .left(px(settings_left))
                                     .w(px(settings_width))
-                                    .child(self.menu.clone()),
+                                    .child(view.menu.clone()),
                             )
                         })
                     }),
@@ -1737,7 +1950,7 @@ impl Render for Client {
 
 pub fn run(
     runtime: &tokio::runtime::Runtime,
-    host: bool,
+    start_on_host_page: bool,
     viewer: Option<ViewerOptions>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let viewer_mode = viewer.is_some();
@@ -1747,10 +1960,8 @@ pub fn run(
             .map_err(std::io::Error::other)?;
         Ok(())
     } else {
-        gpui_host::initialize(host)
+        gpui_host::initialize(false)
     };
-    let initialized = initialization.is_ok();
-    let initial_notice = initialization.err().unwrap_or_default();
     let startup_error = Arc::new(Mutex::new(None::<String>));
     let app_error = startup_error.clone();
     let handle = runtime.handle().clone();
@@ -1769,9 +1980,7 @@ pub fn run(
             }
         })
         .detach();
-        let title = if host {
-            "Handy Desk · 被控设置".into()
-        } else if let Some(viewer) = &viewer {
+        let title = if let Some(viewer) = &viewer {
             viewer.output.as_ref().map_or_else(
                 || "Handy Desk · 远程会话".into(),
                 |output| format!("Handy Desk · {output}"),
@@ -1786,13 +1995,10 @@ pub fn run(
                 .primary_display()
                 .map(|display| display.visible_bounds())
                 .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(1024.), px(768.))));
-            let (initial, minimum) = crate::window_layout::window_sizes(
-                [
-                    f32::from(work_area.size.width),
-                    f32::from(work_area.size.height),
-                ],
-                host,
-            );
+            let (initial, minimum) = crate::window_layout::window_sizes([
+                f32::from(work_area.size.width),
+                f32::from(work_area.size.height),
+            ]);
             let bounds = Bounds::new(
                 point(
                     work_area.center().x - px(initial[0] / 2.),
@@ -1826,120 +2032,33 @@ pub fn run(
                     .observe_window_appearance(|window, _| window.refresh())
                     .detach();
                 let video = cx.new(|cx| RemoteVideo::new(handle.clone(), window, cx));
-                let video_state = video.read(cx).state();
-                let management = cx.new(|cx| {
-                    let (sender, receiver) = mpsc::channel();
-                    let direct_address =
-                        cx.new(|cx| TextField::new("IP 或域名，可带端口", false, cx));
-                    let video_observer = cx.subscribe_in(
+                let client = cx.new(|cx| {
+                    let controller = ManagementView::new(
+                        handle,
                         &video,
+                        None,
+                        viewer_mode,
+                        initialization,
                         window,
-                        |view: &mut ManagementPanel, _, state: &VideoState, window, cx| {
-                            if view.video_state.connected
-                                && !state.connected
-                                && window.is_fullscreen()
-                            {
-                                window.toggle_fullscreen();
-                            }
-                            view.sync_bitrate_editor(state, cx);
-                            view.video_state = state.clone();
-                            cx.notify();
-                        },
+                        cx,
                     );
-                    let address_observer = cx.observe(&direct_address, |_, _, cx| cx.notify());
-                    let wake = Arc::new(tokio::sync::Notify::new());
-                    let ui_wake = wake.clone();
-                    let mut tasks = Vec::new();
-                    if !viewer_mode {
-                        tasks.push(cx.spawn_in(window, async move |view, cx| {
-                            loop {
-                                ui_wake.notified().await;
-                                if view
-                                    .update_in(cx, |view: &mut ManagementPanel, window, cx| {
-                                        if view.consume_updates(window, cx) {
-                                            cx.notify();
-                                        }
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                            }
-                        }));
-                        tasks.push(cx.spawn(async move |view, cx| {
-                            loop {
-                                if view
-                                    .update(cx, |view: &mut ManagementPanel, _| {
-                                        view.refresh(false);
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                                cx.background_executor().timer(Duration::from_secs(2)).await;
-                            }
-                        }));
-                    }
-                    ManagementPanel {
-                        runtime: handle,
-                        sender,
-                        receiver,
-                        wake,
-                        server: cx
-                            .new(|cx| TextField::new("服务端地址（本机可用 HTTP）", false, cx)),
-                        username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
-                        password: cx.new(|cx| TextField::credential("密码", true, cx)),
-                        device_name: cx.new(|cx| TextField::new("这个设备显示的名称", false, cx)),
-                        addresses: cx.new(|cx| {
-                            TextField::new("192.168.1.10, host.example.com:21118", false, cx)
-                        }),
-                        direct_address,
-                        host,
-                        host_settings_pending: false,
-                        viewer: viewer_mode,
-                        initialized,
-                        status: None,
-                        status_pending: false,
-                        manual_refresh_pending: false,
-                        action_revision: 0,
-                        sidebar_visible: false,
-                        toolbar_menu: None,
-                        statistics: Statistics::Compact,
-                        status_error: None,
-                        action_pending: false,
-                        enrollment_failed: false,
-                        confirm_unbind: false,
-                        show_login: true,
-                        notice: initial_notice,
+                    let mut client = Client {
+                        controller,
+                        host: None,
+                        page: ManagementPage::Controller,
                         video: video.clone(),
-                        video_state,
-                        viewers: HashSet::new(),
-                        output_query: None,
-                        low_bandwidth: false,
-                        bitrate: bitrate_controls::BitrateEditor::new(cx),
-                        resolution: resolution_controls::ResolutionEditor::new(cx),
-                        local_virtual_display: None,
-                        local_virtual_pending: false,
-                        sharing: sharing::SharingEditor::new(cx),
-                        _subscriptions: vec![video_observer, address_observer],
-                        _tasks: tasks,
+                    };
+                    if start_on_host_page {
+                        client.show_page(ManagementPage::Host, window, cx);
                     }
-                });
-                let menu = cx.new(|cx| ManagementMenu {
-                    _subscription: cx.observe(&management, |_, _, cx| cx.notify()),
-                    management: management.clone(),
+                    client
                 });
                 if let Some(viewer) = viewer {
                     video.update(cx, |video, cx| {
                         video.connect(viewer, window, cx);
                     });
                 }
-                cx.new(|cx| Client {
-                    menu,
-                    _subscription: cx.observe(&management, |_, _, cx| cx.notify()),
-                    management,
-                    video,
-                })
+                client
             },
         );
         if let Err(error) = result {
@@ -1949,10 +2068,6 @@ pub fn run(
         cx.activate(true);
     });
     if let Some(error) = startup_error.lock().unwrap().take() {
-        #[cfg(all(windows, feature = "native-host"))]
-        if host {
-            gpui_host::log_host_settings_startup_error(&error);
-        }
         return Err(error.into());
     }
     Ok(())
@@ -2080,12 +2195,14 @@ mod tests {
     }
 
     #[test]
-    fn reconnect_preserves_the_host_address_draft() {
-        use super::ManagementAction::{Resume, SetAddresses, SignIn, Unbind};
+    fn only_enabling_host_or_saving_addresses_replaces_the_host_draft() {
+        use super::ManagementAction::{EnableHost, Resume, SetAddresses, SignIn, Unbind};
 
-        assert!(!Resume.replaces_address_draft());
-        for action in [SignIn, SetAddresses, Unbind] {
+        for action in [EnableHost, SetAddresses] {
             assert!(action.replaces_address_draft());
+        }
+        for action in [SignIn, Resume, Unbind] {
+            assert!(!action.replaces_address_draft());
         }
     }
 

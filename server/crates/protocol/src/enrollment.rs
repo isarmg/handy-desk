@@ -1,5 +1,5 @@
 //! One enrollment envelope shared by the server and every application backend.
-use crate::{Backend, InstanceRole, InvalidTask};
+use crate::{Backend, Binding, InstanceRole, InvalidTask};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use uuid::Uuid;
@@ -19,6 +19,31 @@ pub struct EnrollmentRequest<'a> {
     pub installation_id: Uuid,
     pub token: Cow<'a, str>,
     pub credential: Cow<'a, str>,
+}
+
+pub const HOST_ACTIVATION_PATH: &str = "/device-management/v4/host-activation";
+pub const REDEEM_HOST_ACTIVATION_PATH: &str = "/device-management/v4/host-activation/redeem";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostActivationRequest {
+    pub installation_id: Uuid,
+    pub credential_sha256: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostActivation {
+    pub ticket: String,
+    pub binding: Binding,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedeemHostActivationRequest {
+    pub ticket: String,
+    pub installation_id: Uuid,
+    pub credential: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

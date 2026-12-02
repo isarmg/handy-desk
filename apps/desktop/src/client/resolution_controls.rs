@@ -1,8 +1,12 @@
 use super::{ManagementPanel, toolbar_controls::ToolbarMenu};
-use crate::{dashboard as ui, remote_video::MediaRequest, text_field::TextField, theme};
+use crate::{
+    dashboard as ui,
+    remote_video::{MediaRequest, controller_resolution},
+    text_field::TextField,
+    theme,
+};
 use gpui::{
-    App, Context, Entity, EntityInputHandler, Focusable, KeyDownEvent, Window, div, prelude::*, px,
-    rgb,
+    Context, Entity, EntityInputHandler, Focusable, KeyDownEvent, Window, div, prelude::*, px, rgb,
 };
 use librustdesk::gpui_session::ResolutionMode;
 
@@ -22,17 +26,6 @@ impl ResolutionEditor {
             error: None,
         }
     }
-}
-
-fn controller_resolution(window: &Window, cx: &App) -> Option<(i32, i32)> {
-    window.display(cx).map(|display| {
-        let size = display.bounds().size;
-        let scale = window.scale_factor();
-        (
-            (f32::from(size.width) * scale).round() as i32,
-            (f32::from(size.height) * scale).round() as i32,
-        )
-    })
 }
 
 impl ManagementPanel {

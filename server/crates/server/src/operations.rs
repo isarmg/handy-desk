@@ -676,11 +676,13 @@ impl OperationManager {
         command: Command,
     ) -> AppResult<StoredOperation> {
         let mut tx = connection.begin_with("BEGIN IMMEDIATE").await?;
-        let device: db::Device = sqlx::query_as("SELECT * FROM devices WHERE device_id=?")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
+        let device: db::Device = sqlx::query_as(
+            "SELECT * FROM devices WHERE device_id=? AND desktop_controller_id IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
         if device.revoked_at_micros.is_some() {
             return Err(AppError::Conflict("设备凭据已撤销".into()));
         }

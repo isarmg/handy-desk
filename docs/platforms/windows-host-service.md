@@ -2,7 +2,8 @@
 
 The Windows installer includes `native-host` support in its single executable,
 `Program Files\Handy Desk\handy-desk.exe`. It opens the controller by default. Select
-「被控设置」 or pass `--host` to configure the host with administrator approval.
+「被控设置」 in the same window or pass `--host` to open that page directly. The app requests
+administrator approval for a headless helper that accesses the installed Host service.
 
 ## Service and configuration
 
@@ -14,9 +15,9 @@ The Windows installer includes `native-host` support in its single executable,
   session supervisor launches the same executable with `--server` as SYSTEM in
   the active Windows session. That process runs actual desktop capture, encoded
   transport, input, and the single management owner.
-- `handy-desk.exe --host`: GPUI host configuration, opened with administrator approval.
-  It does not start a user-owned fallback manager or copy credentials into the
-  interactive user's profile. If the service is absent/stopped, the UI reports it.
+- `handy-desk.exe --host`: opens the main window on the Host settings page. After
+  administrator approval, its helper forwards the supported settings operations to the
+  service. If the service is absent or stopped, the page reports it.
 - `handy-desk.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
   configuration. The installer must not delete application files when this fails.
@@ -32,15 +33,14 @@ system account's Known Folder LocalAppData `handy-desk-management` directory, wi
 private DACL enforcement. Uninstall keeps this directory; reinstall therefore
 keeps identity. There is no second user-profile host identity.
 
-In host settings, enter the management HTTPS address, account, password, and device
-name. Enter up to four reachable IP addresses or domains, separated by commas. Each
-entry can include a port. An empty list reports addresses from the default network
-interface. The direct listener defaults to TCP 21118. Verify routing and firewall
-reachability from the controller to the host.
+Sign in on the controller page, then enable hosting from Host settings. The controller
+and service use the same server device ID with separately scoped local credentials.
+Set the TCP listener port in Host settings. Its default is 21118. Enter up to four
+reachable IP addresses or domains, separated by commas. An explicit port can identify a
+forwarded port. A list left empty reports the default interface and the active local port.
 
-The host refuses connections until bound. The controlled device and controller each
-have their own credentials and can sign in with the same account. A controller can
-also select a device shared with its account. The session requires a current
+The host refuses connections until bound. A controller can select a device shared with
+its account. The session requires a current
 server-issued permit, including when the controller supplies an IP address or
 domain manually. Permit checks also enforce revocation during the session. The host
 service owns the incoming listener.

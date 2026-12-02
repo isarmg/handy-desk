@@ -61,6 +61,7 @@ pub struct VideoMode {
 }
 
 pub struct PreparedStream {
+    pub video_mode: VideoMode,
     pub host: IpAddr,
     pub app_version: CString,
     pub gfe_version: CString,
@@ -160,6 +161,7 @@ impl StreamControl {
         drop(key_hex);
         let response = launch_response(request).await?;
         Ok(PreparedStream {
+            video_mode: mode,
             host: self.rtsp.ip(),
             app_version: version(&response.app_version, true)?,
             gfe_version: version(&response.gfe_version, false)?,
@@ -259,8 +261,8 @@ mod tests {
 
     fn mode() -> VideoMode {
         VideoMode {
-            width: NonZeroU16::new(1280).unwrap(),
-            height: NonZeroU16::new(720).unwrap(),
+            width: NonZeroU16::new(2560).unwrap(),
+            height: NonZeroU16::new(1440).unwrap(),
             fps: NonZeroU16::new(60).unwrap(),
         }
     }
@@ -351,13 +353,15 @@ mod tests {
         assert_eq!(
             request,
             serde_json::json!({
-                "width": 1280,
-                "height": 720,
+                "width": 2560,
+                "height": 1440,
                 "fps": 60,
                 "key_hex": hex_key(&prepared.input_key),
                 "key_id": i32::from_be_bytes(prepared.input_iv[..4].try_into().unwrap()),
             })
         );
+        assert_eq!(prepared.video_mode.width.get(), 2560);
+        assert_eq!(prepared.video_mode.height.get(), 1440);
         assert_eq!(&prepared.input_iv[4..], &[0; 12]);
         assert_eq!(prepared.app_version.to_str().unwrap(), "7.1.431.-1");
         assert_eq!(prepared.rtsp_url.to_str().unwrap(), RTSP);

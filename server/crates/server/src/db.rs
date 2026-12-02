@@ -28,6 +28,7 @@ pub struct Device {
     pub name: String,
     pub role: String,
     pub backend: String,
+    pub(crate) desktop_controller_id: Option<String>,
     pub installation_id: Option<String>,
     pub credential_hash: Option<Vec<u8>>,
     pub enrollment_hash: Option<Vec<u8>>,
@@ -62,6 +63,17 @@ impl Device {
             self.last_seen_at_micros,
             now,
         )
+    }
+    pub(crate) fn endpoint_binding(&self, manager_id: Uuid) -> AppResult<Binding> {
+        let installation = self
+            .installation_id
+            .as_deref()
+            .ok_or_else(|| AppError::Conflict("设备尚未注册".into()))?;
+        Ok(Binding {
+            manager_id,
+            device_id: Uuid::parse_str(&self.device_id).map_err(anyhow::Error::from)?,
+            installation_id: Uuid::parse_str(installation).map_err(anyhow::Error::from)?,
+        })
     }
     pub fn view(&self, now: i64) -> AppResult<DeviceView> {
         let backend = self.backend()?;
@@ -191,7 +203,7 @@ pub async fn manager_id(pool: &SqlitePool) -> AppResult<Uuid> {
 pub async fn get_device(pool: &SqlitePool, id: &str) -> AppResult<Device> {
     sqlx::query_as(
         "SELECT d.*,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
-         FROM devices d WHERE d.device_id=?",
+         FROM devices d WHERE d.device_id=? AND d.desktop_controller_id IS NULL",
     )
         .bind(id)
         .fetch_optional(pool)
@@ -202,7 +214,7 @@ pub async fn list_devices(pool: &SqlitePool) -> AppResult<Vec<DeviceView>> {
     let now = now_micros()?;
     sqlx::query_as::<_, Device>(
         "SELECT d.*,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
-         FROM devices d ORDER BY name COLLATE NOCASE,name,device_id",
+         FROM devices d WHERE d.desktop_controller_id IS NULL ORDER BY name COLLATE NOCASE,name,device_id",
     )
         .fetch_all(pool)
         .await?
@@ -403,7 +415,8 @@ pub async fn resolve_pairing(
 pub async fn cancel_pairing(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row: Option<PairingStateRow> = sqlx::query_as(
-        "SELECT enrollment_hash,installation_id,revoked_at_micros FROM devices WHERE device_id=?",
+        "SELECT enrollment_hash,installation_id,revoked_at_micros FROM devices \
+         WHERE device_id=? AND desktop_controller_id IS NULL",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -427,7 +440,7 @@ pub async fn cancel_pairing(pool: &SqlitePool, id: &str, actor: &str) -> AppResu
 pub async fn rename(pool: &SqlitePool, id: &str, name: &str, actor: &str) -> AppResult<DeviceView> {
     validate_instance_name(name)?;
     let mut tx = pool.begin().await?;
-    if sqlx::query("UPDATE devices SET name=?,updated_at_micros=? WHERE device_id=?")
+    if sqlx::query("UPDATE devices SET name=?,updated_at_micros=? WHERE device_id=? AND desktop_controller_id IS NULL")
         .bind(name)
         .bind(now_micros()?)
         .bind(id)
@@ -456,10 +469,11 @@ pub(crate) async fn revoke_with_affected_devices(
 ) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let affected = policy_consumers(&mut tx, id, collect).await?;
-    if sqlx::query("UPDATE devices SET revoked_at_micros=?,credential_hash=NULL,enrollment_hash=NULL,session_id=NULL,updated_at_micros=? WHERE device_id=?")
+    let mut affected = policy_consumers(&mut tx, id, collect).await?;
+    if sqlx::query("UPDATE devices SET revoked_at_micros=?,credential_hash=NULL,enrollment_hash=NULL,session_id=NULL,updated_at_micros=? WHERE device_id=? AND desktop_controller_id IS NULL")
         .bind(now).bind(now).bind(id).execute(&mut *tx).await?.rows_affected()!=1 { return Err(AppError::NotFound("设备不存在".into())); }
     retire_operations_for_invalidation(&mut tx, id, now, "device_revoked").await?;
+    affected.extend(clear_desktop_host(&mut tx, id, now, collect).await?);
     audit(&mut tx, "device.revoke", id, actor, None).await?;
     tx.commit().await?;
     Ok(affected)
@@ -508,14 +522,17 @@ pub(crate) async fn delete_device_affected(
     collect: bool,
 ) -> AppResult<Vec<String>> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices WHERE device_id=?)")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM devices WHERE device_id=? AND desktop_controller_id IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     if !exists {
         return Err(AppError::NotFound("设备不存在".into()));
     }
-    let affected = policy_consumers(&mut tx, id, collect).await?;
+    let mut affected = policy_consumers(&mut tx, id, collect).await?;
+    affected.extend(clear_desktop_host(&mut tx, id, now_micros()?, collect).await?);
     audit(
         &mut tx,
         "device.delete",
@@ -578,29 +595,81 @@ pub(crate) async fn unbind_affected(
 ) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let affected = policy_consumers(&mut tx, &device.device_id, collect).await?;
+    let mut affected = policy_consumers(&mut tx, &device.device_id, collect).await?;
     let changed = sqlx::query("UPDATE devices SET installation_id=NULL,credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? WHERE device_id=? AND installation_id=? AND credential_hash=? AND revoked_at_micros IS NULL")
         .bind(now).bind(&device.device_id).bind(&device.installation_id).bind(&device.credential_hash).execute(&mut *tx).await?.rows_affected();
     if changed != 1 {
         return Err(AppError::Unauthorized);
     }
     retire_operations_for_invalidation(&mut tx, &device.device_id, now, "device_unbound").await?;
-    audit(&mut tx, "device.unbind", &device.device_id, "client", None).await?;
+    if let Some(controller) = device.desktop_controller_id.as_deref() {
+        delete_host_activation(&mut tx, controller).await?;
+        audit(&mut tx, "account.host.unbind", controller, "client", None).await?;
+    } else {
+        affected.extend(clear_desktop_host(&mut tx, &device.device_id, now, collect).await?);
+        audit(&mut tx, "device.unbind", &device.device_id, "client", None).await?;
+    }
     tx.commit().await?;
     Ok(affected)
 }
+
+async fn delete_host_activation(
+    tx: &mut Transaction<'_, Sqlite>,
+    controller_id: &str,
+) -> AppResult<()> {
+    sqlx::query("DELETE FROM desktop_host_activations WHERE controller_id=?")
+        .bind(controller_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+async fn clear_desktop_host(
+    tx: &mut Transaction<'_, Sqlite>,
+    controller_id: &str,
+    now: i64,
+    collect: bool,
+) -> AppResult<Vec<String>> {
+    delete_host_activation(tx, controller_id).await?;
+    let host: Option<String> = sqlx::query_scalar(
+        "SELECT device_id FROM devices WHERE desktop_controller_id=? AND credential_hash IS NOT NULL",
+    )
+    .bind(controller_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(host) = host else {
+        return Ok(Vec::new());
+    };
+    let affected = policy_consumers(tx, &host, collect).await?;
+    sqlx::query(
+        "UPDATE devices SET installation_id=NULL,credential_hash=NULL,session_id=NULL, \
+         last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,diagnostics_json=NULL, \
+         addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? WHERE device_id=?",
+    )
+    .bind(now)
+    .bind(&host)
+    .execute(&mut **tx)
+    .await?;
+    retire_operations_for_invalidation(tx, &host, now, "device_unbound").await?;
+    Ok(affected)
+}
 pub async fn binding(pool: &SqlitePool, device: &Device) -> AppResult<Binding> {
+    let manager_id = manager_id(pool).await?;
+    let Some(controller_id) = device.desktop_controller_id.as_deref() else {
+        return device.endpoint_binding(manager_id);
+    };
+    let installation: String = sqlx::query_scalar(
+        "SELECT installation_id FROM devices WHERE device_id=? AND installation_id IS NOT NULL \
+         AND credential_hash IS NOT NULL AND revoked_at_micros IS NULL",
+    )
+    .bind(controller_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::DeviceCredentialRejected)?;
     Ok(Binding {
-        manager_id: manager_id(pool).await?,
-        device_id: Uuid::parse_str(&device.device_id)
-            .map_err(|error| AppError::Internal(error.into()))?,
-        installation_id: Uuid::parse_str(
-            device
-                .installation_id
-                .as_deref()
-                .ok_or_else(|| AppError::Conflict("设备尚未注册".into()))?,
-        )
-        .map_err(|error| AppError::Internal(error.into()))?,
+        manager_id,
+        device_id: Uuid::parse_str(controller_id).map_err(anyhow::Error::from)?,
+        installation_id: Uuid::parse_str(&installation).map_err(anyhow::Error::from)?,
     })
 }
 pub fn random_token() -> String {

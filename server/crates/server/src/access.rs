@@ -72,10 +72,12 @@ async fn rules_in(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<Acces
 }
 pub async fn rules(pool: &SqlitePool, id: &str) -> AppResult<AccessRules> {
     let mut tx = pool.begin().await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices WHERE device_id=?)")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM devices WHERE device_id=? AND desktop_controller_id IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     if !exists {
         return Err(AppError::NotFound("实例不存在".into()));
     }
@@ -252,6 +254,7 @@ pub(crate) async fn record_heartbeat(
 // snapshots. Those belong to other boundaries and can be substantially larger.
 #[derive(sqlx::FromRow)]
 struct PolicyDevice {
+    endpoint_id: String,
     device_id: String,
     name: String,
     role: String,
@@ -273,6 +276,7 @@ pub(crate) struct PolicyShape {
 
 #[derive(Clone, PartialEq, Eq)]
 struct PolicyPeer {
+    endpoint_id: String,
     binding: Binding,
     name: String,
     role: InstanceRole,
@@ -287,6 +291,13 @@ pub(crate) struct PolicyProjection {
 }
 
 impl PolicyShape {
+    pub(crate) fn online_endpoints(&self) -> impl Iterator<Item = &str> {
+        self.peers
+            .iter()
+            .filter(|peer| peer.online)
+            .map(|peer| peer.endpoint_id.as_str())
+    }
+
     pub(crate) fn materialize(
         self,
         secrets: &crate::crypto::SecretBox,
@@ -407,10 +418,15 @@ async fn read_policy(
     session: Option<&str>,
     measure_freshness: bool,
 ) -> AppResult<PolicyProjection> {
-    let (own_role, managed_by_account): (String, bool) = sqlx::query_as(
-        "SELECT d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) \
-         FROM devices d WHERE d.device_id=?1 AND d.installation_id=?2 AND d.credential_hash=?3 \
-         AND d.revoked_at_micros IS NULL AND (?4 IS NULL OR d.session_id=?4)",
+    let (own_role, managed_by_account, public_id, public_installation): (String, bool, String, String) =
+        sqlx::query_as(
+        "SELECT d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id), \
+         COALESCE(c.device_id,d.device_id),COALESCE(c.installation_id,d.installation_id) \
+         FROM devices d LEFT JOIN devices c ON c.device_id=d.desktop_controller_id \
+         WHERE d.device_id=?1 AND d.installation_id=?2 AND d.credential_hash=?3 \
+         AND d.revoked_at_micros IS NULL AND (?4 IS NULL OR d.session_id=?4) \
+         AND (d.desktop_controller_id IS NULL OR \
+              (c.installation_id IS NOT NULL AND c.credential_hash IS NOT NULL AND c.revoked_at_micros IS NULL))",
     )
     .bind(device_id)
     .bind(installation_id)
@@ -435,17 +451,24 @@ async fn read_policy(
         })
     };
     let now = db::now_micros()?;
-    let own_binding = binding_of(device_id, installation_id)?;
+    let own_binding = binding_of(&public_id, &public_installation)?;
     let own_role = stored_role(&own_role)?;
     let rows: Vec<PolicyDevice> = sqlx::query_as(account_access_sql!(
-        "SELECT d.device_id,d.name,d.role,d.installation_id,d.credential_hash,d.revoked_at_micros, \
-         d.session_id,d.last_seen_at_micros,d.addresses_json,d.addresses_at_micros FROM devices d \
-         WHERE d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL AND d.device_id IN ( \
+        "SELECT d.device_id AS endpoint_id,COALESCE(c.device_id,d.device_id) AS device_id, \
+         COALESCE(c.name,d.name) AS name,d.role, \
+         COALESCE(c.installation_id,d.installation_id) AS installation_id,d.credential_hash,d.revoked_at_micros, \
+         d.session_id,d.last_seen_at_micros,d.addresses_json,d.addresses_at_micros \
+         FROM devices d LEFT JOIN devices c ON c.device_id=d.desktop_controller_id \
+         WHERE d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL \
+         AND (d.desktop_controller_id IS NULL OR \
+              (c.installation_id IS NOT NULL AND c.credential_hash IS NOT NULL AND c.revoked_at_micros IS NULL)) \
+         AND d.device_id IN ( \
              SELECT CASE WHEN a.controller_id=?1 THEN a.controlled_id ELSE a.controller_id END \
              FROM device_access a WHERE NOT ?2 AND (a.controller_id=?1 OR a.controlled_id=?1) \
              UNION ALL SELECT controlled_id FROM account_device_access WHERE ?2 AND ?3 AND controller_id=?1 \
              UNION ALL SELECT controller_id FROM account_device_access WHERE ?2 AND NOT ?3 AND controlled_id=?1 \
-         ) AND (?2 OR NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id)) ORDER BY d.device_id"
+         ) AND (?2 OR NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id)) \
+         ORDER BY COALESCE(c.device_id,d.device_id)"
     ))
     .bind(device_id)
     .bind(managed_by_account)
@@ -491,6 +514,7 @@ async fn read_policy(
             });
         }
         peers.push(PolicyPeer {
+            endpoint_id: device.endpoint_id,
             binding: peer_binding,
             credential,
             name: device.name,

@@ -11,7 +11,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, put},
 };
-use device_management_protocol::InstanceRole;
+use device_management_protocol::{
+    HostActivationRequest, InstanceRole, RedeemHostActivationRequest,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use xcss::{
@@ -183,6 +185,9 @@ pub(super) async fn enroll(
     if value.installation_id.is_nil() {
         return Err(AppError::BadRequest("安装身份无效".into()));
     }
+    if value.role != InstanceRole::Controller {
+        return Err(AppError::BadRequest("被控服务使用设备激活".into()));
+    }
     let account = verify_credentials(&state, &value.username, value.password).await?;
     let (binding, affected) = accounts::enroll_affected(
         &state.pool,
@@ -198,6 +203,51 @@ pub(super) async fn enroll(
     )
     .await?;
     state.compact_wakes.notify(&affected);
+    Ok(json_response(StatusCode::OK, binding))
+}
+
+pub(super) async fn issue_host_activation(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    ContractJson(value): ContractJson<HostActivationRequest>,
+) -> AppResult<Response> {
+    require_client_channel(&headers)?;
+    if value.installation_id.is_nil() {
+        return Err(AppError::BadRequest("安装身份无效".into()));
+    }
+    db::validate_token(&value.credential_sha256)?;
+    let mut digest = [0; 32];
+    hex::decode_to_slice(&value.credential_sha256, &mut digest)
+        .expect("validated 32-byte hex digest");
+    let activation = accounts::issue_host_activation(
+        &state.pool,
+        &token_digest(&headers)?,
+        value.installation_id,
+        &digest,
+    )
+    .await?;
+    Ok(json_response(StatusCode::OK, activation))
+}
+
+pub(super) async fn redeem_host_activation(
+    State(state): State<WorkerState>,
+    headers: HeaderMap,
+    ContractJson(value): ContractJson<RedeemHostActivationRequest>,
+) -> AppResult<Response> {
+    require_client_channel(&headers)?;
+    db::validate_token(&value.ticket)?;
+    db::validate_token(&value.credential)?;
+    let (binding, affected) = accounts::redeem_host_activation(
+        &state.pool,
+        &state.secrets,
+        &value.ticket,
+        value.installation_id,
+        &value.credential,
+    )
+    .await?;
+    for endpoint in affected {
+        state.operations.wake_for_device(&endpoint).notify_one();
+    }
     Ok(json_response(StatusCode::OK, binding))
 }
 

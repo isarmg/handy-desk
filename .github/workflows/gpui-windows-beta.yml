@@ -305,6 +305,7 @@ jobs:
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "server::display_service::session_resolution_cleanup_tests"
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "platform::win_device::install_parameters::tests"
           ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "virtual_display_manager::windows::tests"
+          ./.github/scripts/test-gpui-root-filter.ps1 -Features "use_dasp,gpui-host,hwcodec,vram" -Filter "management::sunshine_host::display_change_tests"
       - name: Test encrypted management handshake and connection-close errors
         if: ${{ !inputs.build_only }}
         run: |

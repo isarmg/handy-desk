@@ -98,6 +98,24 @@ pub fn check_zombie() {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tokio::main]
 pub async fn start_server(is_server: bool, no_server: bool) {
+    start_server_inner(is_server, no_server).await;
+}
+
+#[cfg(all(feature = "gpui-host", any(target_os = "linux", target_os = "macos")))]
+#[tokio::main]
+pub(crate) async fn start_parent_owned_host() {
+    use tokio::io::AsyncReadExt;
+    let mut lifetime = tokio::io::stdin();
+    let mut byte = [0];
+    tokio::select! {
+        _ = start_server_inner(true, false) => {}
+        _ = lifetime.read(&mut byte) => {}
+    }
+    crate::management::shutdown().await;
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn start_server_inner(is_server: bool, no_server: bool) {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -115,6 +133,11 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         std::thread::spawn(move || {
             if let Err(err) = crate::ipc::start("") {
                 log::error!("Failed to start ipc: {}", err);
+                #[cfg(all(feature = "gpui-host", any(target_os = "linux", target_os = "macos")))]
+                if crate::gpui_host::is_host() {
+                    // A second native host must leave the existing owner running.
+                    std::process::exit(1);
+                }
                 if crate::is_server() {
                     log::error!("ipc is occupied by another process, try kill it");
                     std::thread::spawn(stop_main_window_process).join().ok();

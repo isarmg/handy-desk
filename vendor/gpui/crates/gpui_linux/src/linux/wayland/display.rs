@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use uuid::Uuid;
 use wayland_backend::client::ObjectId;
 
-use gpui::{Bounds, DisplayId, Pixels, PlatformDisplay, refresh_interval_from_hz};
+use gpui::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size, refresh_interval_from_hz};
 
 #[derive(Debug, Clone)]
 pub(crate) struct WaylandDisplay {
@@ -16,6 +16,7 @@ pub(crate) struct WaylandDisplay {
     pub id: ObjectId,
     pub name: Option<String>,
     pub bounds: Bounds<Pixels>,
+    pub physical_size: Size<DevicePixels>,
     pub refresh_interval: Option<Duration>,
 }
 
@@ -40,6 +41,10 @@ impl PlatformDisplay for WaylandDisplay {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    fn physical_size(&self) -> Option<Size<DevicePixels>> {
+        Some(self.physical_size)
     }
 
     fn refresh_interval(&self) -> Option<Duration> {

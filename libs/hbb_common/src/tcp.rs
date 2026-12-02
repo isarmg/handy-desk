@@ -404,12 +404,22 @@ pub async fn new_listener<T: ToSocketAddrs>(addr: T, reuse: bool) -> ResultType<
 }
 
 pub async fn listen_any(port: u16) -> ResultType<TcpListener> {
+    listen_any_with_port_sharing(port, true)
+}
+
+pub async fn listen_any_exclusive(port: u16) -> ResultType<TcpListener> {
+    listen_any_with_port_sharing(port, false)
+}
+
+fn listen_any_with_port_sharing(port: u16, share_port: bool) -> ResultType<TcpListener> {
     if let Ok(mut socket) = TcpSocket::new_v6() {
         #[cfg(unix)]
         {
             // illumos has no support for SO_REUSEPORT
             #[cfg(not(target_os = "illumos"))]
-            socket.set_reuseport(true).ok();
+            if share_port {
+                socket.set_reuseport(true).ok();
+            }
             socket.set_reuseaddr(true).ok();
             use std::os::unix::io::{FromRawFd, IntoRawFd};
             let raw_fd = socket.into_raw_fd();
@@ -434,11 +444,17 @@ pub async fn listen_any(port: u16) -> ResultType<TcpListener> {
             }
         }
     }
-    Ok(new_socket(
-        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port),
-        true,
-    )?
-    .listen(DEFAULT_BACKLOG)?)
+    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+    let socket = if share_port {
+        new_socket(address, true)?
+    } else {
+        let socket = TcpSocket::new_v4()?;
+        #[cfg(unix)]
+        socket.set_reuseaddr(true).ok();
+        socket.bind(address)?;
+        socket
+    };
+    Ok(socket.listen(DEFAULT_BACKLOG)?)
 }
 
 impl Unpin for DynTcpStream {}

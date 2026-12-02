@@ -67,6 +67,24 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
             )
             .await;
         }
+        WireMessage::SunshineVirtualDisplayRequest { count } => {
+            require_permission(&permit)?;
+            let result = remote_virtual_displays(&permit, count).await;
+            require_permission(&permit)?;
+            let response = match result {
+                Ok(mut state) => {
+                    state.displays.clear();
+                    state.modes.clear();
+                    WireMessage::SunshineVirtualDisplayState {
+                        state: serde_json::to_value(state)?,
+                    }
+                }
+                Err(error) => WireMessage::SunshineVirtualDisplayError {
+                    message: format!("{error:#}"),
+                },
+            };
+            return transport::send(&mut stream, &response).await;
+        }
         WireMessage::SunshineClient {
             certificate_pem,
             output,
@@ -110,6 +128,57 @@ pub(crate) async fn serve(mut stream: Stream, peer: SocketAddr) -> ResultType<()
         );
     }
     result.and(revoked)
+}
+
+async fn remote_virtual_displays(
+    permit: &SessionPermit,
+    count: Option<u32>,
+) -> ResultType<base::session_protocol::virtual_display::VirtualDisplayState> {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        use crate::virtual_display_manager as displays;
+        use base::session_protocol::virtual_display::VirtualDisplayConfiguration;
+
+        if !crate::gpui_management::local_virtual_display_supported() {
+            bail!("此被控端不支持虚拟显示器。");
+        }
+        if let Some(count) = count {
+            let mut configuration = VirtualDisplayConfiguration {
+                count,
+                modes: Vec::new(),
+                persistent: false,
+            };
+            configuration.validate()?;
+            require_display_change_permission(permit)?;
+            let permit = permit.clone();
+            sunshine_host::configure_outputs(move || {
+                configuration.persistent = displays::configuration_state().persistent;
+                require_display_change_permission(&permit)?;
+                displays::configure_displays(&configuration)
+            })
+            .await
+        } else {
+            Ok(tokio::task::spawn_blocking(displays::configuration_state).await?)
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (permit, count);
+        bail!("此被控端不支持虚拟显示器。");
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn require_display_change_permission(permit: &SessionPermit) -> ResultType<()> {
+    use base::config::keys::{OPTION_ACCESS_MODE, OPTION_ENABLE_KEYBOARD};
+
+    require_permission(permit)?;
+    if Config::get_option(OPTION_ACCESS_MODE) == "view"
+        || !Config::get_bool_option(OPTION_ENABLE_KEYBOARD)
+    {
+        bail!("需要远程输入权限才能修改虚拟显示器。");
+    }
+    Ok(())
 }
 
 async fn run_session(

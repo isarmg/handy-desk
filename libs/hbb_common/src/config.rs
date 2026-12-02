@@ -118,8 +118,7 @@ pub fn is_service_ipc_postfix(postfix: &str) -> bool {
 // `ipc_path()` and Unix `ipc_path_for_uid()`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[inline]
-fn ipc_parent_dir_for_uid(uid: u32, postfix: &str) -> String {
-    let app_name = APP_NAME.read().unwrap().clone();
+fn ipc_parent_dir_for_app_uid(app_name: &str, uid: u32, postfix: &str) -> String {
     if is_service_ipc_postfix(postfix) {
         format!("/tmp/{app_name}-service")
     } else {
@@ -792,7 +791,7 @@ impl Config {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let mut path: PathBuf = {
                 let uid = unsafe { libc::geteuid() as u32 };
-                ipc_parent_dir_for_uid(uid, postfix).into()
+                ipc_parent_dir_for_app_uid(&APP_NAME.read().unwrap(), uid, postfix).into()
             };
             #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
             let mut path: PathBuf = format!("/tmp/{}", *APP_NAME.read().unwrap()).into();
@@ -817,7 +816,12 @@ impl Config {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn ipc_path_for_uid(uid: u32, postfix: &str) -> String {
-        let parent = ipc_parent_dir_for_uid(uid, postfix);
+        Self::ipc_path_for_app_uid(&APP_NAME.read().unwrap(), uid, postfix)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn ipc_path_for_app_uid(app_name: &str, uid: u32, postfix: &str) -> String {
+        let parent = ipc_parent_dir_for_app_uid(app_name, uid, postfix);
         format!("{parent}/ipc{postfix}")
     }
 

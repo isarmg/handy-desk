@@ -24,6 +24,8 @@ struct Record {
     enrolled: bool,
     server: String,
     binding: Binding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_installation_id: Option<Uuid>,
     credential: String,
 }
 impl Drop for Record {
@@ -32,19 +34,24 @@ impl Drop for Record {
     }
 }
 impl Record {
-    fn from_saved(saved: &SavedBinding, enrolled: bool) -> Self {
+    fn from_saved(saved: &SavedBinding, enrolled: bool, installation_id: Uuid) -> Self {
         Self {
             version: 1,
             enrolled,
             server: saved.server().as_str().to_owned(),
             binding: saved.binding().clone(),
+            owner_installation_id: (saved.binding().installation_id != installation_id)
+                .then_some(installation_id),
             credential: saved.credential().to_owned(),
         }
     }
     fn saved(&self, server: &ServerOrigin, installation_id: Uuid) -> Result<SavedBinding> {
         if self.version != 1
             || self.server != server.as_str()
-            || self.binding.installation_id != installation_id
+            || self
+                .owner_installation_id
+                .unwrap_or(self.binding.installation_id)
+                != installation_id
         {
             return Err(EnrollmentError::Storage);
         }
@@ -88,8 +95,8 @@ impl FileBindingStore {
             })
             .transpose()
     }
-    fn write(&self, saved: &SavedBinding, enrolled: bool) -> Result<()> {
-        if saved.binding().installation_id != self.installation_id {
+    fn write(&self, saved: &SavedBinding, enrolled: bool, host_scope: bool) -> Result<()> {
+        if !enrolled && !host_scope && saved.binding().installation_id != self.installation_id {
             return Err(EnrollmentError::Storage);
         }
         if enrolled {
@@ -104,7 +111,8 @@ impl FileBindingStore {
             }
         }
         let bytes = Zeroizing::new(
-            serde_json::to_vec(&Record::from_saved(saved, enrolled)).map_err(storage)?,
+            serde_json::to_vec(&Record::from_saved(saved, enrolled, self.installation_id))
+                .map_err(storage)?,
         );
         if bytes.len() > 4096 {
             return Err(EnrollmentError::Storage);
@@ -118,6 +126,32 @@ impl FileBindingStore {
                     EnrollmentError::Storage
                 }
             })
+    }
+    pub(crate) async fn create_host_scope(&self, saved: &SavedBinding) -> Result<()> {
+        let store = self.clone();
+        let saved = saved.clone();
+        tokio::task::spawn_blocking(move || store.write(&saved, false, true))
+            .await
+            .map_err(storage)?
+    }
+
+    pub(crate) async fn discard_pending(&self, server: &ServerOrigin) -> Result<()> {
+        let store = self.clone();
+        let server = server.clone();
+        tokio::task::spawn_blocking(move || {
+            if store
+                .read(&server)?
+                .is_some_and(|(record, _)| record.enrolled)
+            {
+                return Err(EnrollmentError::ExistingBinding);
+            }
+            store
+                .directory
+                .remove(&store.name(&server))
+                .map_err(storage)
+        })
+        .await
+        .map_err(storage)?
     }
     pub async fn forget(&self, server: &ServerOrigin) -> Result<()> {
         let store = self.clone();
@@ -144,14 +178,14 @@ impl BindingStore for FileBindingStore {
     async fn create(&self, pending: &SavedBinding) -> Result<()> {
         let store = self.clone();
         let saved = pending.clone();
-        tokio::task::spawn_blocking(move || store.write(&saved, false))
+        tokio::task::spawn_blocking(move || store.write(&saved, false, false))
             .await
             .map_err(storage)?
     }
     async fn mark_enrolled(&self, saved: &SavedBinding) -> Result<()> {
         let store = self.clone();
         let saved = saved.clone();
-        tokio::task::spawn_blocking(move || store.write(&saved, true))
+        tokio::task::spawn_blocking(move || store.write(&saved, true, false))
             .await
             .map_err(storage)?
     }
@@ -218,6 +252,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_scope_uses_the_canonical_binding_in_its_own_private_store() {
+        let (directory, local_id, saved) = fixture();
+        let mut canonical = saved.binding().clone();
+        canonical.installation_id = Uuid::new_v4();
+        let host = SavedBinding::restore(
+            saved.server().clone(),
+            canonical.clone(),
+            Zeroizing::new("b".repeat(64)),
+        )
+        .unwrap();
+        let store = FileBindingStore::open(&directory, local_id).unwrap();
+        assert!(store.create(&host).await.is_err());
+        store.create_host_scope(&host).await.unwrap();
+        let reopened = FileBindingStore::open(&directory, local_id).unwrap();
+        assert_eq!(
+            reopened
+                .load(host.server())
+                .await
+                .unwrap()
+                .unwrap()
+                .binding(),
+            &canonical
+        );
+        assert!(
+            FileBindingStore::open(&directory, canonical.installation_id)
+                .unwrap()
+                .load(host.server())
+                .await
+                .is_err()
+        );
+        reopened.mark_enrolled(&host).await.unwrap();
+        assert_eq!(
+            reopened.discard_pending(host.server()).await,
+            Err(EnrollmentError::ExistingBinding)
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
     async fn create_never_overwrites_existing_or_corrupt_binding() {
         let (directory, id, saved) = fixture();
         let store = FileBindingStore::open(&directory, id).unwrap();
@@ -261,7 +334,7 @@ mod tests {
             )
             .unwrap(),
         ] {
-            let bytes = serde_json::to_vec(&Record::from_saved(&replacement, false)).unwrap();
+            let bytes = serde_json::to_vec(&Record::from_saved(&replacement, false, id)).unwrap();
             fs::write(store.path(saved.server()), &bytes).unwrap();
             assert_eq!(
                 store.mark_enrolled(&loaded).await,

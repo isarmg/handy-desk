@@ -107,7 +107,7 @@ fn play(
     stop: &AtomicBool,
 ) -> ResultType<()> {
     let handler = &session.ui_handler;
-    let mode = profile.video_mode();
+    let mode = prepared.video_mode;
     let bitrate_kbps = profile.bitrate_kbps();
     let width = mode.width.get();
     let height = mode.height.get();

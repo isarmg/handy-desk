@@ -3,18 +3,20 @@ use hbb_common::{
     anyhow::anyhow,
     bail,
     base64::{engine::general_purpose::STANDARD, Engine as _},
-    log,
 };
 use std::{
     ffi::OsString,
     io, mem,
-    os::windows::ffi::OsStringExt,
+    os::windows::{
+        ffi::OsStringExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::{Path, PathBuf},
 };
 use windows::{
     core::{Interface, PCWSTR},
     Win32::{
-        Foundation::{self, CloseHandle, HANDLE},
+        Foundation::{self, HANDLE},
         System::{Com, SystemInformation, Threading},
         UI::{
             Shell::{
@@ -174,7 +176,7 @@ fn trusted_install_environment_from_paths(
     ))
 }
 
-pub(super) struct ShellComGuard;
+struct ShellComGuard;
 
 impl Drop for ShellComGuard {
     fn drop(&mut self) {
@@ -182,7 +184,7 @@ impl Drop for ShellComGuard {
     }
 }
 
-pub(super) fn initialize_shell_com() -> ResultType<Option<ShellComGuard>> {
+fn initialize_shell_com() -> ResultType<Option<ShellComGuard>> {
     let result = unsafe {
         Com::CoInitializeEx(
             None,
@@ -201,16 +203,6 @@ pub(super) fn initialize_shell_com() -> ResultType<Option<ShellComGuard>> {
     Ok(Some(ShellComGuard))
 }
 
-struct ProcessHandle(HANDLE);
-
-impl Drop for ProcessHandle {
-    fn drop(&mut self) {
-        if let Err(err) = unsafe { CloseHandle(self.0) } {
-            log::warn!("Failed to close elevated process handle: {err}");
-        }
-    }
-}
-
 fn elevated_working_directory(executable: &Path) -> ResultType<&Path> {
     executable
         .parent()
@@ -222,6 +214,25 @@ pub(super) fn run_elevated_and_wait(
     parameters: &str,
     show: bool,
 ) -> ResultType<u32> {
+    let process = launch_elevated(executable, parameters, show)?;
+    let handle = HANDLE(process.as_raw_handle());
+    let wait_result = unsafe { Threading::WaitForSingleObject(handle, Threading::INFINITE) };
+    if wait_result == Foundation::WAIT_FAILED {
+        return Err(io::Error::last_os_error().into());
+    }
+    if wait_result != Foundation::WAIT_OBJECT_0 {
+        bail!("Unexpected elevated process wait result: {}", wait_result.0);
+    }
+    let mut exit_code = 0;
+    unsafe { Threading::GetExitCodeProcess(handle, &mut exit_code) }?;
+    Ok(exit_code)
+}
+
+pub(crate) fn launch_elevated(
+    executable: &Path,
+    parameters: &str,
+    show: bool,
+) -> ResultType<OwnedHandle> {
     let parameter_chars = parameters.encode_utf16().count();
     if parameter_chars >= WIN7_SHELL_EXECUTE_MAX_PARAMETER_CHARS {
         bail!("Elevated command is too long: {parameter_chars} UTF-16 characters");
@@ -246,20 +257,11 @@ pub(super) fn run_elevated_and_wait(
         WindowsAndMessaging::SW_HIDE.0
     };
     unsafe { Shell::ShellExecuteExW(&mut info) }?;
-    if info.hProcess.0.is_null() {
+    if info.hProcess.is_invalid() {
         bail!("Windows did not return an elevated process handle");
     }
-    let process = ProcessHandle(info.hProcess);
-    let wait_result = unsafe { Threading::WaitForSingleObject(process.0, Threading::INFINITE) };
-    if wait_result == Foundation::WAIT_FAILED {
-        return Err(io::Error::last_os_error().into());
-    }
-    if wait_result != Foundation::WAIT_OBJECT_0 {
-        bail!("Unexpected elevated process wait result: {}", wait_result.0);
-    }
-    let mut exit_code = 0;
-    unsafe { Threading::GetExitCodeProcess(process.0, &mut exit_code) }?;
-    Ok(exit_code)
+    // SEE_MASK_NOCLOSEPROCESS transfers ownership of the returned process handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) })
 }
 
 // Escape `^` before using it to escape `&` so both survive nested cmd.exe parsing.

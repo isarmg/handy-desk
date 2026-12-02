@@ -60,29 +60,40 @@ pub(crate) async fn display(request: DisplayRequest) -> super::Reply {
         if !crate::gpui_host::is_host() {
             return super::Reply::error("Local virtual display configuration requires host mode");
         }
-        let result = hbb_common::tokio::task::spawn_blocking(
-            move || -> hbb_common::ResultType<serde_json::Value> {
+        let result = async {
+            use crate::virtual_display_manager as displays;
+
+            let changes_outputs = match &request {
+                DisplayRequest::Query => false,
+                DisplayRequest::Prepare => cfg!(windows),
+                DisplayRequest::Configure { configuration } => {
+                    configuration.validate()?;
+                    true
+                }
+            };
+            let operation = move || -> hbb_common::ResultType<serde_json::Value> {
                 let state = match request {
-                    DisplayRequest::Query => crate::virtual_display_manager::configuration_state(),
-                    DisplayRequest::Prepare => {
-                        crate::virtual_display_manager::prepare_configuration()?
-                    }
+                    DisplayRequest::Query => displays::configuration_state(),
+                    DisplayRequest::Prepare => displays::prepare_configuration()?,
                     DisplayRequest::Configure { configuration } => {
-                        configuration.validate()?;
-                        crate::virtual_display_manager::configure_displays(&configuration)?
+                        displays::configure_displays(&configuration)?
                     }
                 };
                 Ok(serde_json::to_value(state)?)
-            },
-        )
+            };
+            if changes_outputs {
+                super::sunshine_host::configure_outputs(operation).await
+            } else {
+                hbb_common::tokio::task::spawn_blocking(operation).await?
+            }
+        }
         .await;
         match result {
-            Ok(Ok(value)) => super::Reply {
+            Ok(value) => super::Reply {
                 value: Some(value),
                 error: None,
             },
-            Ok(Err(error)) => super::Reply::error(format!("{error:#}")),
-            Err(error) => super::Reply::error(error),
+            Err(error) => super::Reply::error(format!("{error:#}")),
         }
     }
     #[cfg(not(all(any(windows, target_os = "macos"), feature = "gpui-host")))]

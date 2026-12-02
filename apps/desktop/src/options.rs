@@ -168,11 +168,11 @@ impl Default for Options {
 fn help_text() -> String {
     let (name, normal) = if cfg!(feature = "native-host") {
         let normal = if cfg!(windows) {
-            "handy-desk.exe opens the controller. Open host settings from its home screen or use --host with administrator approval.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)\nHost settings use the installed SYSTEM service."
+            "handy-desk.exe opens the controller. Switch to host settings in the same window or start there with --host. Host settings require administrator approval and use the installed SYSTEM service.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent)"
         } else if crate::virtual_display_cli::SUPPORTED_BUILD {
-            "handy-desk opens the controller. Open host settings from its home screen or use --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
+            "handy-desk opens the controller. Switch to host settings in the same window or start there with --host.\n  --virtual-display-status\n  --virtual-display-configure JSON (count, modes, persistent=false)"
         } else {
-            "handy-desk opens the controller. Open host settings from its home screen or use --host."
+            "handy-desk opens the controller. Switch to host settings in the same window or start there with --host."
         };
         ("Handy Desk Desktop", normal)
     } else if cfg!(feature = "live-session") {
@@ -240,7 +240,8 @@ mod tests {
 
     #[test]
     #[cfg(feature = "native-host")]
-    fn host_settings_share_the_desktop_executable() {
+    fn host_settings_can_be_the_initial_page_of_the_desktop_app() {
+        assert!(help_text().contains("host settings in the same window"));
         assert!(parse(&["--host"]).unwrap().host);
         assert!(parse(&["--host", "--diagnostic"]).is_err());
         assert!(parse(&["--host", "--state-dir", "/tmp/handy-desk-isolated"]).is_err());

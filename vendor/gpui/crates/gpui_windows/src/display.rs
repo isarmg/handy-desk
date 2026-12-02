@@ -17,7 +17,8 @@ use windows::{
 
 use crate::logical_point;
 use gpui::{
-    Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, point, refresh_interval_from_hz, size,
+    Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size, point,
+    refresh_interval_from_hz, size,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -146,6 +147,10 @@ impl PlatformDisplay for WindowsDisplay {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    fn physical_size(&self) -> Option<Size<DevicePixels>> {
+        Some(self.physical_bounds.size)
     }
 
     fn visible_bounds(&self) -> Bounds<Pixels> {

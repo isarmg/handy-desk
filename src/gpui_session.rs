@@ -19,6 +19,8 @@ pub use connection::{
 pub use connection::{connect_direct_mobile, connect_interactive, connect_touch};
 mod controls;
 mod virtual_display;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use virtual_display::remote_virtual_displays;
 pub use virtual_display::{VirtualDisplayConfiguration, VirtualDisplayMode, VirtualDisplayResult, VirtualDisplayScreen, VirtualDisplayState};
 pub use controls::{BitrateMode, MediaControls, ResolutionMode, VirtualDisplayRequest};
 mod cursor;

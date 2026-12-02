@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 use base::{config::keys, direct_transport::client::DIRECT_PORT};
 
@@ -7,7 +7,7 @@ use hbb_common::{allow_err, config, sleep, tokio};
 use hbb_common::{config::Config, log};
 
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
-static DIRECT_SERVER_RUNNING: AtomicBool = AtomicBool::new(false);
+static LISTENING_PORT: AtomicU16 = AtomicU16::new(0);
 
 pub struct DirectServer;
 
@@ -36,7 +36,47 @@ pub(crate) fn get_direct_port() -> u16 {
 }
 
 pub fn direct_server_running() -> bool {
-    DIRECT_SERVER_RUNNING.load(Ordering::Acquire)
+    listening_port().is_some()
+}
+
+pub(crate) fn listening_port() -> Option<u16> {
+    let port = LISTENING_PORT.load(Ordering::Acquire);
+    (port != 0).then_some(port)
+}
+
+#[cfg(feature = "gpui-host")]
+pub(crate) async fn set_listen_port(port: u16) -> hbb_common::ResultType<u16> {
+    if port == 0 {
+        hbb_common::bail!("监听端口须为 1–65535");
+    }
+    if get_direct_port() != port {
+        // An occupied port must not replace the current working configuration.
+        let probe = hbb_common::tcp::listen_any_exclusive(port)
+            .await
+            .map_err(|error| hbb_common::anyhow::anyhow!("无法监听 TCP {port}：{error}"))?;
+        Config::set_option(keys::OPTION_DIRECT_ACCESS_PORT.into(), port.to_string());
+        if get_direct_port() != port {
+            hbb_common::bail!("系统配置限制了监听端口");
+        }
+        drop(probe);
+    }
+    Ok(port)
+}
+
+#[cfg(all(test, feature = "gpui-host"))]
+mod listen_port_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_invalid_or_occupied_port_keeps_the_current_setting() {
+        let saved = get_direct_port();
+        let occupied = hbb_common::tcp::listen_any(0).await.unwrap();
+        assert!(set_listen_port(0).await.is_err());
+        assert!(set_listen_port(occupied.local_addr().unwrap().port())
+            .await
+            .is_err());
+        assert_eq!(get_direct_port(), saved);
+    }
 }
 
 #[cfg(feature = "gpui-host")]
@@ -57,7 +97,7 @@ async fn direct_server() {
         let restarted = RESTART_REQUESTED.swap(false, Ordering::SeqCst);
         if disabled || port != requested_port || restarted {
             listener = None;
-            DIRECT_SERVER_RUNNING.store(false, Ordering::Release);
+            LISTENING_PORT.store(0, Ordering::Release);
         }
         if disabled {
             crate::management::sunshine_host::stop().await;
@@ -66,7 +106,7 @@ async fn direct_server() {
         }
         if listener.is_none() {
             port = requested_port;
-            match hbb_common::tcp::listen_any(port).await {
+            match hbb_common::tcp::listen_any_exclusive(port).await {
                 Ok(bound) => {
                     if let Err(error) = crate::management::sunshine_host::ready().await {
                         hbb_common::throttled_log!(
@@ -80,7 +120,7 @@ async fn direct_server() {
                     }
                     log::info!("Direct server listening on port {}", port);
                     listener = Some(bound);
-                    DIRECT_SERVER_RUNNING.store(true, Ordering::Release);
+                    LISTENING_PORT.store(port, Ordering::Release);
                 }
                 Err(err) => {
                     hbb_common::throttled_log!(
@@ -110,7 +150,8 @@ async fn direct_server() {
                 };
                 tokio::spawn(async move {
                     let stream = hbb_common::Stream::from(stream, local_addr);
-                    if let Err(err) = crate::management::sunshine_session::serve(stream, addr).await {
+                    if let Err(err) = crate::management::sunshine_session::serve(stream, addr).await
+                    {
                         hbb_common::throttled_log!(
                             std::time::Duration::from_secs(60),
                             warn,

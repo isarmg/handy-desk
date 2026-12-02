@@ -139,6 +139,15 @@ pub enum WireMessage {
     SunshineOutputs {
         names: Vec<String>,
     },
+    SunshineVirtualDisplayRequest {
+        count: Option<u32>,
+    },
+    SunshineVirtualDisplayState {
+        state: serde_json::Value,
+    },
+    SunshineVirtualDisplayError {
+        message: String,
+    },
     SunshineReady {
         certificate_pem: String,
         https_port: u16,
@@ -152,6 +161,20 @@ pub enum WireMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_display_query_is_distinct_from_removing_displays() {
+        for count in [None, Some(0)] {
+            let packet =
+                serde_json::to_vec(&WireMessage::SunshineVirtualDisplayRequest { count }).unwrap();
+            let WireMessage::SunshineVirtualDisplayRequest { count: decoded } =
+                serde_json::from_slice(&packet).unwrap()
+            else {
+                panic!("Expected a virtual display request");
+            };
+            assert_eq!(decoded, count);
+        }
+    }
 
     #[test]
     fn sunshine_default_messages_keep_the_original_wire_shape() {

@@ -41,7 +41,7 @@ impl ManagementPanel {
             .child("新会话画质")
             .children(
                 [
-                    ("standard-stream-profile", "标准 720p / 60 FPS", false),
+                    ("standard-stream-profile", "标准 跟随本机 / 60 FPS", false),
                     ("low-bandwidth-stream-profile", "低带宽 720p / 30 FPS", true),
                 ]
                 .into_iter()
@@ -137,7 +137,8 @@ impl ManagementPanel {
                 command
                     .arg("--session-window")
                     .arg(&key.device_id)
-                    .stdin(Stdio::null());
+                    .stdin(Stdio::null())
+                    .kill_on_drop(true);
                 if let Some(endpoint) = endpoint {
                     command.arg("--endpoint").arg(endpoint);
                 }

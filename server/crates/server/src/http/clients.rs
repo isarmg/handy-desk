@@ -113,6 +113,7 @@ pub(super) async fn client_connect(
         .clone()
         .ok_or(AppError::Unauthorized)?;
     let binding = db::binding(&state.pool, &device).await?;
+    let endpoint = device.endpoint_binding(binding.manager_id)?;
     let backend = device.backend()?;
     let (subprotocol, compact) = match headers
         .get("sec-websocket-protocol")
@@ -126,7 +127,7 @@ pub(super) async fn client_connect(
         }
         _ => return Err(AppError::BadRequest("Client 子协议不支持".into())),
     };
-    let permit = state.client_slots.acquire(&binding.device_id.to_string())?;
+    let permit = state.client_slots.acquire(&device.device_id)?;
     let request_id = headers
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())
@@ -141,7 +142,7 @@ pub(super) async fn client_connect(
             let mut pending = None;
             let session = uuid::Uuid::new_v4().to_string();
             tracing::info!(event = "management.instance.connected", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str());
-            if let Err(error) = serve_client(&state, socket, device, &binding, &authenticated_credential_hash, SocketSession { id: &session, compact }, &mut pending).await {
+            if let Err(error) = serve_client(&state, socket, device, &binding, &authenticated_credential_hash, SocketSession { id: &session, compact, endpoint: &endpoint }, &mut pending).await {
                 tracing::warn!(event = "management.instance.connection_failed", instance_id = %binding.device_id, instance_type = backend.as_str(), task_id = session.as_str(), request_id = request_id.as_str(), error = ?error, "client session ended with an error");
             }
             if let Some(operation) = pending
@@ -151,7 +152,7 @@ pub(super) async fn client_connect(
                     request_id = request_id.as_str(), error = ?error,
                     "pending operation cleanup failed");
             }
-            let id = binding.device_id.to_string();
+            let id = endpoint.device_id.to_string();
             match sqlx::query(
                 "UPDATE devices SET session_id=NULL WHERE device_id=? AND session_id=?",
             )
@@ -215,6 +216,7 @@ pub(super) fn result_completes_pending(
 struct SocketSession<'a> {
     id: &'a str,
     compact: bool,
+    endpoint: &'a Binding,
 }
 
 const FULL_POLICY_INTERVAL: Duration = Duration::from_secs(60);
@@ -381,7 +383,12 @@ async fn serve_client(
     if &hello != binding || capabilities.validate().is_err() {
         return Err(AppError::Unauthorized);
     }
-    let id = binding.device_id.to_string();
+    let endpoint = socket_session.endpoint;
+    let id = endpoint.device_id.to_string();
+    let desktop_host = policy_identity.desktop_controller_id.is_some();
+    if desktop_host && active_operation.is_some() {
+        return Err(AppError::Unauthorized);
+    }
     if capabilities.backend != policy_identity.backend()? {
         return Err(AppError::Unauthorized);
     }
@@ -394,7 +401,7 @@ async fn serve_client(
     let wake = state.operations.wake_for_device(&id);
     let hello_at = db::now_micros()?;
     let changed=sqlx::query("UPDATE devices SET session_id=?,last_seen_at_micros=?,capabilities_json=?,addresses_json=NULL,addresses_at_micros=NULL WHERE device_id=? AND installation_id=? AND revoked_at_micros IS NULL AND credential_hash=?")
-        .bind(session).bind(hello_at).bind(capabilities_json).bind(&id).bind(binding.installation_id.to_string()).bind(authenticated_credential_hash).execute(&state.pool).await?.rows_affected();
+        .bind(session).bind(hello_at).bind(capabilities_json).bind(&id).bind(endpoint.installation_id.to_string()).bind(authenticated_credential_hash).execute(&state.pool).await?.rows_affected();
     if changed != 1 {
         return Err(AppError::Unauthorized);
     }
@@ -404,8 +411,11 @@ async fn serve_client(
     let mut reported = state
         .compact_policy
         .then(|| ReportedPresence::new(hello_at));
+    let initial = read_compact_policy(state, &mut socket, &policy_identity, session).await?;
+    for peer in initial.shape.online_endpoints() {
+        state.operations.wake_for_device(peer).notify_one();
+    }
     let (initial_policy, compact_revision) = if let Some(compact) = compact.as_mut() {
-        let initial = read_compact_policy(state, &mut socket, &policy_identity, session).await?;
         let policy = initial
             .shape
             .clone()
@@ -414,17 +424,12 @@ async fn serve_client(
         (policy, Some(revision))
     } else {
         (
-            crate::access::policy(&state.pool, &state.secrets, &policy_identity, Some(session))
-                .await?,
+            initial
+                .shape
+                .materialize(&state.secrets, &policy_identity)?,
             None,
         )
     };
-    for peer in initial_policy.peers.iter().filter(|peer| peer.online) {
-        state
-            .operations
-            .wake_for_device(&peer.binding.device_id.to_string())
-            .notify_one();
-    }
     if let Some(snapshot) = compact_revision {
         send(
             &mut socket,
@@ -446,7 +451,7 @@ async fn serve_client(
     if let Some(active) = active_operation {
         let operation = state
             .operations
-            .receipt_operation(&active.operation_id, binding)
+            .receipt_operation(&active.operation_id, endpoint)
             .await?;
         if state
             .operations
@@ -466,7 +471,7 @@ async fn serve_client(
         *pending = Some(
             state
                 .operations
-                .receipt_operation(&active.operation_id, binding)
+                .receipt_operation(&active.operation_id, endpoint)
                 .await?,
         );
     }
@@ -501,18 +506,18 @@ async fn serve_client(
                 let mut presence_changed = false;
                 // Application heartbeats maintain liveness; control frames still fence revocation.
                 let revoked = if matches!(&frame, Message::Ping(_) | Message::Pong(_)) {
-                    !db::current_session(&state.pool, binding, session).await?
+                    !db::current_session(&state.pool, endpoint, session).await?
                 } else if matches!(&message, Some(ClientMessage::Heartbeat { .. })) {
                     false
                 } else if let Some(reported) = reported.as_mut() {
                     let now = db::now_micros()?;
-                    let touched = db::touch_session_at(&state.pool, binding, session, now).await?;
+                    let touched = db::touch_session_at(&state.pool, endpoint, session, now).await?;
                     if touched {
                         presence_changed = reported.touch(now);
                     }
                     !touched
                 } else {
-                    !db::touch_session(&state.pool, binding, session).await?
+                    !db::touch_session(&state.pool, endpoint, session).await?
                 };
                 if revoked {
                     let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
@@ -530,7 +535,7 @@ async fn serve_client(
                         match message.expect("invariant: text frame was parsed above"){
                             ClientMessage::Heartbeat{diagnostics,addresses}=>{
                                 let now = match crate::access::record_heartbeat(
-                                    &state.pool, binding, session, instance_role,
+                                    &state.pool, endpoint, session, instance_role,
                                     capabilities.backend, diagnostics.as_ref(), &addresses,
                                 ).await {
                                     Err(AppError::Unauthorized) => {
@@ -544,7 +549,7 @@ async fn serve_client(
                                 }
                             }
                             ClientMessage::Progress{operation_id,fingerprint}=>{
-                                let operation=state.operations.receipt_operation(&operation_id,binding).await?;
+                                let operation=state.operations.receipt_operation(&operation_id,endpoint).await?;
                                 if state.operations.task(&operation)?.fingerprint().map_err(|_|AppError::Unauthorized)?.as_str()!=fingerprint{return Err(AppError::Unauthorized);}
                                 if pending.as_ref().is_none_or(|op|op.operation.operation_id==operation_id){
                                     if pending.is_none(){dispatched=Instant::now();*pending=Some(operation);}
@@ -557,13 +562,13 @@ async fn serve_client(
                                     && snapshot.backend != capabilities.backend {
                                     return Err(AppError::BadRequest("Client 诊断类型与实例不匹配".into()));
                                 }
-                                let operation = if let Some(operation)=pending.as_ref().filter(|op|op.operation.operation_id==operation_id){operation.clone()}else{state.operations.receipt_operation(&operation_id,binding).await?};
+                                let operation = if let Some(operation)=pending.as_ref().filter(|op|op.operation.operation_id==operation_id){operation.clone()}else{state.operations.receipt_operation(&operation_id,endpoint).await?};
                                 let fingerprint=state.operations.task(&operation)?.fingerprint().map_err(|_|AppError::Unauthorized)?;
                                 let report_digest=device_management_protocol::report_digest(&report).map_err(|_|AppError::Unauthorized)?;
                                 state.operations.accept_replayed_result(&operation,session,report).await?;
                                 if result_completes_pending(pending.as_ref().map(|op|op.operation.operation_id.as_str()), awaiting_inspection_start, &operation_id){*pending=None;wake.notify_one();}
                                 // Only acknowledge after the transaction has durably committed.
-                                let accepted=state.operations.receipt_operation(&operation_id,binding).await?;
+                                let accepted=state.operations.receipt_operation(&operation_id,endpoint).await?;
                                 let finalized=!matches!(accepted.operation.state,xcss::operations::OperationState::Pending|xcss::operations::OperationState::Running|xcss::operations::OperationState::Unknown);
                                 send(&mut socket,ManagerMessage::ResultAccepted{operation_id,fingerprint,report_digest,finalized}).await?;
                             }
@@ -584,7 +589,7 @@ async fn serve_client(
                         if compact.shape_changed(&projection.shape) {
                             send_compact_snapshot(state, &mut socket, &policy_identity, compact, projection.shape).await?;
                         }
-                    } else if !db::current_session(&state.pool, binding, session).await? {
+                    } else if !db::current_session(&state.pool, endpoint, session).await? {
                         let _ = send(&mut socket, ManagerMessage::Revoked {}).await;
                         return Err(AppError::Unauthorized);
                     }
@@ -600,8 +605,8 @@ async fn serve_client(
                     };
                     send(&mut socket, ManagerMessage::AccessPolicy { policy: Box::new(policy) }).await?;
                 }
-                if pending.is_none(){
-                    let (operation,mode)=if let Some(unknown)=state.operations.uncertain(&id, &binding.installation_id).await?{
+                if pending.is_none() && !desktop_host {
+                    let (operation,mode)=if let Some(unknown)=state.operations.uncertain(&id, &endpoint.installation_id).await?{
                         if inspected.insert(unknown.operation.operation_id.clone()) {
                             (Some(unknown),DeliveryMode::InspectOnly)
                         } else {

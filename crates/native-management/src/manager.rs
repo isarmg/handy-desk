@@ -1,7 +1,9 @@
 use crate::{
     account::{EMAIL_MAX_BYTES, valid_email, valid_password},
     binding_store::FileBindingStore,
-    enrollment::{BindingStore, EnrollmentClient, EnrollmentError, SavedBinding, ServerOrigin},
+    enrollment::{
+        BindingStore, EnrollmentClient, EnrollmentError, SavedBinding, ServerOrigin, new_credential,
+    },
     identity::ApplicationIdentity,
     journal::FileJournal,
     private_fs::PrivateDirectory,
@@ -12,12 +14,13 @@ use device_management::{
     engine::Executor,
     host::{HostError, RustDeskHost},
     protocol::{
-        self, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode, HostAddress,
-        InstanceRole, SessionKey,
+        self, Binding, Capabilities, ClientOs, DiagnosticSnapshot, ExecutionMode, HostActivation,
+        HostActivationRequest, HostAddress, InstanceRole, SessionKey,
     },
     transport::{AccessObservation, HealthObservation, TransportError},
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     sync::{Arc, RwLock},
@@ -128,6 +131,23 @@ pub enum Request {
     Unbind {},
     SetAddresses {
         addresses: Vec<HostAddress>,
+    },
+    PrepareHostActivation {
+        server: String,
+        binding: Binding,
+    },
+    IssueHostActivation {
+        target: HostActivationRequest,
+    },
+    CompleteHostActivation {
+        server: String,
+        account: String,
+        activation: HostActivation,
+        addresses: Vec<HostAddress>,
+    },
+    HostListenPort {},
+    SetHostListenPort {
+        port: u16,
     },
     Target {
         device_id: uuid::Uuid,
@@ -460,6 +480,27 @@ impl NativeManager {
                     self.set_addresses(addresses).await?;
                     serde_json::to_value(self.status()).map_err(storage)?
                 }
+                Request::PrepareHostActivation { server, binding } => {
+                    serde_json::to_value(self.prepare_host_activation(&server, binding).await?)
+                        .map_err(storage)?
+                }
+                Request::IssueHostActivation { target } => {
+                    serde_json::to_value(self.issue_host_activation(target).await?)
+                        .map_err(storage)?
+                }
+                Request::CompleteHostActivation {
+                    server,
+                    account,
+                    activation,
+                    addresses,
+                } => {
+                    self.complete_host_activation(&server, account, activation, addresses)
+                        .await?;
+                    serde_json::to_value(self.status()).map_err(storage)?
+                }
+                Request::HostListenPort {} | Request::SetHostListenPort { .. } => {
+                    return Err(Error::Denied);
+                }
                 Request::Unbind {} => {
                     self.unbind().await?;
                     serde_json::to_value(self.status()).map_err(storage)?
@@ -515,6 +556,9 @@ impl NativeManager {
         addresses: Vec<HostAddress>,
     ) -> Result<()> {
         let password = zeroize::Zeroizing::new(password);
+        if self.identity.role != InstanceRole::Controller {
+            return Err(Error::Denied);
+        }
         let origin = ServerOrigin::parse(server)?;
         let name = name.trim();
         protocol::validate_addresses(&addresses).map_err(|_| Error::Invalid)?;
@@ -557,6 +601,102 @@ impl NativeManager {
             addresses,
         }))
         .await?;
+        self.stop_owner().await?;
+        *self.binding.write().unwrap() = Some(saved.binding().clone());
+        self.start_owner().await;
+        Ok(())
+    }
+
+    async fn prepare_host_activation(
+        &self,
+        server: &str,
+        binding: Binding,
+    ) -> Result<HostActivationRequest> {
+        if self.identity.role != InstanceRole::Controlled {
+            return Err(Error::Denied);
+        }
+        let origin = ServerOrigin::parse(server)?;
+        let _guard = self.gate.lock().await;
+        if self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.server != origin)
+        {
+            return Err(Error::Denied);
+        }
+        let existing = self.store.load(&origin).await?;
+        let saved = if let Some(saved) = existing.filter(|saved| saved.binding() == &binding) {
+            saved
+        } else {
+            self.store.discard_pending(&origin).await?;
+            let saved = SavedBinding::restore(origin, binding, new_credential()?)?;
+            self.store.create_host_scope(&saved).await?;
+            saved
+        };
+        Ok(HostActivationRequest {
+            installation_id: self.installation_id,
+            credential_sha256: hex::encode(Sha256::digest(saved.credential().as_bytes())),
+        })
+    }
+
+    async fn issue_host_activation(&self, target: HostActivationRequest) -> Result<HostActivation> {
+        if self.identity.role != InstanceRole::Controller {
+            return Err(Error::Denied);
+        }
+        let _guard = self.gate.lock().await;
+        let origin = self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .filter(|s| s.account.is_some())
+            .map(|s| s.server.clone())
+            .ok_or(Error::Denied)?;
+        let saved = self.store.load(&origin).await?.ok_or(Error::Denied)?;
+        let client = EnrollmentClient::new(origin, self.identity)?;
+        Ok(client.issue_host_activation(&saved, &target).await?)
+    }
+
+    async fn complete_host_activation(
+        self: &Arc<Self>,
+        server: &str,
+        account: String,
+        activation: HostActivation,
+        addresses: Vec<HostAddress>,
+    ) -> Result<()> {
+        if self.identity.role != InstanceRole::Controlled || !valid_email(&account) {
+            return Err(Error::Denied);
+        }
+        protocol::validate_addresses(&addresses).map_err(|_| Error::Invalid)?;
+        let origin = ServerOrigin::parse(server)?;
+        let _guard = self.gate.lock().await;
+        if self
+            .settings
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.server != origin || s.account.as_deref() != Some(account.as_str()))
+        {
+            return Err(Error::Denied);
+        }
+        let saved = self.store.load(&origin).await?.ok_or(Error::Denied)?;
+        if saved.binding() != &activation.binding {
+            return Err(Error::Denied);
+        }
+        let client = EnrollmentClient::new(origin.clone(), self.identity)?;
+        client
+            .redeem_host_activation(&saved, self.installation_id, activation.ticket)
+            .await?;
+        self.save_settings(Some(Settings {
+            version: 1,
+            server: origin,
+            account: Some(account),
+            addresses,
+        }))
+        .await?;
+        self.store.mark_enrolled(&saved).await?;
         self.stop_owner().await?;
         *self.binding.write().unwrap() = Some(saved.binding().clone());
         self.start_owner().await;

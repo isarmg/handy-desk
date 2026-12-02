@@ -25,7 +25,7 @@ One-KVM 管理 owner 复用 Handy Desk 的管理客户端、受保护存储、�
 
 ## 数据格式
 
-服务端安装使用 schema revision 6 / application_version v6。
+服务端安装使用 schema revision 7 / application_version v7。
 
 ## 验证边界
 

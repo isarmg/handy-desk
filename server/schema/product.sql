@@ -7,6 +7,10 @@ CREATE TABLE devices (
     name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 32),
     role TEXT NOT NULL CHECK(role IN ('controller','controlled')),
     backend TEXT NOT NULL DEFAULT 'rustdesk' CHECK(backend IN ('rustdesk','one_kvm')),
+    desktop_controller_id TEXT UNIQUE REFERENCES devices(device_id) ON DELETE CASCADE
+        CHECK(desktop_controller_id IS NULL OR (
+            desktop_controller_id != device_id AND role = 'controlled' AND backend = 'rustdesk'
+        )),
     installation_id TEXT UNIQUE CHECK(installation_id IS NULL OR length(installation_id) = 36),
     credential_hash BLOB UNIQUE CHECK(credential_hash IS NULL OR length(credential_hash) = 32),
     enrollment_hash BLOB UNIQUE CHECK(enrollment_hash IS NULL OR length(enrollment_hash) = 32),
@@ -75,6 +79,15 @@ CREATE TABLE account_devices (
     UNIQUE(account_id, installation_id)
 );
 CREATE INDEX account_devices_account_idx ON account_devices(account_id, device_id);
+CREATE TABLE desktop_host_activations (
+    controller_id TEXT PRIMARY KEY REFERENCES account_devices(device_id) ON DELETE CASCADE,
+    controller_credential_hash BLOB NOT NULL CHECK(length(controller_credential_hash) = 32),
+    ticket_hash BLOB NOT NULL UNIQUE CHECK(length(ticket_hash) = 32),
+    host_installation_id TEXT NOT NULL CHECK(length(host_installation_id) = 36),
+    host_credential_hash BLOB NOT NULL CHECK(length(host_credential_hash) = 32),
+    expires_at_micros INTEGER NOT NULL,
+    consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0, 1))
+);
 CREATE TABLE account_device_grants (
     device_id TEXT NOT NULL REFERENCES account_devices(device_id) ON DELETE CASCADE,
     recipient_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,

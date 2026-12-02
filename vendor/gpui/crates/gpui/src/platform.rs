@@ -615,6 +615,11 @@ pub trait PlatformDisplay: Debug {
     /// Get the bounds for this display
     fn bounds(&self) -> Bounds<Pixels>;
 
+    /// Get the active display size in device pixels, when the platform reports it.
+    fn physical_size(&self) -> Option<Size<DevicePixels>> {
+        None
+    }
+
     /// The time between the display's refreshes. Variable refresh rate
     /// displays report their maximum rate. `None` when the platform doesn't
     /// report it.
