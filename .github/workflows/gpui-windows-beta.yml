@@ -248,8 +248,6 @@ jobs:
           ./.github/scripts/test-gpui-root-filter.ps1 -Filter "clipboard::proto::tests" -ExpectedPassed 3
           ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui_session::tests"
           ./.github/scripts/test-gpui-root-filter.ps1 -Filter "gpui_session::controls::tests::legacy_virtual_display" -ExpectedPassed 2
-            throw 'Legacy virtual display regressions did not pass both tests'
-          }
       - name: Test independent audio playback backlogs
         if: ${{ !inputs.build_only }}
         run: ./.github/scripts/test-gpui-root-filter.ps1 -Filter "client::audio_state_tests::playback_sessions_shrink_backlogs_independently"
