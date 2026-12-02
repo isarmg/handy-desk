@@ -171,10 +171,11 @@ def verify_metadata(directory, kind, sha, version):
         raise ValueError(f'Wrong source revision, package version, or capabilities in {kind} candidate')
 
 
-def verify_checksums(directory):
+def verify_checksums(directory, *, required=()):
     manifests = [file for file in directory.iterdir() if file.name.endswith(('.sha256', 'SHA256SUMS.txt')) or file.name == 'SHA256SUMS']
     if not manifests:
         raise ValueError('Candidate has no checksum manifest')
+    missing = set(required)
     for manifest in manifests:
         for line in manifest.read_text().splitlines():
             match = re.fullmatch(r'([0-9a-fA-F]{64})\s+\*?(.+)', line)
@@ -186,6 +187,9 @@ def verify_checksums(directory):
                 raise ValueError(f'Invalid checksum target: {name}')
             if sha256_file(file) != match[1].lower():
                 raise ValueError(f'Checksum mismatch: {name}')
+            missing.discard(name)
+    if missing:
+        raise ValueError(f'Missing required candidate checksums: {", ".join(sorted(missing))}')
 
 
 def extract(archive, output):
@@ -228,7 +232,8 @@ def collect(repo, sha, version, output):
                 directory = temporary / 'files'
                 extract(archive, directory)
                 verify_metadata(directory, kind, sha, version)
-                verify_checksums(directory)
+                required = (f'handy-desk-{version}-windows11-x86_64-unsigned-setup.msi',) if kind == 'windows' else ()
+                verify_checksums(directory, required=required)
                 for file in directory.iterdir():
                     if not file.is_file():
                         raise ValueError(f'Unexpected nested release payload: {name}')

@@ -29,10 +29,13 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid package version' }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $profileSuffix = if ($env:NATIVE_BUILD_PROFILE -eq 'stream-debug') { '-debug' } else { '' }
-$installer = Join-Path $root "dist/desktop/handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.exe"
+$installer = Join-Path $root "dist/desktop/handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.msi"
 $installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Handy Desk'
 $exe = Join-Path $installed 'handy-desk.exe'
-$key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk'
+$uninstallRegistry = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$productName = 'Handy Desk Desktop (unsigned)'
+$productVersion = ($env:PACKAGE_VERSION -split '-', 2)[0]
+$installerLogDirectory = Join-Path $env:RUNNER_TEMP 'host-msi'
 $systemProfile = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\S-1-5-18').ProfileImagePath)
 $state = Join-Path $systemProfile 'AppData/Local/handy-desk-host'
 $identity = Join-Path $state 'installation.uuid'
@@ -44,19 +47,31 @@ $firewallNames = @('Handy Desk Host TCP', 'Handy Desk Host UDP', 'Handy Desk Sun
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Refusing to test over existing Handy Desk firewall rules'
 }
-if ('Handy Desk Host' -in $servicesBefore -or (Test-Path $installed) -or (Test-Path $key) -or (Test-Path $state)) {
+function Get-InstallerRegistration {
+    Get-ItemProperty -Path "$uninstallRegistry\*" | Where-Object {
+        $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq $productName
+    }
+}
+if ('Handy Desk Host' -in $servicesBefore -or (Test-Path $installed) -or
+    (Get-InstallerRegistration) -or (Test-Path $state)) {
     throw 'Refusing to test over an existing host installation or management identity'
 }
-if (-not (Test-Path $installer)) { throw 'Host candidate installer is missing' }
+if (-not (Test-Path $installer -PathType Leaf)) { throw 'Host candidate MSI is missing' }
+New-Item -ItemType Directory -Path $installerLogDirectory -Force | Out-Null
 
-function Invoke-Installer([string] $Path, [string] $Arguments = '/S') {
-    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru
+function Invoke-Msi([string] $Operation, [string] $Phase) {
+    $log = Join-Path $installerLogDirectory "$Phase.log"
+    $arguments = "$Operation `"$installer`" /qn /norestart /L*v `"$log`""
+    $msiexec = Join-Path $env:WINDIR 'System32/msiexec.exe'
+    $process = Start-Process -FilePath $msiexec -ArgumentList $arguments -PassThru
     try {
         if (-not $process.WaitForExit(90000)) {
             $process.Kill($true)
-            throw 'Installer/uninstaller exceeded the external 90-second limit'
+            throw "MSI $Phase exceeded the external 90-second limit. See $log."
         }
-        if ($process.ExitCode -ne 0) { throw "Installer/uninstaller exited $($process.ExitCode)" }
+        if ($process.ExitCode -ne 0) {
+            throw "MSI $Phase exited $($process.ExitCode). Expected success without a restart. See $log."
+        }
     } finally { $process.Dispose() }
 }
 function Get-HostService {
@@ -149,7 +164,7 @@ $identityHash = $null
 try {
     $stage = 'install'
     Write-Host 'HOST_CI_STAGE=install'
-    Invoke-Installer $installer
+    Invoke-Msi '/i' 'install'
     if (-not (Test-Path $sunshine -PathType Leaf) -or
         -not (Test-Path (Join-Path $installed 'sunshine/assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
         throw 'Embedded Sunshine or its Windows capture shaders are missing'
@@ -298,8 +313,10 @@ public static extern uint WTSGetActiveConsoleSessionId();
         }
     }
     Set-Content $sentinel 'Uninstall must preserve unknown files.'
-    if (-not (Test-Path $key) -or (Get-ItemProperty $key).DisplayVersion -ne $env:PACKAGE_VERSION) {
-        throw 'Host uninstall registration/version is missing or incorrect'
+    $registration = @(Get-InstallerRegistration)
+    if ($registration.Count -ne 1 -or $registration[0].WindowsInstaller -ne 1 -or
+        $registration[0].DisplayVersion -ne $productVersion) {
+        throw 'Windows Installer product registration or version is incorrect'
     }
     # Read-only sampling catches observed external TCP activity; it is not a packet capture.
     $deadline = (Get-Date).AddSeconds(5)
@@ -319,19 +336,13 @@ public static extern uint WTSGetActiveConsoleSessionId();
 } finally {
     # Remove only the host installed by this test, including when a later assertion fails.
     try {
-        $installedUninstaller = Join-Path $installed 'Uninstall.exe'
-        if (Test-Path -LiteralPath $installedUninstaller -PathType Leaf) {
+        if (Get-InstallerRegistration) {
             Write-Host 'HOST_CI_STAGE=uninstall'
-            $testUninstaller = Join-Path $env:RUNNER_TEMP 'handy-desk-smoke-uninstall.exe'
-            Copy-Item -LiteralPath $installedUninstaller -Destination $testUninstaller
-            # NSIS reads _?= unquoted at the end. Run the copy directly and let it delete the installed executable.
-            try { Invoke-Installer $testUninstaller "/S _?=$installed" }
+            try { Invoke-Msi '/x' 'uninstall' }
             catch {
                 Write-SmokeFailure 'uninstall' $_
                 Write-RemainingPackageProcesses
                 throw
-            } finally {
-                Remove-Item -LiteralPath $testUninstaller -Force -ErrorAction SilentlyContinue
             }
         }
     } finally {
@@ -344,11 +355,11 @@ public static extern uint WTSGetActiveConsoleSessionId();
 }
 $stage = 'verify-uninstall'
 $deadline = (Get-Date).AddSeconds(45)
-while (((Get-HostService) -or (Test-Path $exe) -or (Test-Path $key)) -and (Get-Date) -lt $deadline) {
+while (((Get-HostService) -or (Test-Path $exe) -or (Get-InstallerRegistration)) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 250
 }
 $remainingService = Get-HostService
-$remainingKey = Test-Path -LiteralPath $key
+$remainingKey = $null -ne (Get-InstallerRegistration)
 if ($remainingService -or $remainingKey) {
     Write-RemainingPackageProcesses
     $serviceState = if ($remainingService) { $remainingService.State } else { 'absent' }
@@ -357,7 +368,7 @@ if ($remainingService -or $remainingKey) {
 if (@(Get-NetFirewallRule -ErrorAction Stop | Where-Object DisplayName -in $firewallNames).Count -gt 0) {
     throw 'Installer-owned TCP/UDP firewall rules remain after uninstall'
 }
-foreach ($name in @('handy-desk.exe', 'Uninstall.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
+foreach ($name in @('handy-desk.exe', 'LICENCE', 'README.txt', 'build-info.json', 'dependencies.txt', 'THIRD_PARTY_NOTICES.txt', 'GPUI-LICENSE-APACHE.txt', 'MAPLE-FONT-OFL.txt', 'sunshine')) {
     if (Test-Path (Join-Path $installed $name)) {
         Write-RemainingPackageProcesses
         throw "Known package file was not removed: $name"

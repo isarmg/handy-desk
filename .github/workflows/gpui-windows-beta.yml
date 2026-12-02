@@ -416,15 +416,23 @@ jobs:
         if: ${{ !inputs.build_only }}
         timeout-minutes: 3
         run: ./.github/scripts/test-gpui-codec-probe.ps1
-      - name: Install NSIS compiler
+      - name: Verify the WiX MSI toolchain
         run: |
-          $nsisInstalled = $false
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            choco install nsis --version=3.11 --yes --no-progress
-            if ($LASTEXITCODE -eq 0) { $nsisInstalled = $true; break }
-            if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+          $wixRoot = if ($env:WIX) { $env:WIX } else {
+            Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14'
           }
-          if (-not $nsisInstalled) { throw 'NSIS installation failed after three attempts' }
+          $wixBin = Join-Path $wixRoot 'bin'
+          foreach ($tool in @('candle.exe', 'light.exe')) {
+            $info = (Get-Item -LiteralPath (Join-Path $wixBin $tool)).VersionInfo
+            $version = [Version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+            if ($version -ne [Version]'3.14.1.8722') { throw "Unexpected WiX $tool version: $version" }
+          }
+          foreach ($extension in @('WixUIExtension.dll', 'WixFirewallExtension.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $wixBin $extension) -PathType Leaf)) {
+              throw "Missing WiX extension: $extension"
+            }
+          }
+          "WIX_BIN=$wixBin" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Assemble unsigned packages and integrity manifest
         env:
           SOURCE_SHA: ${{ github.sha }}
@@ -434,11 +442,20 @@ jobs:
           SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: ./packaging/gpui-windows/package.ps1
       - name: Smoke test host service install and uninstall on disposable runner
+        id: installer-smoke
         if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}
         timeout-minutes: 10
         env:
           VALIDATE_VIRTUAL_DISPLAY_DRIVER: ${{ inputs.validate_virtual_display_driver }}
         run: ./.github/scripts/test-gpui-host-installer.ps1 -ApprovedDisposableRunner
+      - name: Save MSI failure logs
+        if: failure() && steps.installer-smoke.conclusion == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: host-msi-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/host-msi/*.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Save disposable-driver diagnostics
         if: always() && inputs.validate_virtual_display_driver
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

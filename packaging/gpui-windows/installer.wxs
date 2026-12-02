@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Handy Desk Desktop (unsigned)" Language="1033"
+           Version="$(var.ProductVersion)" Manufacturer="Handy Desk"
+           UpgradeCode="5E0CF68D-6490-4FFB-83C8-8CC789CE4A92">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             InstallPrivileges="elevated" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Upgrade Id="5E0CF68D-6490-4FFB-83C8-8CC789CE4A92">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes"
+                      Property="EXISTINGHANDYDESKPRODUCT" />
+    </Upgrade>
+    <Property Id="LEGACYHANDYDESK" Secure="yes">
+      <RegistrySearch Id="LegacyHandyDesk" Root="HKLM" Win64="yes" Type="raw"
+                      Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk"
+                      Name="UninstallString" />
+    </Property>
+    <Property Id="EXISTINGHANDYDESKHOST" Secure="yes">
+      <RegistrySearch Id="ExistingHandyDeskHost" Root="HKLM" Win64="yes" Type="raw"
+                      Key="SYSTEM\CurrentControlSet\Services\Handy Desk Host"
+                      Name="ImagePath" />
+    </Property>
+    <Condition Message="Handy Desk requires AMD64 Windows 11 (build 22000 or later).">
+      Installed OR (Msix64 AND WindowsBuild &gt;= 22000)
+    </Condition>
+    <Condition Message="Uninstall the existing Handy Desk installation first. Device identity and settings are retained.">
+      Installed OR (NOT EXISTINGHANDYDESKPRODUCT AND NOT LEGACYHANDYDESK AND NOT EXISTINGHANDYDESKHOST)
+    </Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="HandyDeskFolder" Name="Handy Desk" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="HandyDeskPrograms" Name="Handy Desk" />
+      </Directory>
+    </Directory>
+
+    <Feature Id="HandyDesk" Title="Handy Desk" Level="1">
+      <ComponentGroupRef Id="PackagedPayload" />
+    </Feature>
+
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[HandyDeskFolder]" After="CostFinalize" />
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+  </Product>
+</Wix>

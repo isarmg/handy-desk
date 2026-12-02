@@ -2,7 +2,7 @@ Handy Desk Windows 桌面版
 
 适用于 Windows 11 x86_64。一个安装包包含控制端和被控功能。
 
-1. 通过管理员批准运行 setup.exe，安装到 %ProgramFiles%\Handy Desk。安装程序注册
+1. 双击安装包中的 setup.msi 并批准管理员提示。安装目录为 %ProgramFiles%\Handy Desk。MSI 注册
    Handy Desk Host 系统服务，并为本程序和内置串流进程添加 TCP 和 UDP 入站规则。
 2. 从开始菜单打开 Handy Desk。主窗口同时显示远程设备和本机被控设置。输入服务端地址、账号密码和设备名称登录。
 3. 要允许此电脑被访问，在本机被控设置中点击「管理被控」并批准 Windows 管理员提示，
@@ -13,7 +13,7 @@ Handy Desk Windows 桌面版
 5. 连接跨越路由器时，转发 Handy Desk 的直连 TCP 端口（默认 21118），以及串流使用的
    TCP 47984、48010 和 UDP 47998–48000。
 
-卸载前关闭应用。卸载会移除专用服务和防火墙规则，保留设备身份与配置。
+通过 Windows「设置 → 应用 → 已安装的应用」卸载。先关闭应用。旧版安装请先卸载，再运行 MSI。卸载保留设备身份与配置。
 构建来源见 build-info.json。包外的 SHA256SUMS 文件列出安装包及归档校验值。
 更多说明见对应源码版本的 docs/platforms/windows.md。
 

@@ -194,7 +194,12 @@ class ReleaseTests(unittest.TestCase):
             file.write_bytes(b'candidate')
             digest = hashlib.sha256(file.read_bytes()).hexdigest()
             (directory / 'SHA256SUMS').write_text(f'{digest}  client.zip\n')
-            release.verify_checksums(directory)
+            release.verify_checksums(directory, required=(file.name,))
+            installer = directory / 'handy-desk-1.0.0-windows11-x86_64-unsigned-setup.msi'
+            installer.write_bytes(b'msi candidate')
+            with self.assertRaisesRegex(ValueError, 'Missing required candidate checksums'):
+                release.verify_checksums(directory, required=(installer.name,))
+            installer.unlink()
             file.write_bytes(b'corrupted')
             with self.assertRaises(ValueError):
                 release.verify_checksums(directory)

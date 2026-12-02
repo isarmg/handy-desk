@@ -97,12 +97,12 @@ decoder, transport or CPU-to-GPU upload path.
    present on the default branch; the bounded push trigger covers initial setup.
 3. Require the candidate job to pass formatting, Clippy, unit tests, the release
    build, CLI checks, service install/uninstall smoke tests, and packaging.
-4. The artifact includes an unsigned installer and file archive with metadata,
+4. The artifact includes an unsigned MSI installer and file archive with metadata,
    license notices, dependency inventory and checksums. The metadata records the
    source SHA, lockfile hash and exact build run.
 
 The workflow has `contents: read`, needs no signing credentials, and cannot
-publish a Release. NSIS 3.11 comes from the Chocolatey registry. Rust 1.100.0 and
+publish a Release. The Windows runner provides WiX Toolset 3.14.1. Rust 1.100.0 and
 existing action pins follow the repository. Windows Server 2025 is a build and
 installer-smoke runner, **not Windows 11 runtime acceptance**. The separately authorized host smoke test installs and starts only its dedicated
 LocalSystem service on the disposable runner, keeps it unbound, verifies its
@@ -152,7 +152,7 @@ library is available; actual clean Windows 11 startup remains a release gate.
 
 ## Installer behavior / 安装行为
 
-The installer checks x86_64 architecture and Windows build 22000 or newer. It
+The x64 MSI checks the native architecture and Windows build 22000 or newer. It
 requires administrator approval, installs to `%ProgramFiles%\Handy Desk`, and registers
 the dedicated `Handy Desk Host` LocalSystem service. The Start menu shortcut opens the
 controller with standard user permissions. Host settings use the installed
@@ -161,7 +161,7 @@ service after Windows grants administrator approval.
 The installer adds executable-scoped inbound TCP and UDP rules and bundles signed
 virtual display driver files. Driver registration is deferred until an authorized
 session needs it. Uninstall stops and removes the service, removes those rules,
-and retains the device identities and settings. Use the setup installer to
+and retains the device identities and settings. Use the MSI to
 prepare host mode. Close the application before uninstalling.
 
 ## Promotion gate / 发布门槛

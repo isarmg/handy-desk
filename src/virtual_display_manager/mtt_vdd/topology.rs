@@ -5,7 +5,10 @@ mod removal_plan;
 
 use base::session_protocol::virtual_display::{VirtualDisplayMode, VirtualDisplayScreen};
 use std::collections::{BTreeMap, BTreeSet};
-use winapi::um::{cfgmgr32::CM_Get_Parent, wingdi::*};
+use winapi::{
+    shared::guiddef::GUID,
+    um::{cfgmgr32::CM_Get_Parent, wingdi::*},
+};
 
 const QDC_VIRTUAL_REFRESH_RATE_AWARE: u32 = 0x40;
 pub(super) const SDC_VIRTUAL_REFRESH_RATE_AWARE: u32 = 0x20000;

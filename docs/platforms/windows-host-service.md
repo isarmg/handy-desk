@@ -1,10 +1,12 @@
 # Windows GPUI host lifecycle
 
-The Windows installer includes `native-host` support in `Program Files\Handy Desk\handy-desk.exe`.
+The Windows MSI installs `native-host` support in `Program Files\Handy Desk\handy-desk.exe`.
 The main window shows remote devices and local host settings. Select 「管理被控」 to request
 administrator approval for a headless helper that accesses the installed Host service.
 
 ## Service and configuration
+
+Windows Installer registers, starts, stops, and removes the dedicated LocalSystem service. Remove an existing installation before installing a different package. Use Windows Settings or "msiexec /x <package.msi>" to uninstall. The service data directory is retained.
 
 - `handy-desk.exe --install-service-only`: administrator-only, creates and starts the
   automatic LocalSystem service `Handy Desk Host`. An existing service must refer to the
@@ -18,7 +20,7 @@ administrator approval for a headless helper that accesses the installed Host se
   local host settings operations to the service. The host section reports a missing or stopped service.
 - `handy-desk.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
-  configuration. The installer must not delete application files when this fails.
+  configuration. This is an administrative recovery command.
 
 Management uses the existing protected main IPC. Only this host build permits a
 SYSTEM owner and an elevated administrator client, with the same executable

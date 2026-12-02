@@ -52,10 +52,13 @@ Copy-Item "$root/crates/native-ui/assets/fonts/OFL.txt" (Join-Path $payload 'MAP
 Copy-Item "$root/packaging/gpui-windows/README.txt" (Join-Path $payload 'README.txt')
 & "$PSScriptRoot/prepare-gpui-virtual-display.ps1" -PayloadDirectory $payload
 & "$PSScriptRoot/prepare-gpui-vdd.ps1" -PayloadDirectory $payload
+$msiVersion = ($env:PACKAGE_VERSION -split '-', 2)[0]
 $metadata = [ordered]@{
     package_mode = 'managed'
     streaming_backend = 'sunshine'
     package_version = $env:PACKAGE_VERSION
+    installer_format = 'msi'
+    installer_version = $msiVersion
     rust_profile = $profile
     source_sha = $env:SOURCE_SHA
     source_url = "$env:SERVER_URL/$env:REPOSITORY/tree/$env:SOURCE_SHA"
@@ -69,11 +72,50 @@ $metadata = [ordered]@{
     cargo_lock_sha256 = (Get-FileHash "$root/Cargo.lock" -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $metadata | ConvertTo-Json | Set-Content (Join-Path $payload 'build-info.json') -Encoding utf8
-$installer = Join-Path $out "$stem-setup.exe"
-$nsis = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
-if (-not (Test-Path $nsis)) { throw 'NSIS compiler not found' }
-& $nsis /V3 "/DPACKAGE_VERSION=$env:PACKAGE_VERSION" "/DPAYLOAD_DIR=$payload" "/DOUTPUT_FILE=$installer" "$root/packaging/gpui-windows/installer.nsi"
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $installer)) { throw 'Installer build failed' }
+$installer = Join-Path $out "$stem-setup.msi"
+$wix = if ($env:WIX_BIN) {
+    $env:WIX_BIN
+} elseif ($env:WIX) {
+    Join-Path $env:WIX 'bin'
+} else {
+    "${env:ProgramFiles(x86)}/WiX Toolset v3.14/bin"
+}
+$candle = Join-Path $wix 'candle.exe'
+$light = Join-Path $wix 'light.exe'
+if (-not (Test-Path $candle -PathType Leaf) -or -not (Test-Path $light -PathType Leaf)) {
+    throw 'WiX Toolset 3.14.1 is required'
+}
+$wixStage = Join-Path $env:RUNNER_TEMP ('handy-desk-msi-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $wixStage | Out-Null
+try {
+    $authoring = Join-Path $wixStage 'payload.wxs'
+    $license = Join-Path $wixStage 'license.rtf'
+    $productObject = Join-Path $wixStage 'installer.wixobj'
+    $payloadObject = Join-Path $wixStage 'payload.wixobj'
+    & python "$PSScriptRoot/write-msi-payload.py" $payload $authoring $license
+    if ($LASTEXITCODE -ne 0) { throw 'MSI payload authoring failed' }
+
+    $productArguments = @(
+        '-nologo', '-arch', 'x64', "-dProductVersion=$msiVersion", "-dLicenseRtf=$license",
+        '-out', $productObject, "$PSScriptRoot/installer.wxs"
+    )
+    & $candle @productArguments
+    if ($LASTEXITCODE -ne 0) { throw 'MSI definition compilation failed' }
+    & $candle -nologo -arch x64 -ext WixFirewallExtension -out $payloadObject $authoring
+    if ($LASTEXITCODE -ne 0) { throw 'MSI payload compilation failed' }
+
+    $linkArguments = @(
+        '-nologo', '-ext', 'WixUIExtension', '-ext', 'WixFirewallExtension', '-cultures:en-us',
+        '-out', $installer, '-pdbout', (Join-Path $wixStage 'installer.wixpdb'),
+        $productObject, $payloadObject
+    )
+    & $light @linkArguments
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $installer -PathType Leaf)) {
+        throw 'MSI installer build failed'
+    }
+} finally {
+    Remove-Item -LiteralPath $wixStage -Recurse -Force
+}
 if ((Get-AuthenticodeSignature $installer).Status -ne 'NotSigned') {
     throw 'Unsigned build path received an unexpected installer signature'
 }
