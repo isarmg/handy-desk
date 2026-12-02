@@ -58,7 +58,9 @@ administrator passwords are not instance binding passwords.
 
 ## Checks
 
-Prepare native dependencies using `.github/workflows/gpui-windows-beta.yml`, `gpui-unix-beta.yml`, `gpui-android-smoke.yml` or `gpui-ios-management.yml` for the target platform. Windows binary codec caches are scoped to the hosted toolchain image to avoid reusing incompatible MSVC/CRT artifacts.
+Pushes and pull requests run the source, management, UI and affected component checks. To create candidate packages, manually run `gpui-windows-beta.yml`, `gpui-unix-beta.yml`, `gpui-android-smoke.yml` and `gpui-ios-management.yml` on `main` with the intended `package_version`. For a release, use full validation and the same commit and version in all four runs. Push the release tag once all five platform packages pass validation. The tag workflow verifies and publishes those candidates. To capture Android UI evidence, pass the successful Android candidate's run ID to the screenshot workflow. [Release workflow](../../.github/workflows/gpui-release.yml)
+
+The candidate workflows show how to prepare native dependencies for each platform. Windows binary codec caches are scoped to the hosted toolchain image to avoid reusing incompatible MSVC/CRT artifacts.
 
 Desktop applications use `apps/desktop/Cargo.toml`: `live-session` for Controller and `native-host` for Host. Mobile applications use `apps/mobile/Cargo.toml` with `mobile-management,mobile-session`. A management-only or rendering probe build is a diagnostic variant, not the complete controller.
 

@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-26]
-        framework: [gpui]
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "26.0"
@@ -34,7 +33,7 @@ jobs:
           sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libssl-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev libvulkan-dev libasound2-dev libclang-dev mesa-vulkan-drivers nasm ninja-build pkg-config
       - name: Formatting
         run: cargo fmt --manifest-path apps/desktop/Cargo.toml -- --check
-      - name: Compile and lint actual prototype
+      - name: Lint desktop UI
         run: cargo clippy --locked --no-deps --manifest-path apps/desktop/Cargo.toml --no-default-features --all-targets -- -D warnings
       - name: Shared native UI tests
         run: cargo test --locked -p native-ui
@@ -54,8 +53,6 @@ jobs:
         timeout-minutes: 2
         shell: pwsh
         run: .\.github\scripts\windows-test-diagnostics.ps1 -DebugDir (Join-Path $env:CARGO_TARGET_DIR 'debug') -Package desktop-app
-      - name: Build executable
-        run: cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features
       - name: Set up repository native codec build
         if: runner.os == 'Linux'
         env:
@@ -67,10 +64,3 @@ jobs:
         run: |
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-no-default-features --x-install-root="$VCPKG_ROOT/installed"
           cargo build --locked --manifest-path apps/desktop/Cargo.toml --no-default-features --features codec-diagnostics
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ${{ matrix.framework }}-${{ matrix.os }}
-          path: |
-            target/ui-validation/debug/handy-desk
-            target/ui-validation/debug/handy-desk.exe
-          if-no-files-found: error

@@ -1,48 +1,5 @@
 name: GPUI Windows beta candidates
 on:
-  push:
-    branches: [main, feat/management-prep]
-    paths:
-      - 'apps/desktop/**'
-      - 'vendor/gpui/**'
-      - 'vendor/sunshine/**'
-      - 'scripts/prepare-sunshine-dependencies.py'
-      - 'libs/hardware-video-codecs/**'
-      - 'vcpkg.json'
-      - 'res/vcpkg*/**'
-      - 'res/native-package-build/**'
-      - 'experiments/shared/**'
-      - 'src/gpui*'
-      - 'src/gpui_session/**'
-      - 'src/client.rs'
-      - 'src/client/**'
-      - 'src/session_transport.rs'
-      - 'src/session_transport/**'
-      - 'src/udp_host.rs'
-      - 'src/direct_server.rs'
-      - 'src/ipc.rs'
-      - 'src/server.rs'
-      - 'src/server/**'
-      - 'src/platform/**'
-      - 'src/virtual_display_manager.rs'
-      - 'src/virtual_display_manager/**'
-      - 'src/ipc/**'
-      - 'src/management/**'
-      - 'src/ui_session_interface.rs'
-      - 'libs/**'
-      - 'crates/**'
-      - 'server/crates/protocol/**'
-      - 'server/Cargo.toml'
-      - 'src/host*'
-      - 'src/lib.rs'
-      - 'src/core_main.rs'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'packaging/gpui-windows/**'
-      - '.github/workflows/gpui-windows-beta.yml'
-      - '.github/scripts/*pinned*'
-      - '.github/scripts/*gpui*'
-  pull_request:
   workflow_dispatch:
     inputs:
       package_version:

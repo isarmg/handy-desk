@@ -7,27 +7,6 @@ on:
         required: true
         default: '4.0.0-beta.1'
         type: string
-  push:
-    branches: [main, feat/management-prep]
-    paths:
-      - 'apps/mobile/**'
-      - 'experiments/shared/**'
-      - 'vendor/gpui/**'
-      - 'crates/**'
-      - 'server/crates/protocol/**'
-      - 'server/Cargo.toml'
-      - 'src/**'
-      - 'libs/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'vcpkg.json'
-      - 'res/native-package-build/**'
-      - 'res/vcpkg/**'
-      - 'res/vcpkg-triplets/**'
-      - 'packaging/gpui-ios/**'
-      - '.github/scripts/*gpui-ios*'
-      - '.github/scripts/*gpui*mobile*'
-      - '.github/workflows/gpui-ios-management.yml'
 permissions:
   contents: read
 concurrency:

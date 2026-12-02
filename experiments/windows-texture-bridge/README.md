@@ -73,19 +73,6 @@ exit code, Windows build, and GPU/driver version with any test report. A WARP pa
 and a hardware pass must be reported separately. No Windows runtime pass has yet
 been established by this experiment's authoring checks.
 
-## Isolated Windows CI
-
-`.github/workflows/windows-texture-bridge.yml` runs only for pushes to
-`feat/management-prep` changing this experiment or that workflow. It uses the
-existing pinned Rust 1.100.0 toolchain on `windows-2025`, with read-only repository
-permissions. It formats, lints, tests, builds, then runs only `--warp`; the run step
-has a two-minute outer timeout. The GPUI beta workflow is unchanged. No hardware
-mode, debug layer, codec dependency, or system-setting installation is involved.
-
-A green run provides actual Windows WARP API evidence, not physical GPU or GPUI
-display evidence. Authoring/cross-check success does not imply that this CI run
-has occurred or passed; inspect its final run log separately.
-
 ## Authoring checks (Linux)
 
 ```sh

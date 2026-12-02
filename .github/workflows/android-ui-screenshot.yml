@@ -1,11 +1,11 @@
 name: Android actual UI screenshot
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/android-ui-screenshot.yml'
-      - '.github/scripts/capture-android-ui.sh'
+    inputs:
+      source_run_id:
+        description: 'Successful Android candidate workflow run on main'
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
@@ -19,33 +19,45 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-      - name: Select a successful ARM64 management APK
+      - name: Verify the selected ARM64 management APK candidate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         run: |
           set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo 'Enter a numeric Android workflow run ID'; exit 1; }
           mkdir -p evidence/android-ui source-apk
-          gh api "repos/$GH_REPO/actions/workflows/gpui-android-smoke.yml/runs?branch=main&event=push&status=success&per_page=1" \
-            --jq '.workflow_runs[0] | {id, head_sha}' > evidence/android-ui/source-run.json
-          source_run=$(jq -er '.id | numbers' evidence/android-ui/source-run.json)
-          gh api "repos/$GH_REPO/actions/runs/$source_run/artifacts" > "$RUNNER_TEMP/android-artifacts.json"
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" \
+            --jq '{id, path, event, status, conclusion, head_branch, head_sha, repository: .repository.full_name, repository_id: .repository.id, head_repository: .head_repository.full_name}' \
+            > evidence/android-ui/source-run.json
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/android-artifacts.json"
           python3 - <<'PY'
           import json, os, re
           from pathlib import Path
 
           evidence = Path('evidence/android-ui')
           run = json.loads((evidence / 'source-run.json').read_text())
+          repo = os.environ['GH_REPO']
+          assert run['id'] == int(os.environ['SOURCE_RUN_ID']), 'Unexpected run ID'
+          assert run['path'] == '.github/workflows/gpui-android-smoke.yml', 'Expected the Android candidate workflow'
+          assert run['repository'] == run['head_repository'] == repo, 'Expected a candidate from this repository'
+          assert run['head_branch'] == 'main' and run['event'] in ('push', 'workflow_dispatch'), 'Expected a main branch candidate'
+          assert (run['status'], run['conclusion']) == ('completed', 'success'), 'Android candidate has not passed'
           sha = run['head_sha']
           assert re.fullmatch('[0-9a-f]{40}', sha)
           artifacts_file = Path(os.environ['RUNNER_TEMP']) / 'android-artifacts.json'
-          artifacts = json.loads(artifacts_file.read_text())['artifacts']
+          records = json.loads(artifacts_file.read_text())
+          artifacts = records['artifacts']
+          assert len(artifacts) == records['total_count'], 'Incomplete candidate artifact list'
           matching = [artifact for artifact in artifacts if not artifact['expired']
                       and artifact['name'] == f'handy-desk-android-management-{sha}']
           assert len(matching) == 1, 'Successful Android run lacks the managed release APK'
           artifact = matching[0]
           assert artifact['workflow_run']['id'] == run['id']
           assert artifact['workflow_run']['head_sha'] == sha
+          assert artifact['workflow_run']['head_branch'] == run['head_branch']
+          assert artifact['workflow_run']['repository_id'] == artifact['workflow_run']['head_repository_id'] == run['repository_id']
           digest = re.fullmatch('sha256:([0-9a-f]{64})', artifact['digest'])
           assert digest, 'Artifact ZIP digest is missing'
           (evidence / 'source-artifact.json').write_text(json.dumps(artifact, indent=2) + '\n')
@@ -65,6 +77,7 @@ jobs:
           (cd source-apk && sha256sum --check SHA256SUMS)
           cp source-apk/BUILD-INFO.txt evidence/android-ui/source-BUILD-INFO.txt
           grep -qx "commit=$SOURCE_SHA" evidence/android-ui/source-BUILD-INFO.txt
+          grep -qx 'rust_profile=release' evidence/android-ui/source-BUILD-INFO.txt
           grep -qx 'test_lan_direct=false' evidence/android-ui/source-BUILD-INFO.txt
       - name: Install official emulator and ARM-translation-capable system image
         run: |

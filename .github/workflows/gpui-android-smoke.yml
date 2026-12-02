@@ -1,33 +1,5 @@
 name: GPUI Android native candidates
 on:
-  push:
-    branches: [main, feat/management-prep]
-    paths:
-      - 'experiments/gpui-android-smoke/**'
-      - 'apps/mobile/**'
-      - 'crates/native-ui/**'
-      - 'crates/session-model/**'
-      - 'crates/session-transport/**'
-      - 'crates/moonlight-client/**'
-      - 'crates/sunshine-host/**'
-      - 'crates/management/**'
-      - 'crates/native-management/**'
-      - 'server/crates/protocol/**'
-      - 'server/Cargo.toml'
-      - 'src/**'
-      - 'libs/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'vcpkg.json'
-      - 'res/native-package-build/**'
-      - 'res/vcpkg*/**'
-      - 'vendor/gpui/**'
-      - 'packaging/gpui-android/**'
-      - '.github/workflows/gpui-android-smoke.yml'
-      - '.github/scripts/*pinned*'
-      - '.github/scripts/*gpui-android*'
-      - '.github/scripts/*gpui-game-activity*'
-      - '.github/scripts/*gpui*mobile*'
   workflow_dispatch:
     inputs:
       package_version:

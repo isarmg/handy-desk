@@ -1,30 +1,5 @@
 name: GPUI Unix beta candidates
 on:
-  push:
-    branches: [main, feat/management-prep]
-    paths:
-      - 'apps/desktop/**'
-      - 'experiments/shared/**'
-      - 'vendor/gpui/**'
-      - 'vendor/sunshine/**'
-      - 'scripts/prepare-sunshine-dependencies.py'
-      - 'libs/hardware-video-codecs/**'
-      - 'src/**'
-      - 'libs/**'
-      - 'crates/**'
-      - 'server/crates/protocol/**'
-      - 'server/Cargo.toml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'vcpkg.json'
-      - 'res/native-package-build/**'
-      - 'res/vcpkg/**'
-      - 'res/vcpkg-triplets/**'
-      - 'packaging/gpui-*/**'
-      - '.github/scripts/*gpui*'
-      - '.github/workflows/gpui-unix-beta.yml'
-      - '.github/scripts/*pinned*'
-  pull_request:
   workflow_dispatch:
     inputs:
       package_version:
