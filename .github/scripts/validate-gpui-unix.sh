@@ -5,16 +5,30 @@ target=$1
 features=$2
 core_features=$3
 manifest=apps/desktop/Cargo.toml
+
+check_codec_only() {
+    cargo check --locked -p scrap --lib --no-default-features --target "$target"
+    cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
+}
+
 case $4 in
     lint)
         cargo fmt --manifest-path "$manifest" -- --check
-        # Preserve the codec-only feature boundary previously checked by the retired UI build.
-        cargo check --locked -p scrap --lib --no-default-features --target "$target"
-        cargo tree --locked -p scrap --no-default-features --target "$target" -e normal,build --prefix none
+        if [[ $target != aarch64-apple-darwin ]]; then
+            check_codec_only
+        fi
         cargo clippy --locked --no-deps --manifest-path "$manifest" --no-default-features --features "$features" --target "$target" --all-targets -- -D warnings
+        if [[ $target == aarch64-apple-darwin ]]; then
+            quartz_tests=$(cargo test --locked -p scrap --lib --no-default-features --features capture --target "$target" quartz:: -- --nocapture 2>&1) || { printf '%s\n' "$quartz_tests"; exit 1; }
+            printf '%s\n' "$quartz_tests"
+            grep -Eq '^test result: ok\. 4 passed; 0 failed;' <<< "$quartz_tests" || { echo 'Quartz display and frame tests did not all run' >&2; exit 1; }
+        fi
         exit 0
         ;;
     app)
+        if [[ $target == aarch64-apple-darwin ]]; then
+            check_codec_only
+        fi
         cargo build --locked --release --manifest-path "$manifest" --no-default-features --features "$features" --bin handy-desk --target "$target"
         python3 .github/scripts/test-gpui-unix-cli.py "${CARGO_TARGET_DIR:?}/$target/release/handy-desk"
         exit 0
@@ -73,9 +87,6 @@ if [[ $target == aarch64-apple-darwin ]]; then
     audio_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" client::audio_state_tests::playback_sessions_shrink_backlogs_independently 2>&1) || { printf '%s\n' "$audio_tests"; exit 1; }
     printf '%s\n' "$audio_tests"
     grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$audio_tests" || { echo 'Audio playback backlog regression did not run' >&2; exit 1; }
-    quartz_tests=$(cargo test --locked -p scrap --lib --no-default-features --features capture --target "$target" quartz:: -- --nocapture 2>&1) || { printf '%s\n' "$quartz_tests"; exit 1; }
-    printf '%s\n' "$quartz_tests"
-    grep -Eq '^test result: ok\. 4 passed; 0 failed;' <<< "$quartz_tests" || { echo 'Quartz display and frame tests did not all run' >&2; exit 1; }
     if [[ ,$core_features, == *,gpui-host,* ]]; then
         virtual_display_tests=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "$core_features" --target "$target" virtual_display_manager::tests:: 2>&1) || { printf '%s\n' "$virtual_display_tests"; exit 1; }
         printf '%s\n' "$virtual_display_tests"

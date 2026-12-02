@@ -360,6 +360,7 @@ jobs:
       - name: Build vendored macOS Sunshine host bundle
         if: matrix.task == 'lint'
         env:
+          CMAKE_BUILD_PARALLEL_LEVEL: '3'
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 .github/scripts/build-gpui-sunshine.py --platform macos-arm64 \
