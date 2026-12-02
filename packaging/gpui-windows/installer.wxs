@@ -21,8 +21,14 @@
                       Key="SYSTEM\CurrentControlSet\Services\Handy Desk Host"
                       Name="ImagePath" />
     </Property>
+    <!-- Windows Installer can report WindowsBuild as 9600 on newer Windows. -->
+    <Property Id="HANDYDESKWINDOWSBUILD" Secure="yes">
+      <RegistrySearch Id="WindowsBuildNumber" Root="HKLM" Win64="yes" Type="raw"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" />
+    </Property>
     <Condition Message="Handy Desk requires AMD64 Windows 11 (build 22000 or later).">
-      Installed OR (Msix64 AND WindowsBuild &gt;= 22000)
+      Installed OR (Msix64 AND HANDYDESKWINDOWSBUILD &gt;= 22000)
     </Condition>
     <Condition Message="Uninstall the existing Handy Desk installation first. Device identity and settings are retained.">
       Installed OR (NOT EXISTINGHANDYDESKPRODUCT AND NOT LEGACYHANDYDESK AND NOT EXISTINGHANDYDESKHOST)
