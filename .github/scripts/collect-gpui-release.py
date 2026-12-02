@@ -81,13 +81,13 @@ def required_native_jobs(workflow):
                 'Lint native desktop')
         return {
             'linux-lint': lint + ('Verify Linux native prerequisites',),
-            'linux-tests': ('Test native desktop',),
+            'linux-tests': ('Test native desktop',
+                            'Test mobile audio queue and mute lifecycle',
+                            'Test TCP control and UDP streaming integration',
+                            'Test Wayland capture frame handling'),
             'linux-platform-tests': ('Test encrypted UDP media and TCP session binding',
                                      'Test mobile management header touch actions',
-                                     'Test mobile audio queue and mute lifecycle',
-                                     'Test TCP control and UDP streaming integration',
                                      'Compile optional Linux DRM capture and wake paths',
-                                     'Test Wayland capture frame handling',
                                      'Build vendored Linux Sunshine host'),
             'linux-app': ('Build and smoke-test native desktop executable',),
             'linux': ('Package and smoke-test unpacked Linux executable',

@@ -145,13 +145,13 @@ jobs:
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' <<< "$output" || { echo 'Computer keyboard swipe regression did not run' >&2; exit 1; }
       - name: Test mobile audio queue and mute lifecycle
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'tests'
         run: |
           output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu client::mobile_audio::tests 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo 'No passing mobile audio lifecycle tests' >&2; exit 1; }
       - name: Test TCP control and UDP streaming integration
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'tests'
         run: |
           cargo test --locked -p session-transport --target x86_64-unknown-linux-gnu
           for filter in gpui_session::tests::connection_type_reports_the_actual_transport gpui_session::moonlight_video::tests::annex_b_decode_produces_a_native_render_frame; do
@@ -160,7 +160,7 @@ jobs:
             grep -Eq '^test result: ok\. [1-9][0-9]* passed;' <<< "$output" || { echo "No passing TCP/UDP integration tests: $filter" >&2; exit 1; }
           done
       - name: Test Wayland capture frame handling
-        if: matrix.task == 'platform-tests'
+        if: matrix.task == 'tests'
         run: |
           output=$(cargo test --locked --manifest-path Cargo.toml --lib --no-default-features --features "use_dasp,gpui-host,hwcodec" --target x86_64-unknown-linux-gnu wayland_capturer_has_one_owner_until_returned 2>&1) || { printf '%s\n' "$output"; exit 1; }
           printf '%s\n' "$output"
