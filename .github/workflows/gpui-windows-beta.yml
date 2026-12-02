@@ -425,7 +425,8 @@ jobs:
           foreach ($tool in @('candle.exe', 'light.exe')) {
             $info = (Get-Item -LiteralPath (Join-Path $wixBin $tool)).VersionInfo
             $version = [Version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
-            if ($version -ne [Version]'3.14.1.8722') { throw "Unexpected WiX $tool version: $version" }
+            # WiX 3.14.1 build 8722 uses this Windows file version.
+            if ($version -ne [Version]'3.14.8722.0') { throw "Unexpected WiX $tool version: $version" }
           }
           foreach ($extension in @('WixUIExtension.dll', 'WixFirewallExtension.dll')) {
             if (-not (Test-Path -LiteralPath (Join-Path $wixBin $extension) -PathType Leaf)) {
