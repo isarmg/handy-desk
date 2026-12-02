@@ -75,6 +75,7 @@ pub struct TextField {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     selecting: bool,
+    compact: bool,
     session_palette: Option<theme::Palette>,
 }
 
@@ -93,6 +94,7 @@ impl TextField {
             last_bounds: None,
             scroll_x: px(0.),
             selecting: false,
+            compact: false,
             session_palette: None,
         }
     }
@@ -102,6 +104,11 @@ impl TextField {
             credential: true,
             ..Self::new(placeholder, secret, cx)
         }
+    }
+
+    pub fn with_compact_size(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
@@ -519,6 +526,15 @@ impl Render for TextField {
             .session_palette
             .unwrap_or_else(|| theme::palette(window.appearance()));
         let focused = self.focus.is_focused(window);
+        let (height, font_size, line_height) = if self.compact {
+            (
+                theme::COMPACT_CONTROL_HEIGHT,
+                theme::COMPACT_BODY_SIZE,
+                theme::COMPACT_LINE_HEIGHT,
+            )
+        } else {
+            (theme::CONTROL_HEIGHT, theme::BODY_SIZE, theme::LINE_HEIGHT)
+        };
         let input = div()
             .id("text-input")
             .w_full()
@@ -528,7 +544,7 @@ impl Render for TextField {
             .tab_index(0)
             .cursor(CursorStyle::IBeam)
             .relative()
-            .min_h(px(theme::CONTROL_HEIGHT))
+            .min_h(px(height))
             .child(theme::surface(
                 rgb(palette.panel),
                 Some(rgb(if focused {
@@ -538,11 +554,14 @@ impl Render for TextField {
                 })),
                 theme::CONTROL_EXTENT,
             ))
-            .px_3()
-            .py(px(10.))
+            .when_else(
+                self.compact,
+                |input| input.px_2().py(px(5.)),
+                |input| input.px_3().py(px(10.)),
+            )
             .text_color(rgb(palette.text))
-            .text_size(px(theme::BODY_SIZE))
-            .line_height(px(theme::LINE_HEIGHT))
+            .text_size(px(font_size))
+            .line_height(px(line_height))
             .overflow_hidden()
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -565,7 +584,7 @@ impl Render for TextField {
             .when(cfg!(target_os = "android"), |input| {
                 input.on_aux_click(cx.listener(Self::show_edit_menu))
             })
-            .child(text_canvas(cx.entity()));
+            .child(text_canvas(cx.entity(), px(line_height)));
         div()
             .w_full()
             .min_w_0()
@@ -583,7 +602,7 @@ struct FieldPaint {
     scroll_x: Pixels,
 }
 
-fn text_canvas(field: Entity<TextField>) -> impl IntoElement {
+fn text_canvas(field: Entity<TextField>, line_height: Pixels) -> impl IntoElement {
     let prepaint_field = field.clone();
     canvas(
         move |bounds, window, cx| {
@@ -753,7 +772,7 @@ fn text_canvas(field: Entity<TextField>) -> impl IntoElement {
         },
     )
     .w_full()
-    .h(px(22.))
+    .h(line_height)
 }
 
 fn floor_char_boundary(text: &str, offset: usize) -> usize {

@@ -1,7 +1,12 @@
-use super::{ManagementAction, ManagementPanel, Reply};
-use crate::{dashboard as ui, host_address, text_field::TextField, theme::Palette};
+use super::{
+    ManagementAction, ManagementPanel, Reply, compact_form_button, compact_form_card,
+    compact_form_row,
+};
+use crate::{host_address, text_field::TextField, theme::Palette};
 use base::direct_transport::client::DIRECT_PORT;
-use gpui::{App, AppContext, Context, Entity, EntityInputHandler, Window, div, prelude::*, rgb};
+use gpui::{
+    App, AppContext, Context, Entity, EntityInputHandler, Window, div, prelude::*, px, rgb,
+};
 use librustdesk::gpui_management::{Command, Status};
 
 pub(super) struct HostSettings {
@@ -19,8 +24,10 @@ impl HostSettings {
     ) -> Self {
         Self {
             controller,
-            addresses: cx.new(|cx| TextField::new("192.168.1.10, host.example.com", false, cx)),
-            port: cx.new(|cx| TextField::new(&DIRECT_PORT.to_string(), false, cx)),
+            addresses: cx
+                .new(|cx| TextField::new("IP 或域名，留空自动上报", false, cx).with_compact_size()),
+            port: cx
+                .new(|cx| TextField::new(&DIRECT_PORT.to_string(), false, cx).with_compact_size()),
             listen_port: None,
             port_pending: false,
         }
@@ -191,20 +198,19 @@ impl ManagementPanel {
             .is_some_and(|status| host.uses_old_binding(status, cx));
         let activate = self.status.as_ref().is_none_or(needs_activation);
         let enabled = self.can_act() && !host.port_pending;
-        ui::card(palette)
-            .child(ui::heading(
-                "监听端口",
-                "控制端直连本机时使用此端口。",
-                palette,
-            ))
+        let hint = if old_binding {
+            Some("请先停用旧绑定，再启用被控。")
+        } else if activate && !controller_online {
+            Some("请先登录并连接服务器。")
+        } else {
+            None
+        };
+        compact_form_card(palette)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(gpui::px(120.)).min_w_0().child(host.port.clone()))
+                compact_form_row("监听端口")
+                    .child(div().w(px(72.)).flex_shrink_0().child(host.port.clone()))
                     .child(
-                        ui::button(
+                        compact_form_button(
                             "save-host-port",
                             if host.port_pending {
                                 "处理中…"
@@ -220,23 +226,15 @@ impl ManagementPanel {
                         .on_click(cx.listener(|view, _, _, cx| view.save_host_port(cx))),
                     ),
             )
-            .child(ui::heading(
-                "被控地址",
-                "用逗号分隔。未填端口的地址在保存时使用当前监听端口。已保存的地址保留各自端口，可指定路由器转发端口。留空可自动上报。",
-                palette,
-            ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                compact_form_row("被控地址")
                     .child(div().flex_1().min_w_0().child(host.addresses.clone()))
                     .child(
-                        ui::button(
+                        compact_form_button(
                             "apply-host-addresses",
                             match (activate, configured) {
                                 (false, _) => "保存地址",
-                                (true, true) => "重新启用被控",
+                                (true, true) => "重新启用",
                                 (true, false) => "启用被控",
                             },
                             activate,
@@ -246,21 +244,11 @@ impl ManagementPanel {
                                 && (!activate || (controller_online && !old_binding)),
                             palette,
                         )
-                        .flex_shrink_0()
                         .on_click(cx.listener(|view, _, _, cx| view.apply_host_addresses(cx))),
                     ),
             )
-            .when(activate && !controller_online, |card| {
-                card.child(
-                    div()
-                        .text_color(rgb(palette.muted))
-                        .child("请先在控制端登录并连接服务器。"),
-                )
-            })
-            .when(old_binding, |card| {
-                card.child(div().text_color(rgb(palette.muted)).child(
-                    "此被控设置与当前控制端的绑定不同。停用并重新启用后，两者会共用设备编号。",
-                ))
+            .when_some(hint, |card, hint| {
+                card.child(div().text_color(rgb(palette.muted)).child(hint))
             })
     }
 }

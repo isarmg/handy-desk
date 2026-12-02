@@ -73,10 +73,13 @@ pub const CONTROL_EXTENT: f32 = 10.;
 pub const PANEL_EXTENT: f32 = 18.;
 
 pub const CONTROL_HEIGHT: f32 = 44.;
+pub const COMPACT_CONTROL_HEIGHT: f32 = 28.;
 
 pub const BODY_SIZE: f32 = 14.;
+pub const COMPACT_BODY_SIZE: f32 = 12.;
 
 pub const LINE_HEIGHT: f32 = 22.;
+pub const COMPACT_LINE_HEIGHT: f32 = 18.;
 
 // Evaluate the source degree-seven curve once at compile time. A 24-segment
 // polygon bounds chord error below .115px for extents up to 42px; no per-frame

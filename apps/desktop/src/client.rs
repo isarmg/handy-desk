@@ -878,47 +878,28 @@ impl ManagementPanel {
     }
 
     fn render_binding(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
-        ui::card(palette)
-            .child(ui::heading(
-                "登录控制端",
-                "登录后可访问同账号及已共享的被控设备。",
-                palette,
-            ))
+        compact_form_card(palette)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child("服务端地址"))
-                    .child(self.server.clone()),
+                    .text_size(px(theme::BODY_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("登录"),
+            )
+            .children(
+                [
+                    ("服务端地址", &self.server),
+                    ("邮箱", &self.username),
+                    ("密码", &self.password),
+                    ("设备名称", &self.device_name),
+                ]
+                .into_iter()
+                .map(|(label, field)| {
+                    compact_form_row(label).child(div().flex_1().min_w_0().child(field.clone()))
+                }),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child("邮箱"))
-                    .child(self.username.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child("密码"))
-                    .child(self.password.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().text_color(rgb(palette.muted)).child("设备名称"))
-                    .child(self.device_name.clone()),
-            )
-            .child(
-                div().flex().items_center().flex_wrap().gap_3().child(
-                    ui::button(
+                div().flex().justify_end().child(
+                    compact_form_button(
                         "sign-in",
                         if self.action_pending {
                             "正在登录…"
@@ -1030,6 +1011,7 @@ impl Render for ManagementPanel {
                         ),
                 )
             });
+        let show_sign_in = self.show_login && self.initialized() && self.status.is_some();
         if let Some(host) = &self.host {
             if !self.initialized() {
                 return panel;
@@ -1038,6 +1020,8 @@ impl Render for ManagementPanel {
             if !configured {
                 return panel;
             }
+        } else if !configured && show_sign_in {
+            return panel.child(self.render_binding(palette, cx));
         }
         panel
             .when(configured && role_matches == Some(false), |root| {
@@ -1081,11 +1065,7 @@ impl Render for ManagementPanel {
                 )
             })
             .when(
-                self.host.is_none()
-                    && (!configured || self.enrollment_failed)
-                    && self.show_login
-                    && self.initialized()
-                    && self.status.is_some(),
+                self.host.is_none() && self.enrollment_failed && show_sign_in,
                 |root| root.child(self.render_binding(palette, cx)),
             )
             .when(self.sharing.binding.is_some(), |root| {
@@ -1746,10 +1726,14 @@ impl ManagementView {
                 sender,
                 receiver,
                 wake,
-                server: cx.new(|cx| TextField::new("服务端地址（本机可用 HTTP）", false, cx)),
-                username: cx.new(|cx| TextField::credential("邮箱", false, cx)),
-                password: cx.new(|cx| TextField::credential("密码", true, cx)),
-                device_name: cx.new(|cx| TextField::new("这个设备显示的名称", false, cx)),
+                server: cx.new(|cx| {
+                    TextField::new("https://server.example.com", false, cx).with_compact_size()
+                }),
+                username: cx.new(|cx| {
+                    TextField::credential("name@example.com", false, cx).with_compact_size()
+                }),
+                password: cx.new(|cx| TextField::credential("", true, cx).with_compact_size()),
+                device_name: cx.new(|cx| TextField::new("", false, cx).with_compact_size()),
                 direct_address,
                 host,
                 viewer: viewer_mode,
@@ -2071,6 +2055,41 @@ pub fn run(
         return Err(error.into());
     }
     Ok(())
+}
+
+fn compact_form_card(palette: theme::Palette) -> gpui::Div {
+    ui::card(palette)
+        .max_w(px(460.))
+        .p_3()
+        .gap_2()
+        .text_size(px(theme::COMPACT_BODY_SIZE))
+        .line_height(px(theme::COMPACT_LINE_HEIGHT))
+}
+
+fn compact_form_row(label: &'static str) -> gpui::Div {
+    div().flex().items_center().gap_2().child(
+        div()
+            .w(px(80.))
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .child(label),
+    )
+}
+
+fn compact_form_button(
+    id: &'static str,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    palette: theme::Palette,
+) -> gpui::Stateful<gpui::Div> {
+    ui::button(id, label, primary, enabled, palette)
+        .min_h(px(theme::COMPACT_CONTROL_HEIGHT))
+        .px_2()
+        .py_0()
+        .text_size(px(theme::COMPACT_BODY_SIZE))
+        .whitespace_nowrap()
+        .flex_shrink_0()
 }
 
 fn binding_panel_open(
