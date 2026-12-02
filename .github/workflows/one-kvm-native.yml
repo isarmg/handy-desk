@@ -42,12 +42,23 @@ jobs:
           cargo fmt --manifest-path crates/management/Cargo.toml -p one-kvm-management -- --check
           cargo test --locked --offline --manifest-path crates/management/Cargo.toml --workspace -- --test-threads=2
           cargo clippy --locked --offline --manifest-path crates/management/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Install pinned wasm-bindgen CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cli=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
+          archive="$RUNNER_TEMP/$cli.tar.gz"
+          python3 ../.github/scripts/pinned_asset_download.py \
+            --url "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$cli.tar.gz" \
+            --output "$archive" --size 11695824 \
+            --sha256 82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$cli/wasm-bindgen"
+          printf 'WASM_BINDGEN=%s/%s/wasm-bindgen\n' "$RUNNER_TEMP" "$cli" >> "$GITHUB_ENV"
       - name: Check and build the Rust browser application
         run: |
           cargo fmt --manifest-path web/xcss-web/Cargo.toml -- --check
           cargo test --locked --offline --manifest-path web/xcss-web/Cargo.toml --lib
           cargo clippy --locked --offline --manifest-path web/xcss-web/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
-          cargo install wasm-bindgen-cli --version 0.2.129 --locked
           cargo run --locked --offline --manifest-path tools/web-build/Cargo.toml -- build --product-root . --offline
       - uses: actions/upload-artifact@v4
         with:
@@ -155,6 +166,9 @@ jobs:
       - name: Test and lint Windows host logic
         id: windows-host-logic
         shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
         run: |
           cargo test --locked --offline --lib -p one-kvm -p pixel-conversion -p video-codec-backends --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) {

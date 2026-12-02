@@ -62,6 +62,7 @@ jobs:
         with:
           toolchain: 1.100.0
           components: rustfmt,clippy
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-ios' || '' }}
       - name: Select pinned libsodium with the release CRT
         if: runner.os == 'Windows'
         run: |
@@ -84,18 +85,13 @@ jobs:
         if: ${{ failure() && !cancelled() && runner.os == 'Windows' && steps.management-tests.conclusion == 'failure' }}
         timeout-minutes: 5
         run: cargo test --locked -p device-management -p native-management -p session-model -p session-transport -- --test-threads=1 --format=pretty
-  mobile:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: aarch64-linux-android
-          - os: macos-26
-            target: aarch64-apple-ios
-    runs-on: ${{ matrix.os }}
-    env:
-      IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+      - name: Lint iOS management libraries
+        if: runner.os == 'macOS'
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+        run: cargo clippy --locked --no-deps -p device-management -p native-management --target aarch64-apple-ios --all-targets -- -D warnings
+  android:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -103,17 +99,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: 1.100.0
-          targets: ${{ matrix.target }}
+          targets: aarch64-linux-android
           components: clippy
       - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
-        if: matrix.target == 'aarch64-linux-android'
         id: ndk
         with:
           ndk-version: r30
       - name: Configure Android C compiler
-        if: matrix.target == 'aarch64-linux-android'
         shell: bash
         run: |
           echo "CC_aarch64_linux_android=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
-      - run: cargo clippy --locked --no-deps -p device-management -p native-management --target ${{ matrix.target }} --all-targets -- -D warnings
+      - run: cargo clippy --locked --no-deps -p device-management -p native-management --target aarch64-linux-android --all-targets -- -D warnings
