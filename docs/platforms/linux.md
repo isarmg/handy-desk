@@ -6,8 +6,8 @@ The Linux x86_64 package runs in a logged-in Wayland desktop session. Sunshine
 provides capture, encoding, audio and input on the host. The controller uses
 Moonlight for Handy Desk desktop sessions. Keep the desktop app open while hosting.
 
-Run `./launch.sh` to open remote devices and local host settings in the same window.
-Sign in once, then enable hosting in the local host settings. [Authorized direct connections](../testing/lan-direct.md)
+Run `./launch.sh` to open the device page. Sign in, then select 「设置」 on the
+first row, 「本机」, to expand its options and enable hosting. [Authorized direct connections](../testing/lan-direct.md)
 
 ## Build and package
 

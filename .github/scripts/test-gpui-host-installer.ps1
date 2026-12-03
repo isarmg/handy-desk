@@ -108,12 +108,17 @@ function Test-DesktopLaunch {
     }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $automationId = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+    $toolbar = [System.Windows.Automation.PropertyCondition]::new($automationId, 'desktop-toolbar')
     $devices = [System.Windows.Automation.PropertyCondition]::new($automationId, 'dashboard-devices')
+    $localDevice = [System.Windows.Automation.PropertyCondition]::new($automationId, 'dashboard-host')
+    $settings = [System.Windows.Automation.PropertyCondition]::new($automationId, 'local-device-settings')
     $addDisplay = [System.Windows.Automation.PropertyCondition]::new($automationId, 'host-virtual-display-add')
+    $manageHost = [System.Windows.Automation.PropertyCondition]::new($automationId, 'host-manage')
     $descendants = [System.Windows.Automation.TreeScope]::Descendants
     $app = Start-Process -FilePath $exe -WorkingDirectory $installed -PassThru
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
+        $disclosureInvoked = $false
         $dashboardReady = $false
         do {
             $app.Refresh()
@@ -124,27 +129,52 @@ function Test-DesktopLaunch {
                 Where-Object { ([string]$_.ExecutablePath).Replace('\\?\', '') -ieq $exe -and
                     $_.CommandLine -match '\s--host-settings-bridge\s' -and
                     ($_.ParentProcessId -eq $app.Id -or $_.CommandLine -match "\s$($app.Id)\s*$") }
-            if ($bridge) { throw 'Opening the unified Desktop unexpectedly launched the administrator helper' }
+            if ($bridge) { throw 'Opening Desktop or expanding local settings unexpectedly launched the administrator helper' }
             if (-not $dashboardReady -and $app.MainWindowHandle -ne [IntPtr]::Zero -and
                 $app.MainWindowTitle -like '*Handy Desk*') {
                 try {
                     $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-                    $dashboardReady = $null -ne $window -and
-                        $null -ne $window.FindFirst($descendants, $devices) -and
-                        $null -ne $window.FindFirst($descendants, $addDisplay)
+                    if ($null -ne $window) {
+                        $toolbarCount = $window.FindAll($descendants, $toolbar).Count
+                        if ($toolbarCount -gt 1) { throw 'Desktop exposed more than one main toolbar' }
+                        $deviceList = $window.FindFirst($descendants, $devices)
+                        $localCard = if ($deviceList) { $deviceList.FindFirst($descendants, $localDevice) }
+                        $settingsButton = if ($localCard) { $localCard.FindFirst($descendants, $settings) }
+                        if ($toolbarCount -eq 1 -and $settingsButton) {
+                            if ($settingsButton.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
+                                throw 'Local device settings is not exposed as an accessible button'
+                            }
+                            $addButton = $localCard.FindFirst($descendants, $addDisplay)
+                            $manageButton = $localCard.FindFirst($descendants, $manageHost)
+                            if (-not $disclosureInvoked) {
+                                if ($addButton -or $manageButton) {
+                                    throw 'Local device settings must start collapsed'
+                                }
+                                $pattern = $null
+                                if (-not $settingsButton.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                                    throw 'Local device settings does not expose the UI Automation Invoke pattern'
+                                }
+                                $pattern.Invoke()
+                                $disclosureInvoked = $true
+                            } else {
+                                $dashboardReady = $null -ne $addButton -and $null -ne $manageButton
+                            }
+                        }
+                    }
                 } catch [System.Windows.Automation.ElementNotAvailableException] {
                     # The native window may appear before its first accessibility tree.
                 }
                 if ($dashboardReady) {
-                    # Watch briefly for a helper launched asynchronously after the dashboard appears.
+                    # Watch briefly for a helper launched asynchronously after expansion.
                     $deadline = [DateTime]::UtcNow.AddSeconds(3)
                 }
             }
             Start-Sleep -Milliseconds 200
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $dashboardReady) { throw 'The installed main window did not expose both devices and the virtual display Add button' }
+        if (-not $disclosureInvoked) { throw 'Desktop did not expose one toolbar and a local settings button inside its device list' }
+        if (-not $dashboardReady) { throw 'Expanded local settings did not expose virtual display Add and host management inside the local device' }
         Write-Host 'HOST_CI_DESKTOP_LAUNCH=unified-no-helper-observed'
-        'The installed app exposed the device list and virtual display Add button in the same main window. No administrator helper was observed during launch.' |
+        'The installed app exposed one toolbar and expanded the local settings inside its device list through UI Automation. The virtual display Add and host management buttons appeared there without starting an administrator helper.' |
             Add-Content $env:GITHUB_STEP_SUMMARY
     } finally {
         if (-not $app.HasExited) {
@@ -307,6 +337,7 @@ public static extern uint WTSGetActiveConsoleSessionId();
         }
         $driverOutput = Get-Content -LiteralPath $driverLog -Raw
         if ($driverExit -ne 0 -or $driverOutput -notmatch '(?m)^test result: ok\. 1 passed; 0 failed;' -or
+            $driverOutput -notmatch 'VDD_CI_STALE_OWNER_RECOVERED=1' -or
             $driverOutput -notmatch 'VDD_CI_DESKTOP_HZ=120' -or $driverOutput -notmatch 'VDD_CI_DESKTOP_HZ=240' -or
             $driverOutput -notmatch 'VDD_CI_REMOVED=0') {
             throw 'Disposable virtual display high-refresh/removal check failed or did not run'

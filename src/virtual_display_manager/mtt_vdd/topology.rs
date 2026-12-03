@@ -814,6 +814,7 @@ mod tests {
     #[test]
     #[ignore = "creates a display only on an explicitly enabled disposable GitHub runner"]
     fn disposable_runner_applies_high_refresh_and_removes_the_display() -> ResultType<()> {
+        use super::super::installation::write_registration;
         use base::session_protocol::virtual_display::VirtualDisplayConfiguration;
         use winapi::um::winuser::{EnumDisplaySettingsW, ENUM_CURRENT_SETTINGS};
 
@@ -829,7 +830,12 @@ mod tests {
         }
         println!("VDD_CI_STAGE=inspect-original-desktop");
         let original = Topology::query(false)?;
-        if original.paths.is_empty() || device()?.is_some() || registered_path()?.is_some() {
+        let folder = bundle_path()?.join("config");
+        if original.paths.is_empty()
+            || device()?.is_some()
+            || registered_path()?.is_some()
+            || folder.try_exists()?
+        {
             bail!("Refusing hardware check without an existing desktop or over an existing VDD");
         }
         let mut config = VirtualDisplayConfiguration {
@@ -844,7 +850,14 @@ mod tests {
             persistent: false,
         };
         let retained = original.removal_snapshot()?;
+        fs::create_dir(&folder)?;
+        let current_registration = ordinary_path(&folder);
         let check = (|| -> ResultType<()> {
+            println!("VDD_CI_STAGE=recover-stale-registration");
+            write_registration(Some(&format!(r"\\?\{current_registration}\")))?;
+            if configuration::query()?.status != "not_installed" {
+                bail!("Existing stale Handy Desk registration prevented a fresh display install");
+            }
             for (step, hz) in [60, 120, 240, 60, 120, 240].into_iter().enumerate() {
                 let state = if step == 0 {
                     println!("VDD_CI_STAGE=configure-display step={step} hz={hz}");
@@ -911,18 +924,33 @@ mod tests {
                 {
                     bail!("The refresh menu changed another display's mode or position");
                 }
+                if step == 0 {
+                    if registered_path()?.as_deref() != Some(current_registration.as_str()) {
+                        bail!("The display did not replace the stale registration with its owned path");
+                    }
+                    println!("VDD_CI_STALE_OWNER_RECOVERED=1");
+                }
                 println!("VDD_CI_DESKTOP_HZ={hz}");
             }
             Ok(())
         })();
-        config.count = 0;
-        println!("VDD_CI_STAGE=remove-display");
-        let cleanup = configuration::configure(&config);
-        let state = cleanup?;
+        let cleanup = (|| -> ResultType<()> {
+            if check.is_ok() || device()?.is_some() {
+                config.count = 0;
+                println!("VDD_CI_STAGE=remove-display");
+                let state = configuration::configure(&config)?;
+                if state.active_count != 0 || state.present_count != 0 || state.status != "disabled"
+                {
+                    bail!("VDD remained present or active after the removal request");
+                }
+            }
+            write_registration(None)?;
+            check_path(&folder, true)?;
+            fs::remove_dir_all(&folder)?;
+            Ok(())
+        })();
         check?;
-        if state.active_count != 0 || state.present_count != 0 || state.status != "disabled" {
-            bail!("VDD remained present or active after the removal request");
-        }
+        cleanup?;
         println!("VDD_CI_REMOVED=0");
         Ok(())
     }

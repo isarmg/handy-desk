@@ -182,14 +182,15 @@ pub(super) fn registered_path() -> ResultType<Option<String>> {
 }
 
 pub(super) fn ordinary_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .trim_start_matches(r"\\?\")
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(&path)
         .trim_end_matches(['\\', '/'])
-        .to_owned()
+        .replace('/', "\\")
 }
 
 fn matches_registration(folder: &Path, registered: &str) -> bool {
-    ordinary_path(folder).eq_ignore_ascii_case(registered.trim_end_matches(['\\', '/']))
+    ordinary_path(folder).eq_ignore_ascii_case(&ordinary_path(Path::new(registered)))
 }
 
 pub(super) fn configuration_folder(
@@ -211,8 +212,8 @@ pub(super) fn configuration_folder(
             let legacy_folder = legacy_bundle.join("config");
             // The XSCC uninstaller preserved the registered profile when it removed its host.
             if !matches_registration(&legacy_folder, path)
-                || legacy_root.join("xscc-desktop.exe").exists()
-                || !legacy_folder.exists()
+                || legacy_root.join("xscc-desktop.exe").try_exists()?
+                || !legacy_folder.try_exists()?
             {
                 return Ok(None);
             }
@@ -222,15 +223,19 @@ pub(super) fn configuration_folder(
         }
         Some(_) => return Ok(None),
     };
-    if !folder.exists() {
-        return Ok(registered.is_none().then_some(folder));
+    let may_initialize = !present && owner == OWNER;
+    if !folder.try_exists()? {
+        return Ok(may_initialize.then_some(folder));
     }
     check_path(&folder, true)?;
     let marker = folder.join("owner.txt");
-    if !marker.exists() || bounded(&marker, 128)? != owner {
-        return Ok(None);
-    }
-    Ok(Some(folder))
+    let owned = if marker.try_exists()? {
+        bounded(&marker, 128)? == owner
+    } else {
+        // Initialization can stop after creating the directory and before recording ownership.
+        may_initialize && folder.read_dir()?.next().transpose()?.is_none()
+    };
+    Ok(owned.then_some(folder))
 }
 
 pub(super) fn owned_folder(bundle: &VerifiedBundle, present: bool) -> ResultType<PathBuf> {
@@ -240,12 +245,15 @@ pub(super) fn owned_folder(bundle: &VerifiedBundle, present: bool) -> ResultType
             "The existing VDD configuration is managed outside Handy Desk; refusing to replace it"
         );
     };
-    if registered.is_none() && !path.exists() {
-        fs::create_dir(&path)?;
+    let marker = path.join("owner.txt");
+    if !present && path == bundle.path().join("config") && !marker.try_exists()? {
+        if !path.try_exists()? {
+            fs::create_dir(&path)?;
+        }
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path.join("owner.txt"))?;
+            .open(marker)?;
         file.write_all(OWNER)?;
         file.sync_all()?;
     }
@@ -302,7 +310,7 @@ pub(super) fn register_configuration(folder: &Path) -> ResultType<()> {
     write_registration(Some(&ordinary_path(folder)))
 }
 
-fn write_registration(registered: Option<&str>) -> ResultType<()> {
+pub(super) fn write_registration(registered: Option<&str>) -> ResultType<()> {
     let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE)
         .create_subkey_with_flags(REGISTRY, KEY_READ | KEY_WRITE)?;
     match registered {

@@ -1,6 +1,7 @@
 use super::{
     ManagementPanel, Reply,
-    virtual_display_controls::{form, project},
+    error_text::{self, Operation},
+    virtual_display_controls::{form, project_response},
 };
 use crate::{dashboard as ui, theme::Palette};
 use gpui::{Context, Div, div, prelude::*, px, rgb};
@@ -67,8 +68,8 @@ impl ManagementPanel {
             let result =
                 gpui_session::remote_virtual_displays(&device_id, endpoint.as_deref(), count)
                     .await
-                    .map(|state| project(&state))
-                    .map_err(|error| format!("{error:#}"));
+                    .map(|state| project_response(&state))
+                    .map_err(|error| error_text::text(Operation::VirtualDisplay, error));
             Reply::RemoteVirtualDisplay(result)
         });
     }

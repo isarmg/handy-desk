@@ -592,27 +592,54 @@ mod tests {
         let external = root.join("Another App").join("config");
 
         let result = (|| -> ResultType<()> {
+            let registration = ordinary_path(&owned).to_ascii_uppercase() + "\\";
             assert_eq!(
                 configuration_folder(&bundle, false, None)?,
                 Some(owned.clone())
             );
             assert_eq!(configuration_folder(&bundle, true, None)?, None);
+            assert_eq!(
+                configuration_folder(&bundle, false, Some(&registration))?,
+                Some(owned.clone())
+            );
+            assert_eq!(
+                configuration_folder(&bundle, true, Some(&registration))?,
+                None
+            );
+            assert_eq!(
+                configuration_folder(&bundle, false, Some(&ordinary_path(&external)))?,
+                None
+            );
 
             fs::create_dir_all(&owned)?;
             fs::create_dir_all(&external)?;
-            let registration = ordinary_path(&owned).to_ascii_uppercase() + "\\";
+            assert_eq!(
+                configuration_folder(&bundle, false, Some(&registration))?,
+                Some(owned.clone())
+            );
             assert_eq!(
                 configuration_folder(&bundle, true, Some(&registration))?,
+                None
+            );
+            fs::write(owned.join("vdd_settings.xml"), b"unknown profile")?;
+            assert_eq!(
+                configuration_folder(&bundle, false, Some(&registration))?,
                 None
             );
 
             let owner = b"Handy Desk owns this VDD configuration v1\n";
             fs::write(owned.join("owner.txt"), owner)?;
             fs::write(external.join("owner.txt"), owner)?;
-            assert_eq!(
-                configuration_folder(&bundle, true, Some(&registration))?,
-                Some(owned)
-            );
+            for equivalent_path in [
+                registration.clone(),
+                format!(r"\\?\{registration}"),
+                registration.replace('\\', "/"),
+            ] {
+                assert_eq!(
+                    configuration_folder(&bundle, true, Some(&equivalent_path))?,
+                    Some(owned.clone())
+                );
+            }
             assert_eq!(
                 configuration_folder(&bundle, true, Some(&ordinary_path(&external)))?,
                 None

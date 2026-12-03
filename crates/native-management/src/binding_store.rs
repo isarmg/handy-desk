@@ -95,30 +95,13 @@ impl FileBindingStore {
             })
             .transpose()
     }
-    fn write(&self, saved: &SavedBinding, enrolled: bool, host_scope: bool) -> Result<()> {
-        if !enrolled && !host_scope && saved.binding().installation_id != self.installation_id {
-            return Err(EnrollmentError::Storage);
-        }
-        if enrolled {
-            let (current, _) = self
-                .read(saved.server())?
-                .ok_or(EnrollmentError::MissingBinding)?;
-            if current.binding != *saved.binding() || current.credential != saved.credential() {
-                return Err(EnrollmentError::BindingMismatch);
-            }
-            if current.enrolled {
-                return Ok(());
-            }
-        }
-        let bytes = Zeroizing::new(
-            serde_json::to_vec(&Record::from_saved(saved, enrolled, self.installation_id))
-                .map_err(storage)?,
-        );
+    fn write(&self, server: &ServerOrigin, record: &Record) -> Result<()> {
+        let bytes = Zeroizing::new(serde_json::to_vec(record).map_err(storage)?);
         if bytes.len() > 4096 {
             return Err(EnrollmentError::Storage);
         }
         self.directory
-            .write(&self.name(saved.server()), &bytes, !enrolled)
+            .write(&self.name(server), &bytes, !record.enrolled)
             .map_err(|e| {
                 if e.kind() == std::io::ErrorKind::AlreadyExists {
                     EnrollmentError::ExistingBinding
@@ -130,25 +113,44 @@ impl FileBindingStore {
     pub(crate) async fn create_host_scope(&self, saved: &SavedBinding) -> Result<()> {
         let store = self.clone();
         let saved = saved.clone();
-        tokio::task::spawn_blocking(move || store.write(&saved, false, true))
-            .await
-            .map_err(storage)?
+        tokio::task::spawn_blocking(move || {
+            store.write(
+                saved.server(),
+                &Record::from_saved(&saved, false, store.installation_id),
+            )
+        })
+        .await
+        .map_err(storage)?
     }
 
-    pub(crate) async fn discard_pending(&self, server: &ServerOrigin) -> Result<()> {
+    /// Publish the canonical binding only after the server confirms enrollment.
+    pub(crate) async fn mark_host_enrolled(
+        &self,
+        previous: &SavedBinding,
+        enrolled: &SavedBinding,
+    ) -> Result<()> {
+        if previous.server() != enrolled.server() || previous.credential() != enrolled.credential()
+        {
+            return Err(EnrollmentError::BindingMismatch);
+        }
         let store = self.clone();
-        let server = server.clone();
+        let previous = previous.clone();
+        let enrolled = enrolled.clone();
         tokio::task::spawn_blocking(move || {
-            if store
-                .read(&server)?
-                .is_some_and(|(record, _)| record.enrolled)
+            let (current, _) = store
+                .read(previous.server())?
+                .ok_or(EnrollmentError::MissingBinding)?;
+            if current.binding != *previous.binding() || current.credential != previous.credential()
             {
-                return Err(EnrollmentError::ExistingBinding);
+                return Err(EnrollmentError::BindingMismatch);
             }
-            store
-                .directory
-                .remove(&store.name(&server))
-                .map_err(storage)
+            if current.enrolled && current.binding == *enrolled.binding() {
+                return Ok(());
+            }
+            store.write(
+                enrolled.server(),
+                &Record::from_saved(&enrolled, true, store.installation_id),
+            )
         })
         .await
         .map_err(storage)?
@@ -176,18 +178,13 @@ impl BindingStore for FileBindingStore {
             .map_err(storage)?
     }
     async fn create(&self, pending: &SavedBinding) -> Result<()> {
-        let store = self.clone();
-        let saved = pending.clone();
-        tokio::task::spawn_blocking(move || store.write(&saved, false, false))
-            .await
-            .map_err(storage)?
+        if pending.binding().installation_id != self.installation_id {
+            return Err(EnrollmentError::Storage);
+        }
+        self.create_host_scope(pending).await
     }
     async fn mark_enrolled(&self, saved: &SavedBinding) -> Result<()> {
-        let store = self.clone();
-        let saved = saved.clone();
-        tokio::task::spawn_blocking(move || store.write(&saved, true, false))
-            .await
-            .map_err(storage)?
+        self.mark_host_enrolled(saved, saved).await
     }
 }
 fn storage<T>(_: T) -> EnrollmentError {
@@ -284,7 +281,7 @@ mod tests {
         );
         reopened.mark_enrolled(&host).await.unwrap();
         assert_eq!(
-            reopened.discard_pending(host.server()).await,
+            reopened.create_host_scope(&host).await,
             Err(EnrollmentError::ExistingBinding)
         );
         fs::remove_dir_all(directory).unwrap();

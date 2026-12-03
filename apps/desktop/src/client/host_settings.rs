@@ -1,6 +1,6 @@
 use super::{
-    ManagementAction, ManagementPanel, Reply, compact_form_button, compact_form_card,
-    compact_form_row,
+    ManagementAction, ManagementPanel, Reply, compact_form_button, compact_form_row,
+    error_text::{self, Operation},
 };
 use crate::{
     host_address,
@@ -9,12 +9,14 @@ use crate::{
 };
 use base::direct_transport::client::DIRECT_PORT;
 use gpui::{
-    App, AppContext, Context, Entity, EntityInputHandler, Window, div, prelude::*, px, rgb,
+    App, AppContext, Context, Entity, EntityInputHandler, WeakEntity, Window, div, prelude::*, px,
+    rgb,
 };
 use librustdesk::gpui_management::{self, Command, Status};
 
 pub(super) struct HostSettings {
-    controller: Entity<ManagementPanel>,
+    controller: WeakEntity<ManagementPanel>,
+    pub(super) expanded: bool,
     pub(super) addresses: Entity<TextField>,
     pub(super) port: Entity<TextField>,
     listen_port: Option<u16>,
@@ -23,11 +25,12 @@ pub(super) struct HostSettings {
 
 impl HostSettings {
     pub(super) fn new(
-        controller: Entity<ManagementPanel>,
+        controller: WeakEntity<ManagementPanel>,
         cx: &mut Context<ManagementPanel>,
     ) -> Self {
         Self {
             controller,
+            expanded: false,
             addresses: cx
                 .new(|cx| TextField::new("IP 或域名，留空自动上报", false, cx).with_compact_size()),
             port: cx
@@ -39,8 +42,8 @@ impl HostSettings {
 
     fn controller_online(&self, cx: &App) -> bool {
         self.controller
-            .read(cx)
-            .connectable_status()
+            .upgrade()
+            .and_then(|controller| controller.read(cx).connectable_status())
             .is_some_and(|status| status.binding.is_some() && status.account.is_some())
     }
 
@@ -48,9 +51,8 @@ impl HostSettings {
         host.configured
             && self
                 .controller
-                .read(cx)
-                .status
-                .as_ref()
+                .upgrade()
+                .and_then(|controller| controller.read(cx).status.as_ref())
                 .is_some_and(|controller| {
                     controller.configured
                         && (host.server != controller.server
@@ -100,7 +102,7 @@ impl ManagementPanel {
                 ))
                 .child(div().truncate().child(text.to_owned()))
         };
-        compact_form_card(palette)
+        host_form()
             .child(
                 compact_form_row("监听端口")
                     .child(placeholder("—").w(px(72.)).flex_shrink_0())
@@ -143,9 +145,14 @@ impl ManagementPanel {
                 Some(port) => connection.set_listen_port(port).await,
                 None => connection.listen_port().await,
             };
+            let operation = if requested.is_some() {
+                Operation::SavePort
+            } else {
+                Operation::ReadPort
+            };
             Reply::ListenPort {
                 saved: requested.is_some(),
-                result: result.map_err(|error| error.to_string()),
+                result: result.map_err(|error| error_text::text(operation, error)),
             }
         });
     }
@@ -179,10 +186,7 @@ impl ManagementPanel {
                     }
                 }
             }
-            Err(error) => {
-                let operation = if saved { "保存" } else { "读取" };
-                self.notice = format!("无法{operation}监听端口。{error}");
-            }
+            Err(error) => self.notice = error,
         }
     }
 
@@ -256,7 +260,7 @@ impl ManagementPanel {
         } else {
             None
         };
-        compact_form_card(palette)
+        host_form()
             .child(
                 compact_form_row("监听端口")
                     .child(div().w(px(72.)).flex_shrink_0().child(host.port.clone()))
@@ -305,6 +309,15 @@ impl ManagementPanel {
                 card.child(self.render_host_virtual_display_controls(palette, cx))
             })
     }
+}
+
+fn host_form() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .text_size(px(theme::COMPACT_BODY_SIZE))
+        .line_height(px(theme::COMPACT_LINE_HEIGHT))
 }
 
 pub(super) fn needs_activation(status: &Status) -> bool {

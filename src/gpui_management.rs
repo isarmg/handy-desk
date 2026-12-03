@@ -7,6 +7,14 @@ use native_management::manager::Request;
 pub use native_management::manager::Status;
 use serde::de::DeserializeOwned;
 
+pub fn log_client_error(operation: &dyn std::fmt::Debug, error: &dyn std::fmt::Display) {
+    hbb_common::throttled_log!(
+        std::time::Duration::from_secs(5),
+        warn,
+        "Desktop operation failed ({operation:?}): {error}"
+    );
+}
+
 #[cfg(all(feature = "gpui-host", unix))]
 use crate::gpui_host::unix_management as host_management;
 #[cfg(all(feature = "gpui-host", windows))]

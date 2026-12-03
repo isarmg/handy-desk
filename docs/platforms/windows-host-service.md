@@ -1,8 +1,9 @@
 # Windows GPUI host lifecycle
 
 The Windows MSI installs `native-host` support in `Program Files\Handy Desk\handy-desk.exe`.
-The main window shows remote devices and local host settings. Select 「管理被控」 to request
-administrator approval for a headless helper that accesses the installed Host service.
+The device page has a fixed toolbar above one device list. Select 「设置」 on its first row,
+「本机」, to expand the host settings in place. Select 「管理被控」 to request administrator
+approval for a headless helper that accesses the installed Host service.
 
 ## Service and configuration
 
@@ -17,7 +18,7 @@ Windows Installer registers, starts, stops, and removes the dedicated LocalSyste
   the active Windows session. That process runs actual desktop capture, encoded
   transport, input, and the single management owner.
 - `handy-desk.exe` opens the main window. After administrator approval, its helper forwards
-  local host settings operations to the service. The host section reports a missing or stopped service.
+  local host settings operations to the service. The local settings report a missing or stopped service.
 - `handy-desk.exe --uninstall-service-only`: stops and deletes only a matching
   service, returning nonzero on failure. It preserves management identity and
   configuration. This is an administrative recovery command.
@@ -25,17 +26,17 @@ Windows Installer registers, starts, stops, and removes the dedicated LocalSyste
 Management uses the existing protected main IPC. Only this host build permits a
 SYSTEM owner and an elevated administrator client, with the same executable
 verified on both ends. Other IPC message authorization and controller same-user
-verification are unchanged. The host must run from its Program Files installation.
-Both service commands and the configuration window reject an untrusted location.
+verification are unchanged. The service commands and elevated helper require the
+Program Files installation.
 
 The service owner stores its installation UUID, binding and credentials in the
 system account's Known Folder LocalAppData `handy-desk-management` directory, with existing
 private DACL enforcement. Uninstall keeps this directory; reinstall therefore
 keeps identity. There is no second user-profile host identity.
 
-Sign in from the main window, then enable hosting in the local host settings. The controller
+Sign in from the main window, then select 「启用被控」 in the expanded 「本机」 row. The controller
 and service use the same server device ID with separately scoped local credentials.
-Set the TCP listener port in Host settings. Its default is 21118. Enter up to four
+Set the TCP listener port in that row. Its default is 21118. Enter up to four
 reachable IP addresses or domains, separated by commas. An explicit port can identify a
 forwarded port. A list left empty reports the default interface and the active local port.
 

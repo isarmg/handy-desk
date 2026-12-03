@@ -1,4 +1,5 @@
 use super::RemoteVideo;
+use crate::client::error_text::{self, Operation};
 use gpui::Context;
 use librustdesk::gpui_session::{
     BitrateMode, MediaControls, ResolutionMode, TargetFps, VirtualDisplayConfiguration,
@@ -135,7 +136,7 @@ impl RemoteVideo {
                     self.pending_media = Some(PendingMedia::new(request, &self.media_controls));
                     self.notice = format!("正在请求{}，等待主机确认…", request.label());
                 }
-                Err(error) => self.notice = format!("调节未完成：{error}"),
+                Err(error) => self.notice = error_text::text(Operation::Media, error),
             }
         }
         self.publish(cx);
@@ -167,7 +168,7 @@ impl RemoteVideo {
         {
             match session.set_target_fps(target) {
                 Ok(()) => self.target_fps = target,
-                Err(error) => self.notice = error.to_string(),
+                Err(error) => self.notice = error_text::text(Operation::Media, error),
             }
         }
     }
@@ -267,7 +268,7 @@ impl RemoteVideo {
                 }
                 .into();
             }
-            Err(error) => self.notice = error.to_string(),
+            Err(error) => self.notice = error_text::text(Operation::VirtualDisplay, error),
         }
         self.publish(cx);
         cx.notify();
@@ -289,15 +290,15 @@ impl RemoteVideo {
             || (result.state.status == "disabled" && result.state.configured_count == 0);
         self.media_controls.virtual_display_configuration = Some(result.state.clone());
         self.notice = if let Some(error) = result.error {
-            error
-        } else if applied {
-            if pending.configure {
-                "虚拟显示配置已由主机实际确认。".into()
-            } else {
-                result.state.message.clone()
-            }
+            error_text::text(Operation::VirtualDisplay, error)
+        } else if applied && pending.configure {
+            "虚拟显示配置已由主机实际确认。".into()
         } else {
-            result.state.message.clone()
+            error_text::virtual_display_message(
+                &result.state.status,
+                &result.state.driver,
+                &result.state.message,
+            )
         };
         if !pending.configure || failed || !applied {
             return;
@@ -373,7 +374,12 @@ impl RemoteVideo {
                     self.extent = (0, 0);
                     self.video.invalidate();
                 }
-                Err(error) => self.notice = format!("配置已应用，屏幕切换未完成：{error}"),
+                Err(error) => {
+                    self.notice = format!(
+                        "配置已应用。{}",
+                        error_text::text(Operation::SwitchOutput, error)
+                    );
+                }
             }
         }
     }

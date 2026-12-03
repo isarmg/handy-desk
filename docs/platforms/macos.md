@@ -48,7 +48,7 @@ is not a distribution-ready release.
 
 ## Permissions and lifecycle
 
-After signing in, enable hosting under the local host settings in the main Handy Desk window.
+After signing in, select 「设置」 on the first device row, 「本机」, and enable hosting there.
 Keep the app open in the logged-in desktop session. There is no GPUI macOS launchd installer or
 login-window host support. Do not reuse the legacy RustDesk service/update
 installer: use the GPUI desktop bundle.
@@ -74,8 +74,8 @@ when the CoreGraphics virtual display API is available. The displays extend the
 Mac desktop and appear in System Settings under Displays and in the controller's
 display picker.
 
-In the running Host, open **虚拟显示器** and use **+** or **−** to change the
-display count. An authorized desktop or mobile controller with control
+On the Host, expand **设置** in the **本机** row and use **+** or **−** under
+**虚拟显示器** to change the display count. An authorized desktop or mobile controller with control
 permission can use the same count controls in its session display settings to
 manage the Host's Handy Desk virtual displays.
 

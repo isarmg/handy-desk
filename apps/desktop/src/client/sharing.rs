@@ -1,4 +1,7 @@
-use super::{ManagementPanel, Reply};
+use super::{
+    ManagementPanel, Reply,
+    error_text::{self, Operation},
+};
 use crate::{dashboard as ui, text_field::TextField, theme::Palette};
 use device_management::protocol::Binding;
 use gpui::{AppContext, Context, Entity, div, prelude::*, rgb};
@@ -59,7 +62,7 @@ impl ManagementPanel {
             let result = host
                 .sharing(request)
                 .await
-                .map_err(|error| error.to_string());
+                .map_err(|error| error_text::text(Operation::Sharing, error));
             Reply::Sharing(binding, result)
         });
     }

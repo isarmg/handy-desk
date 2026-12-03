@@ -4,10 +4,10 @@ Target: macOS 26 on Apple Silicon. HandyDesk.app includes the controller and hos
 This candidate is not signed or notarized for distribution. Packaging does not
 install the app, register a service, or grant macOS privacy permissions.
 
-The main window shows remote devices and local host settings. Sign in once,
-then enable hosting in the local settings. Keep the application open in the
-logged-in desktop session while hosting. Unattended login-window hosting and launchd installation are
-not included. Controller does not need screen-recording/accessibility grants
+Sign in, then select 「设置」 on the first device row, 「本机」, and enable hosting
+there. Keep the application open in the logged-in desktop session while hosting.
+Unattended login-window hosting and launchd installation are not included.
+Controller does not need screen-recording/accessibility grants
 merely to view and control a remote computer.
 
 Before hosting, review Handy Desk Streaming Host in System Settings > Privacy & Security:

@@ -3,7 +3,12 @@ pub use media_controls::MediaRequest;
 
 use native_ui::remote_image;
 
-use crate::{input, options::ViewerOptions, presentation::VideoPresentation};
+use crate::{
+    client::error_text::{self, Operation},
+    input,
+    options::ViewerOptions,
+    presentation::VideoPresentation,
+};
 use base::message_proto::Message;
 use gpui::{
     App, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, FocusHandle, Focusable,
@@ -250,7 +255,7 @@ impl RemoteVideo {
                         index + 1
                     );
                 }
-                Err(error) => self.notice = error.to_string(),
+                Err(error) => self.notice = error_text::text(Operation::SwitchOutput, error),
             }
         }
         self.publish(cx);
@@ -275,7 +280,7 @@ impl RemoteVideo {
                 profile,
             )
             .await
-            .map_err(|error| error.to_string());
+            .map_err(|error| error_text::text(Operation::Connect, error));
             if let Err(error) = sender.send(Reply::Connect(generation, result))
                 && let Reply::Connect(_, Ok(session)) = error.0
             {
@@ -296,7 +301,7 @@ impl RemoteVideo {
         for (_, pressed) in self.keys.drain() {
             let message = input::release_key(&pressed);
             if let Err(error) = session.send_input(InputCommand::Key(message.key_event().clone())) {
-                self.notice = error.to_string();
+                self.notice = error_text::text(Operation::Input, error);
                 failed = true;
             }
         }
@@ -307,7 +312,7 @@ impl RemoteVideo {
             if let Err(error) =
                 session.send_input(InputCommand::Mouse(message.mouse_event().clone()))
             {
-                self.notice = error.to_string();
+                self.notice = error_text::text(Operation::Input, error);
                 failed = true;
             }
         }
@@ -411,7 +416,7 @@ impl RemoteVideo {
                     if let Some(session) = &self.session
                         && let Err(error) = session.subscribe_remote_cursor()
                     {
-                        self.notice = error.to_string();
+                        self.notice = error_text::text(Operation::Cursor, error);
                     }
                 }
                 SessionEvent::Disconnected => {
@@ -420,7 +425,7 @@ impl RemoteVideo {
                 }
                 SessionEvent::Error(error) => {
                     self.close();
-                    self.notice = error;
+                    self.notice = error_text::text(Operation::Session, error);
                     break;
                 }
                 SessionEvent::Permission { name, enabled } => {
@@ -470,7 +475,7 @@ impl RemoteVideo {
                 }
                 SessionEvent::ControlError(error) => {
                     self.pending_media = None;
-                    self.notice = format!("调节未完成：{error}");
+                    self.notice = error_text::text(Operation::Media, error);
                 }
                 SessionEvent::Quality { index, update } => {
                     if !self.switching_monitor && index == self.current_monitor {
@@ -552,7 +557,7 @@ impl RemoteVideo {
                     target.value()
                 );
             }
-            Err(error) => self.notice = error.to_string(),
+            Err(error) => self.notice = error_text::text(Operation::Media, error),
         }
     }
 
@@ -592,7 +597,7 @@ impl RemoteVideo {
         };
         if let Some(session) = &self.session {
             if let Err(error) = session.send_input(InputCommand::Key(message.key_event().clone())) {
-                self.notice = error.to_string();
+                self.notice = error_text::text(Operation::Input, error);
                 return true;
             }
             if down {
@@ -666,7 +671,7 @@ impl RemoteVideo {
                 if let Err(error) =
                     session.send_input(InputCommand::Mouse(message.mouse_event().clone()))
                 {
-                    self.notice = error.to_string();
+                    self.notice = error_text::text(Operation::Input, error);
                     return true;
                 }
                 if index == 0 {
@@ -725,13 +730,13 @@ impl RemoteVideo {
                 if let Some(position) = input::position_before_press(message.mouse_event())
                     && let Err(error) = session.send_input(InputCommand::Mouse(position))
                 {
-                    self.notice = error.to_string();
+                    self.notice = error_text::text(Operation::Input, error);
                     return true;
                 }
                 if let Err(error) =
                     session.send_input(InputCommand::Mouse(message.mouse_event().clone()))
                 {
-                    self.notice = error.to_string();
+                    self.notice = error_text::text(Operation::Input, error);
                     return true;
                 }
                 session
@@ -833,7 +838,7 @@ impl Render for RemoteVideo {
             Ok(Some(extent)) => self.extent = extent,
             Ok(None) => {}
             Err(error) => {
-                self.notice = error;
+                self.notice = error_text::text(Operation::Frame, error);
                 self.publish(cx);
             }
         }
@@ -848,7 +853,7 @@ impl Render for RemoteVideo {
         let cursor_image = match self.prepare_cursor_image(&cursor, window) {
             Ok(image) => image,
             Err(error) => {
-                self.notice = format!("远程光标图像不可用: {error}");
+                self.notice = error_text::text(Operation::Cursor, error);
                 self.publish(cx);
                 None
             }

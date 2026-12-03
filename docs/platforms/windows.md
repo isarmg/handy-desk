@@ -2,17 +2,16 @@
 
 ## 统一桌面应用
 
-用安装程序安装 Handy Desk 后，从开始菜单打开桌面应用并登录普通用户账号。主窗口同时显示远程设备和本机被控设置。
-在本机被控设置中点击「管理被控」并确认 Windows 管理员提示后，
-即可读取和修改本机被控服务的设置。点击「启用被控」即可用已登录的账号启用本机被控。控制端和被控端
-共用服务器上的一个设备 ID。
+用安装程序安装 Handy Desk 后，从开始菜单打开桌面应用并登录普通用户账号。设备页的固定工具栏下方是一份设备列表，「本机」位于首行。
+点击「本机」行的「设置」，在同一行展开监听端口、被控地址、共享用户和虚拟显示器设置。点击「管理被控」并确认 Windows 管理员提示后，即可读取和修改被控服务设置。
+点击「启用被控」使用已登录的账号启用本机被控。控制端和被控端共用服务器上的一个设备 ID。
 
 「监听端口」决定本机实际接受连接的 TCP 端口，默认为 `21118`。「被控地址」填写控制端能访问的
 IP 或域名，最多四项，以逗号分隔。例如 `192.168.1.23`，或端口转发后的 `desktop.example.com:32118`。
 地址不带端口时，保存地址会带上当时的监听端口。修改监听端口后可重新保存这些地址。
 留空自动上报默认网卡的地址及当前监听端口。
 
-本机「虚拟显示器」可在本机被控设置中配置。配置时请先结束本机正在接收的远程串流，以便重新枚举屏幕。
+配置本机「虚拟显示器」时，请先结束本机正在接收的远程串流，以便重新枚举屏幕。
 Windows 的「Handy Desk Host」服务状态可在 `services.msc` 查看。 [Windows 被控服务](windows-host-service.md)
 
 ## 历史候选记录（0.1.0-beta.5）
@@ -47,9 +46,8 @@ Hardware codec negotiation does not imply direct GPU-texture presentation.
 
 ## Native UI architecture / 原生界面架构
 
-- `client.rs` owns the window layout and management panel. The controller places
-  its scrollable management panel beside the video viewport; the host uses the
-  full window for management. GPUI caches the panel independently of video frames.
+- `client.rs` owns the fixed toolbar and single device list. Host settings expand
+  inside the first device row, and remote sessions open their own windows.
 - `remote_video.rs` owns the active session, connection generation, input state,
   focus handling and frame notifications. It publishes management-facing state
   only for session changes, commands and errors. Closing the view releases input
@@ -135,8 +133,8 @@ The pinned GPUI platform embeds the single application manifest, including DPI,
 heap, compatibility and common-controls settings. The application build script
 must not embed a second MANIFEST#1 resource. After linking, the Windows release
 workflow adds the top-level `HandyDesk.Application.Desktop` identity and retains
-`asInvoker` for the controller launch. Opening host settings from the app uses
-the Windows administrator approval dialog. The SDK manifest tool verifies the
+`asInvoker` for the desktop launch. Selecting 「管理被控」 in the expanded 「本机」
+row opens the Windows administrator approval dialog. The SDK manifest tool verifies the
 result before CLI checks and packaging.
 
 ## Runtime dependency evidence / 运行库依赖
@@ -155,8 +153,8 @@ library is available; actual clean Windows 11 startup remains a release gate.
 The x64 MSI checks the native architecture and Windows build 22000 or newer. It
 requires administrator approval, installs to `%ProgramFiles%\Handy Desk`, and registers
 the dedicated `Handy Desk Host` LocalSystem service. The Start menu shortcut opens the
-controller with standard user permissions. Host settings use the installed
-service after Windows grants administrator approval.
+desktop app with standard user permissions. Selecting 「管理被控」 requests approval
+to access the installed service.
 
 The installer adds executable-scoped inbound TCP and UDP rules and bundles signed
 virtual display driver files. Driver registration is deferred until an authorized

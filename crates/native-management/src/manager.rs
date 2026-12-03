@@ -31,6 +31,7 @@ use tokio::{
     task::JoinHandle,
     time::Instant,
 };
+use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -664,11 +665,9 @@ impl NativeManager {
         {
             return Err(Error::Denied);
         }
-        let existing = self.store.load(&origin).await?;
-        let saved = if let Some(saved) = existing.filter(|saved| saved.binding() == &binding) {
+        let saved = if let Some(saved) = self.store.load(&origin).await? {
             saved
         } else {
-            self.store.discard_pending(&origin).await?;
             let saved = SavedBinding::restore(origin, binding, new_credential()?)?;
             self.store.create_host_scope(&saved).await?;
             saved
@@ -721,10 +720,12 @@ impl NativeManager {
         {
             return Err(Error::Denied);
         }
-        let saved = self.store.load(&origin).await?.ok_or(Error::Denied)?;
-        if saved.binding() != &activation.binding {
-            return Err(Error::Denied);
-        }
+        let previous = self.store.load(&origin).await?.ok_or(Error::Denied)?;
+        let saved = SavedBinding::restore(
+            origin.clone(),
+            activation.binding,
+            Zeroizing::new(previous.credential().to_owned()),
+        )?;
         let client = EnrollmentClient::new(origin.clone(), self.identity)?;
         client
             .redeem_host_activation(&saved, self.installation_id, activation.ticket)
@@ -735,7 +736,7 @@ impl NativeManager {
             account: Some(account),
             addresses,
         };
-        self.store.mark_enrolled(&saved).await?;
+        self.store.mark_host_enrolled(&previous, &saved).await?;
         self.stop_owner().await?;
         self.persist_settings(Some(&settings)).await?;
         self.start_owner(Some((settings, saved.binding().clone())));
@@ -1042,9 +1043,13 @@ mod tests {
     use super::*;
     use crate::enrollment::SavedBinding;
     use device_management::protocol::Backend;
-    use zeroize::Zeroizing;
 
-    struct UnavailableHost;
+    struct UnavailableHost(InstanceRole);
+
+    impl UnavailableHost {
+        const CONTROLLER: Self = Self(InstanceRole::Controller);
+    }
+
     #[async_trait]
     impl RustDeskHost for UnavailableHost {
         async fn diagnostics(&self) -> std::result::Result<DiagnosticSnapshot, HostError> {
@@ -1056,7 +1061,7 @@ mod tests {
         fn identity(&self) -> ApplicationIdentity {
             ApplicationIdentity {
                 backend: Backend::Rustdesk,
-                role: InstanceRole::Controller,
+                role: self.0,
             }
         }
         async fn addresses(&self, _: &[HostAddress]) -> Vec<HostAddress> {
@@ -1096,7 +1101,7 @@ mod tests {
             }))
             .unwrap();
             root.write("active.json", &bytes, false).unwrap();
-            let result = NativeManager::open(root.clone(), Arc::new(UnavailableHost));
+            let result = NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER));
             if valid {
                 let status = serde_json::to_value(result.unwrap().status()).unwrap();
                 assert_eq!(status["server"], "https://example.com/");
@@ -1114,11 +1119,136 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_reactivation_preserves_its_credential_until_the_server_confirms_the_binding() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
+        let manager = NativeManager::open(
+            root.clone(),
+            Arc::new(UnavailableHost(InstanceRole::Controlled)),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin =
+            ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let old_binding = Binding {
+            manager_id: uuid::Uuid::new_v4(),
+            device_id: uuid::Uuid::new_v4(),
+            installation_id: uuid::Uuid::new_v4(),
+        };
+        let binding = Binding {
+            device_id: uuid::Uuid::new_v4(),
+            ..old_binding.clone()
+        };
+        let credential = "a".repeat(64);
+        let previous = SavedBinding::restore(
+            origin.clone(),
+            old_binding.clone(),
+            Zeroizing::new(credential.clone()),
+        )
+        .unwrap();
+        manager.store.create_host_scope(&previous).await.unwrap();
+        manager.store.mark_enrolled(&previous).await.unwrap();
+
+        let reply = manager
+            .handle(Request::PrepareHostActivation {
+                server: origin.as_str().into(),
+                binding: binding.clone(),
+            })
+            .await;
+        assert!(reply.error.is_none(), "{:?}", reply.error);
+        let target: HostActivationRequest = serde_json::from_value(reply.value.unwrap()).unwrap();
+        assert_eq!(target.installation_id, manager.installation_id);
+        assert_eq!(
+            target.credential_sha256,
+            hex::encode(Sha256::digest(&credential))
+        );
+
+        let server = tokio::spawn({
+            let confirmed = serde_json::to_string(&binding).unwrap();
+            let unexpected = serde_json::to_string(&old_binding).unwrap();
+            let credential = credential.clone();
+            async move {
+                for (status, body) in [
+                    ("409 Conflict", ""),
+                    ("200 OK", unexpected.as_str()),
+                    ("200 OK", confirmed.as_str()),
+                ] {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(stream);
+                    let mut request = String::new();
+                    stream.read_line(&mut request).await.unwrap();
+                    assert!(
+                        request.starts_with(&format!(
+                            "POST {} ",
+                            protocol::REDEEM_HOST_ACTIVATION_PATH
+                        ))
+                    );
+                    let mut length = None;
+                    loop {
+                        request.clear();
+                        assert_ne!(stream.read_line(&mut request).await.unwrap(), 0);
+                        if request == "\r\n" {
+                            break;
+                        }
+                        let (name, value) = request.split_once(':').unwrap();
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = Some(value.trim().parse().unwrap());
+                        }
+                    }
+                    let mut received = vec![0; length.unwrap()];
+                    stream.read_exact(&mut received).await.unwrap();
+                    let received: protocol::RedeemHostActivationRequest =
+                        serde_json::from_slice(&received).unwrap();
+                    assert_eq!(received.credential, credential);
+                    assert_eq!(received.installation_id, target.installation_id);
+                    assert_eq!(received.ticket, "activation-ticket");
+                    stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                }
+            }
+        });
+        for error in [
+            Some(EnrollmentError::Rejected),
+            Some(EnrollmentError::BindingMismatch),
+            None,
+        ] {
+            let reply = manager
+                .handle(Request::CompleteHostActivation {
+                    server: origin.as_str().into(),
+                    account: "owner@example.test".into(),
+                    activation: HostActivation {
+                        ticket: "activation-ticket".into(),
+                        binding: binding.clone(),
+                    },
+                    addresses: Vec::new(),
+                })
+                .await;
+            assert_eq!(reply.error, error.map(|err| err.to_string()));
+            assert_eq!(reply.value.is_some(), error.is_none());
+            let retained = manager.store.load(&origin).await.unwrap().unwrap();
+            assert_eq!(retained.credential(), credential);
+            assert_eq!(
+                retained.binding(),
+                if error.is_some() {
+                    &old_binding
+                } else {
+                    &binding
+                }
+            );
+            assert_eq!(manager.configured(), error.is_none());
+        }
+        server.await.unwrap();
+        manager.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn owner_is_exclusive_and_recovers_pending_identity_without_exposing_secrets() {
         let temporary = tempfile::tempdir().unwrap();
         let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
-        assert!(NativeManager::open(root.clone(), Arc::new(UnavailableHost)).is_err());
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
+        assert!(NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).is_err());
         assert!(!manager.status().configured);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin =
@@ -1145,7 +1275,8 @@ mod tests {
             .await
             .unwrap();
         drop(manager);
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         assert_eq!(manager.installation_id, binding.installation_id);
         assert_eq!(
             manager
@@ -1192,7 +1323,7 @@ mod tests {
         assert_eq!(manager.status().phase, "offline");
         drop(manager);
         root.write("active.json", b"corrupt", false).unwrap();
-        assert!(NativeManager::open(root, Arc::new(UnavailableHost)).is_err());
+        assert!(NativeManager::open(root, Arc::new(UnavailableHost::CONTROLLER)).is_err());
     }
 
     #[test]
@@ -1218,7 +1349,8 @@ mod tests {
     async fn non_email_binding_can_be_inspected_and_signed_out_but_never_resumes() {
         let temporary = tempfile::tempdir().unwrap();
         let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         let id = manager.installation_id;
         let label = "old.user";
         let origin = ServerOrigin::parse("https://example.invalid").unwrap();
@@ -1245,7 +1377,7 @@ mod tests {
             .unwrap();
         drop(manager);
 
-        let manager = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
+        let manager = NativeManager::open(root, Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         manager.resume().await.unwrap();
         let status = manager.status();
         assert_eq!(status.account.as_deref(), Some(label));
@@ -1287,7 +1419,8 @@ mod tests {
     async fn local_forget_removes_only_current_binding_and_preserves_installation() {
         let temporary = tempfile::tempdir().unwrap();
         let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         let installation = manager.installation_id;
         let current = ServerOrigin::parse("https://offline.invalid").unwrap();
         let other = ServerOrigin::parse("https://other.invalid").unwrap();
@@ -1314,7 +1447,8 @@ mod tests {
             .await
             .unwrap();
         drop(manager);
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         assert!(manager.configured());
         tokio::time::timeout(Duration::from_secs(5), manager.forget_local_binding())
             .await
@@ -1328,7 +1462,7 @@ mod tests {
         assert_eq!(retained.credential(), "b".repeat(64));
         manager.forget_local_binding().await.unwrap();
         drop(manager);
-        let reopened = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
+        let reopened = NativeManager::open(root, Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         assert_eq!(reopened.installation_id, installation);
         assert!(!reopened.configured());
         assert_eq!(
@@ -1353,7 +1487,8 @@ mod tests {
 
         let temporary = tempfile::tempdir().unwrap();
         let root = PrivateDirectory::create(temporary.path(), "native").unwrap();
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin =
             ServerOrigin::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -1392,7 +1527,8 @@ mod tests {
                 .await
                 .unwrap();
         });
-        let manager = NativeManager::open(root.clone(), Arc::new(UnavailableHost)).unwrap();
+        let manager =
+            NativeManager::open(root.clone(), Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         assert!(matches!(
             manager.unbind().await,
             Err(Error::Enrollment(EnrollmentError::Rejected))
@@ -1412,7 +1548,7 @@ mod tests {
         );
         manager.forget_local_binding().await.unwrap();
         drop(manager);
-        let reopened = NativeManager::open(root, Arc::new(UnavailableHost)).unwrap();
+        let reopened = NativeManager::open(root, Arc::new(UnavailableHost::CONTROLLER)).unwrap();
         assert!(!reopened.configured());
         assert!(reopened.store.load(&origin).await.unwrap().is_none());
     }

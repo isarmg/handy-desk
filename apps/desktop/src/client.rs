@@ -1,4 +1,6 @@
 mod bitrate_controls;
+mod device_list;
+pub(crate) mod error_text;
 mod host_settings;
 mod media_controls;
 mod remote_virtual_display;
@@ -18,6 +20,7 @@ use crate::{
     theme,
 };
 use device_management::protocol::InstanceRole;
+use error_text::Operation;
 use gpui::{
     AnyView, App, AppContext, Bounds, Context, Entity, Focusable, IntoElement, KeyDownEvent,
     MouseButton, Render, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
@@ -99,6 +102,7 @@ struct ManagementPanel {
     device_name: Entity<TextField>,
     direct_address: Entity<TextField>,
     host: Option<host_settings::HostSettings>,
+    local_device: Option<Entity<ManagementPanel>>,
     management_connection: Option<ManagementConnection>,
     status: Option<Status>,
     status_pending: bool,
@@ -366,7 +370,7 @@ impl ManagementPanel {
                 }
             }
             Err(error) => {
-                self.notice = format!("地址直连未开始：{error}");
+                self.notice = error_text::text(Operation::Connect, error);
             }
         }
         cx.notify();
@@ -492,7 +496,7 @@ impl ManagementPanel {
                             self.query_local_virtual_displays();
                         }
                         Err(error) => {
-                            self.status_error = Some(error);
+                            self.status_error = Some(error_text::text(Operation::OpenHost, error));
                         }
                     }
                     changed = true;
@@ -504,7 +508,7 @@ impl ManagementPanel {
                 Reply::ViewerClosed(key, result) => {
                     self.viewers.remove(&key);
                     if let Err(error) = result {
-                        self.notice = error;
+                        self.notice = error_text::text(Operation::OpenViewer, error);
                     }
                     changed = true;
                 }
@@ -516,7 +520,7 @@ impl ManagementPanel {
                     self.output_query = None;
                     match result {
                         Ok(outputs) => self.open_outputs(device_id, endpoint, outputs),
-                        Err(error) => self.notice = format!("无法读取远程屏幕。{error}"),
+                        Err(error) => self.notice = error_text::text(Operation::ReadOutputs, error),
                     }
                     changed = true;
                 }
@@ -530,7 +534,9 @@ impl ManagementPanel {
                         Ok(state) => {
                             self.local_virtual_display = Some(state);
                         }
-                        Err(error) => self.notice = error,
+                        Err(error) => {
+                            self.notice = error_text::text(Operation::VirtualDisplay, error)
+                        }
                     }
                 }
                 Reply::RemoteVirtualDisplay(result) => {
@@ -553,6 +559,7 @@ impl ManagementPanel {
                             changed |= self.accept_status(status, None, window, cx);
                         }
                         Err(error) => {
+                            let error = error_text::text(Operation::Refresh, error);
                             changed |= self.status_error.as_ref() != Some(&error);
                             self.status_error = Some(error);
                         }
@@ -577,7 +584,17 @@ impl ManagementPanel {
                                 self.enrollment_failed = true;
                                 self.show_login = true;
                             }
-                            self.notice = format!("操作未完成：{error}。请检查设置后重试。")
+                            let operation = match action {
+                                ManagementAction::SignIn => Operation::SignIn,
+                                ManagementAction::EnableHost => Operation::ActivateHost,
+                                ManagementAction::Resume => Operation::Reconnect,
+                                ManagementAction::Unbind if self.host.is_some() => {
+                                    Operation::DisableHost
+                                }
+                                ManagementAction::Unbind => Operation::SignOut,
+                                ManagementAction::SetAddresses => Operation::SaveAddress,
+                            };
+                            self.notice = error_text::text(operation, error);
                         }
                     }
                 }
@@ -802,125 +819,6 @@ impl ManagementPanel {
     }
 }
 
-impl ManagementPanel {
-    fn render_local_host(
-        &self,
-        host: &host_settings::HostSettings,
-        palette: theme::Palette,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let configured = self.status.as_ref().is_some_and(|status| status.configured);
-        let status = if self.status_error.is_some() {
-            "暂不可用"
-        } else if !self.initialized() {
-            "设置未解锁"
-        } else if self
-            .status
-            .as_ref()
-            .is_some_and(host_settings::needs_activation)
-        {
-            "未启用"
-        } else if self.current_peer_status().is_some() {
-            "可连接"
-        } else {
-            "正在同步"
-        };
-        let heading = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .flex_wrap()
-            .child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("本机被控"),
-            )
-            .child(ui::badge(
-                status,
-                if self.current_peer_status().is_some() && self.initialized() {
-                    palette.success
-                } else {
-                    palette.muted
-                },
-                palette.panel,
-            ))
-            .when(
-                self.initialized()
-                    && self.status.as_ref().is_some_and(|status| {
-                        !host_settings::needs_activation(status)
-                            && !matches!(status.phase.as_str(), "online" | "connecting")
-                    }),
-                |row| {
-                    row.child(
-                        compact_form_button("resume-host", "重连", false, self.can_act(), palette)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.action(Command::Resume);
-                                cx.notify();
-                            })),
-                    )
-                },
-            )
-            .when(configured && self.initialized(), |row| {
-                row.child(
-                    compact_form_button(
-                        "disable-host",
-                        if self.confirm_unbind {
-                            "确认停用"
-                        } else {
-                            "停用"
-                        },
-                        false,
-                        self.can_act(),
-                        palette,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.confirm_or_unbind(cx);
-                    })),
-                )
-                .when(self.confirm_unbind, |row| {
-                    row.child(
-                        compact_form_button("cancel-disable-host", "取消", false, true, palette)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.cancel_unbind(cx);
-                            })),
-                    )
-                })
-            });
-        div()
-            .id("local-host-panel")
-            .role(gpui::Role::Group)
-            .aria_label("本机被控")
-            .accessibility_id("dashboard-host")
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .on_key_down(cx.listener(Self::form_key_down))
-            .child(heading)
-            .child(if self.initialized() {
-                self.render_host_settings(host, configured, palette, cx)
-            } else {
-                self.render_locked_host_settings(palette, cx)
-            })
-            .when_some(self.status_error.as_ref(), |section, error| {
-                section.child(div().text_color(rgb(palette.danger)).child(error.clone()))
-            })
-            .when(!self.notice.is_empty(), |section| {
-                section.child(
-                    div()
-                        .text_color(rgb(palette.muted))
-                        .child(self.notice.clone()),
-                )
-            })
-            .when(
-                self.initialized() && self.sharing.binding.is_some(),
-                |section| section.child(self.render_sharing(palette, cx)),
-            )
-    }
-}
-
 impl Render for ManagementPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(window.appearance());
@@ -939,9 +837,6 @@ impl Render for ManagementPanel {
             .and_then(|status| status.role)
             .map(|role| role == InstanceRole::Controller);
         let current_peers = self.current_peer_status().is_some();
-        let viewport_width = f32::from(window.viewport_size().width);
-        let host_width = dashboard_host_column(viewport_width).map_or(0., |width| width + 16.);
-        let content_width = (viewport_width - 32. - host_width).max(1.);
         let can_connect = self.connectable_status().is_some();
         let manual_address = !self.direct_address.read(cx).value().trim().is_empty();
         let mut panel = div()
@@ -1020,10 +915,14 @@ impl Render for ManagementPanel {
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(palette.muted))
-                            .child(format!("{} 台设备", peers.len())),
+                            .child(format!(
+                                "{} 台",
+                                peers.len() + usize::from(self.local_device.is_some())
+                            )),
                     ),
             )
-            .when(peers.is_empty(), |root| {
+            .when_some(self.local_device.clone(), |root, host| root.child(host))
+            .when(peers.is_empty() && (configured || !show_sign_in), |root| {
                 let (title, description) =
                     empty_device_list_message(configured, role_matches, current_peers);
                 root.child(
@@ -1039,197 +938,35 @@ impl Render for ManagementPanel {
                         .child(div().text_color(rgb(palette.muted)).child(description))
                         .when(!configured && !show_sign_in, |empty| {
                             empty.child(
-                                ui::button("empty-bind", "登录", true, self.initialized(), palette)
-                                    .on_click(cx.listener(|view, _, _, cx| {
+                                compact_form_button(
+                                    "empty-bind",
+                                    "登录",
+                                    true,
+                                    self.initialized(),
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
                                         if view.initialized() {
                                             view.show_login = true;
                                             cx.notify();
                                         }
-                                    })),
+                                    },
+                                )),
                             )
                         }),
                 )
             })
-            .child(
-                div()
-                    .id("peers")
-                    .flex_shrink_0()
-                    .grid()
-                    .grid_cols(ui::card_columns(content_width))
-                    .gap_3()
-                    .children(peers.iter().map(|peer| {
-                        let id = peer.binding.device_id.to_string();
-                        let opened = self.has_viewer(&id);
-                        let eligible = can_connect
-                            && peer.online
-                            && matches!(peer.role, InstanceRole::Controlled)
-                            && (manual_address || !peer.addresses.is_empty());
-                        let reading_outputs = self.output_query.as_deref() == Some(id.as_str());
-                        let setting_displays = self.remote_virtual_display_pending(&id);
-                        let available =
-                            eligible && !opened && !reading_outputs && !setting_displays;
-                        let virtual_display = eligible
-                            .then(|| self.render_remote_virtual_display(&id, palette, cx))
-                            .flatten();
-                        let address = if peer.addresses.is_empty() {
-                            "等待设备上报地址".into()
-                        } else {
-                            peer.addresses
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join("，")
-                        };
-                        ui::card(palette)
-                            .id(gpui::SharedString::from(id.clone()))
-                            .min_h(px(0.))
-                            .p_3()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .h(px(20.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .line_height(px(20.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_size(px(16.))
-                                            .child(peer.name.clone()),
-                                    )
-                                    .child(
-                                        ui::badge(
-                                            ui::peer_status(current_peers.then_some(peer.online)),
-                                            if current_peers && peer.online {
-                                                palette.success
-                                            } else {
-                                                palette.muted
-                                            },
-                                            palette.page,
-                                        )
-                                        .h(px(20.))
-                                        .py_0()
-                                        .text_size(px(11.))
-                                        .line_height(px(16.)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .h(px(16.))
-                                    .flex_shrink_0()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .text_color(rgb(palette.muted))
-                                    .truncate()
-                                    .child(address),
-                            )
-                            .map(|card| {
-                                card.child(
-                                    div()
-                                        .relative()
-                                        .h(px(28.))
-                                        .min_h(px(28.))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .px_3()
-                                        .py_0()
-                                        .text_size(px(12.))
-                                        .line_height(px(18.))
-                                        .child(theme::surface(
-                                            rgb(if available {
-                                                palette.accent_soft
-                                            } else {
-                                                palette.page
-                                            }),
-                                            None,
-                                            theme::CONTROL_EXTENT,
-                                        ))
-                                        .text_color(rgb(if available {
-                                            palette.accent
-                                        } else {
-                                            palette.muted
-                                        }))
-                                        .child(if available && manual_address {
-                                            "用此地址连接"
-                                        } else if available {
-                                            "连接设备"
-                                        } else if reading_outputs {
-                                            "正在读取远程屏幕…"
-                                        } else if opened {
-                                            "已在窗口中打开"
-                                        } else if !current_peers {
-                                            "等待状态同步"
-                                        } else {
-                                            "暂不可连接"
-                                        })
-                                        .child(if available { "→" } else { "" }),
-                                )
-                            })
-                            .when(eligible, |card| {
-                                let id = id.clone();
-                                let virtual_display_action =
-                                    self.render_remote_virtual_display_action(&id, palette, cx);
-                                let can_open_outputs =
-                                    self.output_query.is_none() && !setting_displays;
-                                card.child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_2()
-                                        .child(
-                                            ui::button(
-                                                "peer-all-displays",
-                                                "展开屏幕",
-                                                false,
-                                                can_open_outputs,
-                                                palette,
-                                            )
-                                            .flex_1()
-                                            .min_h(px(24.))
-                                            .py_0()
-                                            .px_2()
-                                            .text_size(px(12.))
-                                            .on_click(
-                                                cx.listener(move |view, _, window, cx| {
-                                                    view.connect_card(
-                                                        id.clone(),
-                                                        ConnectionRequest::AllOutputs,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                    cx.stop_propagation();
-                                                }),
-                                            ),
-                                        )
-                                        .child(virtual_display_action.flex_1()),
-                                )
-                            })
-                            .when_some(virtual_display, |card, editor| card.child(editor))
-                            .when(available, |card| {
-                                card.cursor_pointer()
-                                    .focusable()
-                                    .tab_index(0)
-                                    .hover(|style| style.opacity(0.9))
-                                    .focus(|style| style.opacity(0.75))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.connect_card(
-                                            id.clone(),
-                                            ConnectionRequest::DefaultOutput,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                            })
-                    })),
-            )
+            .children(peers.iter().map(|peer| {
+                self.render_remote_device(
+                    peer,
+                    current_peers,
+                    can_connect,
+                    manual_address,
+                    palette,
+                    cx,
+                )
+            }))
     }
 }
 
@@ -1240,10 +977,17 @@ struct ManagementMenu {
 
 impl Render for ManagementMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().id("management-menu").w_full().flex_shrink_0().child(
-            self.management
-                .update(cx, |view, cx| view.render_menu(window, cx)),
-        )
+        div()
+            .id("management-menu")
+            .role(gpui::Role::Group)
+            .aria_label("工具栏")
+            .accessibility_id("desktop-toolbar")
+            .w_full()
+            .flex_shrink_0()
+            .child(
+                self.management
+                    .update(cx, |view, cx| view.render_menu(window, cx)),
+            )
     }
 }
 
@@ -1255,7 +999,9 @@ fn new_management_panel(
     cx: &mut Context<Client>,
 ) -> Entity<ManagementPanel> {
     let initialized = initialization.is_ok() && host_controller.is_none();
-    let initial_notice = initialization.err().unwrap_or_default();
+    let initial_notice = initialization.err().map_or_else(String::new, |error| {
+        error_text::text(Operation::Refresh, error)
+    });
     cx.new(|cx| {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let direct_address =
@@ -1264,7 +1010,7 @@ fn new_management_panel(
         let mut subscriptions = vec![address_observer];
         let host = host_controller.map(|controller| {
             subscriptions.push(cx.observe(&controller, |_, _, cx| cx.notify()));
-            host_settings::HostSettings::new(controller, cx)
+            host_settings::HostSettings::new(controller.downgrade(), cx)
         });
         let tasks = vec![
             cx.spawn_in(window, async move |view, cx| {
@@ -1309,6 +1055,7 @@ fn new_management_panel(
             device_name: cx.new(|cx| TextField::new("", false, cx).with_compact_size()),
             direct_address,
             host,
+            local_device: None,
             management_connection: initialized.then_some(ManagementConnection::Controller),
             status: None,
             status_pending: false,
@@ -1332,14 +1079,9 @@ fn new_management_panel(
     })
 }
 
-fn dashboard_host_column(viewport_width: f32) -> Option<f32> {
-    (cfg!(feature = "native-host") && viewport_width >= 860.).then_some(352.)
-}
-
 enum WindowBody {
     Dashboard {
         management: Entity<ManagementPanel>,
-        host: Option<Entity<ManagementPanel>>,
     },
     Viewer {
         video: Entity<RemoteVideo>,
@@ -1407,70 +1149,50 @@ impl Render for Client {
             .when(!remote_visible || !window.is_fullscreen(), |root| {
                 root.child(self.menu.clone())
             })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .map(|row| match &self.body {
-                        WindowBody::Dashboard { management, host } => {
-                            let host_column = dashboard_host_column(viewport_width);
-                            row.child(
+            .child(div().relative().flex().flex_1().min_h(px(0.0)).map(|row| {
+                match &self.body {
+                    WindowBody::Dashboard { management } => row.child(
+                        div()
+                            .id("desktop-dashboard")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .overflow_y_scroll()
+                            .px_4()
+                            .pt_2()
+                            .pb_4()
+                            .child(
                                 div()
-                                    .id("desktop-dashboard")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .flex()
-                                    .flex_col()
-                                    .overflow_y_scroll()
-                                    .px_4()
-                                    .pt_2()
-                                    .pb_4()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_shrink_0()
-                                            .gap_4()
-                                            .when(host_column.is_none(), |layout| layout.flex_col())
-                                            .when_some(host.clone(), |layout, host| {
-                                                layout.child(
-                                                    div()
-                                                        .flex_shrink_0()
-                                                        .when_some(host_column, |column, width| {
-                                                            column.w(px(width))
-                                                        })
-                                                        .child(host),
-                                                )
-                                            })
-                                            .child(
-                                                div().flex_1().min_w_0().child(management.clone()),
-                                            ),
-                                    ),
-                            )
-                        }
-                        WindowBody::Viewer { video, toolbar, .. } => {
-                            let settings_width = if toolbar.read(cx).sidebar_visible {
-                                (viewport_width - 24.).clamp(1., 680.)
-                            } else {
-                                44.
-                            };
-                            let settings_left = ((viewport_width - settings_width) / 2.).max(0.);
-                            row.child(div().flex_1().h_full().min_w(px(0.0)).child(video.clone()))
-                                .when(window.is_fullscreen(), |root| {
-                                    root.child(
-                                        div()
-                                            .absolute()
-                                            .top_3()
-                                            .left(px(settings_left))
-                                            .w(px(settings_width))
-                                            .child(self.menu.clone()),
-                                    )
-                                })
-                        }
-                    }),
-            )
+                                    .w_full()
+                                    .max_w(px(960.))
+                                    .flex_shrink_0()
+                                    .child(management.clone()),
+                            ),
+                    ),
+                    WindowBody::Viewer { video, toolbar, .. } => {
+                        let settings_width = if toolbar.read(cx).sidebar_visible {
+                            (viewport_width - 24.).clamp(1., 680.)
+                        } else {
+                            44.
+                        };
+                        let settings_left = ((viewport_width - settings_width) / 2.).max(0.);
+                        row.child(div().flex_1().h_full().min_w(px(0.0)).child(video.clone()))
+                            .when(window.is_fullscreen(), |root| {
+                                root.child(
+                                    div()
+                                        .absolute()
+                                        .top_3()
+                                        .left(px(settings_left))
+                                        .w(px(settings_width))
+                                        .child(self.menu.clone()),
+                                )
+                            })
+                    }
+                }
+            }))
             .when(
                 cfg!(target_os = "linux")
                     && window.is_resizable()
@@ -1585,7 +1307,7 @@ pub fn run(
                     }
                     let management =
                         new_management_panel(handle.clone(), None, initialization, window, cx);
-                    let host = if cfg!(feature = "native-host") {
+                    if cfg!(feature = "native-host") {
                         let host = new_management_panel(
                             handle,
                             Some(management.clone()),
@@ -1599,16 +1321,14 @@ pub fn run(
                             }
                             view.query_local_virtual_displays();
                         });
-                        Some(host)
-                    } else {
-                        None
-                    };
+                        management.update(cx, |view, _| view.local_device = Some(host));
+                    }
                     let menu = cx.new(|cx| ManagementMenu {
                         _subscription: cx.observe(&management, |_, _, cx| cx.notify()),
                         management: management.clone(),
                     });
                     Client {
-                        body: WindowBody::Dashboard { management, host },
+                        body: WindowBody::Dashboard { management },
                         menu: menu.into(),
                     }
                 });

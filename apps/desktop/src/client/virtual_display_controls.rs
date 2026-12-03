@@ -1,7 +1,7 @@
 pub(super) use native_ui::virtual_display_controls as form;
 
 use super::{
-    ManagementPanel, Reply, ViewerToolbar, compact_form_button, compact_form_row,
+    ManagementPanel, Reply, ViewerToolbar, compact_form_button, compact_form_row, error_text,
     toolbar_controls::ToolbarMenu,
 };
 use crate::theme;
@@ -12,7 +12,7 @@ use librustdesk::{
     gpui_session::{MediaControls, VirtualDisplayConfiguration, VirtualDisplayState},
 };
 
-pub(super) fn project(state: &VirtualDisplayState) -> form::State {
+fn project(state: &VirtualDisplayState) -> form::State {
     form::State {
         protocol_version: state.protocol_version,
         status: state.status.clone(),
@@ -21,6 +21,13 @@ pub(super) fn project(state: &VirtualDisplayState) -> form::State {
         persistent: state.persistent,
         maximum_count: state.maximum_count,
     }
+}
+
+pub(super) fn project_response(state: &VirtualDisplayState) -> form::State {
+    let mut projected = project(state);
+    projected.message =
+        error_text::virtual_display_message(&state.status, &state.driver, &state.message);
+    projected
 }
 
 enum LocalRequest {
@@ -122,7 +129,7 @@ impl ManagementPanel {
                     Err(_) => Err("尚未确认操作结果，请刷新虚拟显示器状态。".into()),
                 }
             };
-            Reply::VirtualDisplay(result.map(|state| project(&state)))
+            Reply::VirtualDisplay(result.map(|state| project_response(&state)))
         });
     }
 

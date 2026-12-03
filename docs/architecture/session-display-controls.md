@@ -4,7 +4,7 @@
 
 ## 虚拟显示器
 
-在桌面主窗口的「本机被控」中添加和移除虚拟显示器。打开界面和查询数量无需管理员权限。Windows 在需要时安装随包签名的 Virtual Display Driver，修改需要通过 Windows 管理员确认。macOS 在支持虚拟显示器的桌面会话中创建屏幕。
+点击设备列表首行「本机」的「设置」，在展开的「虚拟显示器」中添加或移除显示器。Windows 上点击「管理被控」并确认管理员提示后可修改配置，系统按需安装随包签名的 Virtual Display Driver。macOS 在支持虚拟显示器的桌面会话中创建屏幕。
 
 有活动远程串流时，先结束会话再改变拓扑。Windows 根据实际枚举确认屏幕数量和系统模式，固定签名驱动的可用模式由驱动和 GPU 决定。安装包内的驱动摘要和许可证见 [Windows 驱动清单](../../packaging/gpui-windows/virtual-display-vdd-driver.json)。安装或升级保留本机已有配置。
 

@@ -97,7 +97,12 @@ fn query_with_folder(bundle: &Path) -> ResultType<(VirtualDisplayState, Option<P
     };
     let Some(folder) = configuration_folder(bundle, installed, registered.as_deref())? else {
         state.status = "external_owned".into();
-        state.message = "现有虚拟显示驱动由其他应用管理，Handy Desk 不会接管。".into();
+        state.message = if installed {
+            "Windows 中的虚拟显示驱动缺少可验证的 Handy Desk 配置。请检查原驱动的安装和配置。"
+        } else {
+            "系统仍保留未由 Handy Desk 管理的虚拟显示配置。请检查原驱动的配置。"
+        }
+        .into();
         return Ok((state, None));
     };
     let configured = policy(&folder)?;
