@@ -1,10 +1,10 @@
 use super::{
-    ManagementPanel, Reply,
+    CONTENT_ROW_GAP, ManagementPanel, Reply, content_button, content_form,
     error_text::{self, Operation},
 };
 use crate::{dashboard as ui, text_field::TextField, theme::Palette};
 use device_management::protocol::Binding;
-use gpui::{AppContext, Context, Entity, div, prelude::*, rgb};
+use gpui::{AppContext, Context, Entity, div, prelude::*, px, rgb};
 use librustdesk::gpui_management::SharingRequest;
 use native_management::account::valid_email;
 
@@ -19,7 +19,8 @@ pub(super) struct SharingEditor {
 impl SharingEditor {
     pub(super) fn new(cx: &mut Context<ManagementPanel>) -> Self {
         Self {
-            email: cx.new(|cx| TextField::credential("控制端账号邮箱", false, cx)),
+            email: cx
+                .new(|cx| TextField::credential("控制端账号邮箱", false, cx).with_compact_size()),
             binding: None,
             users: Vec::new(),
             pending: false,
@@ -85,7 +86,7 @@ impl ManagementPanel {
 
     pub(super) fn render_sharing(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let enabled = self.can_act() && !self.sharing.pending;
-        ui::card(palette)
+        content_form(palette)
             .child(ui::heading(
                 "谁可以连接这台设备",
                 "同一账号下的控制端已有权限。可额外允许其他已注册账号访问。",
@@ -95,11 +96,11 @@ impl ManagementPanel {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(CONTENT_ROW_GAP))
                     .child(div().flex_1().min_w_0().child(self.sharing.email.clone()))
                     .child(
-                        ui::button("allow-host-user", "允许访问", true, enabled, palette).on_click(
-                            cx.listener(move |view, _, _, cx| {
+                        content_button("allow-host-user", "允许访问", true, enabled, palette)
+                            .on_click(cx.listener(move |view, _, _, cx| {
                                 if !enabled {
                                     return;
                                 }
@@ -113,16 +114,14 @@ impl ManagementPanel {
                                     view.sharing.error = Some("请输入已注册的邮箱账号。".into());
                                 }
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        ui::button("refresh-host-users", "刷新", false, enabled, palette).on_click(
-                            cx.listener(|view, _, _, cx| {
+                        content_button("refresh-host-users", "刷新", false, enabled, palette)
+                            .on_click(cx.listener(|view, _, _, cx| {
                                 view.request_sharing(SharingRequest::List);
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .when(self.sharing.pending, |card| card.child("正在更新访问权限…"))
@@ -140,10 +139,10 @@ impl ManagementPanel {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap_2()
+                            .gap(px(CONTENT_ROW_GAP))
                             .child(div().min_w_0().truncate().child(username.clone()))
                             .child(
-                                ui::button(
+                                content_button(
                                     ("revoke-host-user", index),
                                     "撤销访问",
                                     false,

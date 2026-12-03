@@ -1,5 +1,5 @@
 use super::{
-    ManagementAction, ManagementPanel, Reply, compact_form_button, compact_form_row,
+    CONTENT_ROW_GAP, ManagementAction, ManagementPanel, Reply, compact_form_row, content_button,
     error_text::{self, Operation},
 };
 use crate::{
@@ -107,7 +107,7 @@ impl ManagementPanel {
                 compact_form_row("监听端口")
                     .child(placeholder("—").w(px(72.)).flex_shrink_0())
                     .child(
-                        compact_form_button(
+                        content_button(
                             "manage-host",
                             if self.status_pending {
                                 "等待确认…"
@@ -265,7 +265,7 @@ impl ManagementPanel {
                 compact_form_row("监听端口")
                     .child(div().w(px(72.)).flex_shrink_0().child(host.port.clone()))
                     .child(
-                        compact_form_button(
+                        content_button(
                             "save-host-port",
                             if host.port_pending {
                                 "处理中…"
@@ -285,7 +285,7 @@ impl ManagementPanel {
                 compact_form_row("被控地址")
                     .child(div().flex_1().min_w_0().child(host.addresses.clone()))
                     .child(
-                        compact_form_button(
+                        content_button(
                             "apply-host-addresses",
                             match (activate, configured) {
                                 (false, _) => "保存地址",
@@ -315,7 +315,7 @@ fn host_form() -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap(px(CONTENT_ROW_GAP))
         .text_size(px(theme::COMPACT_BODY_SIZE))
         .line_height(px(theme::COMPACT_LINE_HEIGHT))
 }

@@ -44,6 +44,8 @@ use std::{
 use tokio::sync::mpsc;
 use viewer_toolbar::ViewerToolbar;
 
+const CONTENT_ROW_GAP: f32 = 8.;
+
 #[derive(Clone, Copy)]
 enum ConnectionRequest {
     DefaultOutput,
@@ -671,7 +673,7 @@ impl ManagementPanel {
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(CONTENT_ROW_GAP))
             .flex_wrap()
             .child(ui::badge(
                 text,
@@ -699,9 +701,7 @@ impl ManagementPanel {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let idle = self.can_act();
-        ui::card(palette)
-            .p_3()
-            .gap_2()
+        content_form(palette)
             .when_some(status.server.as_ref(), |card, server| {
                 card.child(div().text_color(rgb(palette.muted)).child(server.clone()))
             })
@@ -716,7 +716,7 @@ impl ManagementPanel {
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap_2()
+                    .gap(px(CONTENT_ROW_GAP))
                     .when(
                         !matches!(
                             status.phase.as_str(),
@@ -724,16 +724,17 @@ impl ManagementPanel {
                         ),
                         |row| {
                             row.child(
-                                compact_form_button("resume", "重连", true, idle, palette)
-                                    .on_click(cx.listener(|view, _, _, cx| {
+                                content_button("resume", "重连", true, idle, palette).on_click(
+                                    cx.listener(|view, _, _, cx| {
                                         view.action(Command::Resume);
                                         cx.notify();
-                                    })),
+                                    }),
+                                ),
                             )
                         },
                     )
                     .child(
-                        compact_form_button(
+                        content_button(
                             "sign-out",
                             if self.confirm_unbind {
                                 "确认退出"
@@ -751,7 +752,7 @@ impl ManagementPanel {
                     )
                     .when(self.confirm_unbind, |row| {
                         row.child(
-                            compact_form_button("cancel-sign-out", "取消", false, true, palette)
+                            content_button("cancel-sign-out", "取消", false, true, palette)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.cancel_unbind(cx);
                                 })),
@@ -761,7 +762,8 @@ impl ManagementPanel {
     }
 
     fn render_binding(&self, palette: theme::Palette, cx: &mut Context<Self>) -> gpui::Div {
-        compact_form_card(palette)
+        content_form(palette)
+            .max_w(px(460.))
             .children(
                 [
                     ("服务端地址", &self.server),
@@ -776,7 +778,7 @@ impl ManagementPanel {
             )
             .child(
                 div().flex().justify_end().child(
-                    compact_form_button(
+                    content_button(
                         "sign-in",
                         if self.action_pending {
                             "正在登录…"
@@ -798,11 +800,11 @@ impl ManagementPanel {
         palette: theme::Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        compact_form_card(palette).child(
+        content_form(palette).max_w(px(460.)).child(
             compact_form_row("IP / 域名")
                 .child(div().flex_1().min_w_0().child(self.direct_address.clone()))
                 .child(
-                    compact_form_button("connect-direct", "直连", true, enabled, palette).on_click(
+                    content_button("connect-direct", "直连", true, enabled, palette).on_click(
                         cx.listener(move |view, _, window, cx| {
                             if enabled {
                                 view.connect_direct(
@@ -848,7 +850,7 @@ impl Render for ManagementPanel {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(CONTENT_ROW_GAP))
             .bg(rgb(palette.page))
             .text_color(rgb(palette.text))
             .text_size(px(theme::BODY_SIZE))
@@ -868,7 +870,7 @@ impl Render for ManagementPanel {
                 root.child(
                     ui::card(palette)
                         .p_3()
-                        .gap_1()
+                        .gap(px(CONTENT_ROW_GAP))
                         .text_color(rgb(palette.danger))
                         .child("设备列表暂不可用")
                         .child(div().text_size(px(13.)).child(error)),
@@ -904,7 +906,7 @@ impl Render for ManagementPanel {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(px(CONTENT_ROW_GAP))
                     .child(
                         div()
                             .text_size(px(18.))
@@ -928,7 +930,7 @@ impl Render for ManagementPanel {
                 root.child(
                     ui::card(palette)
                         .p_3()
-                        .gap_1()
+                        .gap(px(CONTENT_ROW_GAP))
                         .child(
                             div()
                                 .text_size(px(17.))
@@ -938,7 +940,7 @@ impl Render for ManagementPanel {
                         .child(div().text_color(rgb(palette.muted)).child(description))
                         .when(!configured && !show_sign_in, |empty| {
                             empty.child(
-                                compact_form_button(
+                                content_button(
                                     "empty-bind",
                                     "登录",
                                     true,
@@ -1352,17 +1354,16 @@ pub fn run(
     Ok(())
 }
 
-fn compact_form_card(palette: theme::Palette) -> gpui::Div {
+fn content_form(palette: theme::Palette) -> gpui::Div {
     ui::card(palette)
-        .max_w(px(460.))
         .p_3()
-        .gap_2()
+        .gap(px(CONTENT_ROW_GAP))
         .text_size(px(theme::COMPACT_BODY_SIZE))
         .line_height(px(theme::COMPACT_LINE_HEIGHT))
 }
 
 fn compact_form_row(label: &'static str) -> gpui::Div {
-    div().flex().items_center().gap_2().child(
+    div().flex().items_center().gap(px(CONTENT_ROW_GAP)).child(
         div()
             .w(px(80.))
             .flex_shrink_0()
@@ -1372,7 +1373,7 @@ fn compact_form_row(label: &'static str) -> gpui::Div {
 }
 
 fn compact_form_button(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     label: &str,
     primary: bool,
     enabled: bool,
@@ -1385,6 +1386,18 @@ fn compact_form_button(
         .text_size(px(theme::COMPACT_BODY_SIZE))
         .whitespace_nowrap()
         .flex_shrink_0()
+}
+
+fn content_button(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    palette: theme::Palette,
+) -> gpui::Stateful<gpui::Div> {
+    compact_form_button(id, label, primary, enabled, palette)
+        .h(px(theme::COMPACT_CONTROL_HEIGHT))
+        .line_height(px(theme::COMPACT_LINE_HEIGHT))
 }
 
 fn binding_panel_open(

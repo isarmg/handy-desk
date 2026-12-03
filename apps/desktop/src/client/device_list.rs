@@ -1,4 +1,4 @@
-use super::{ConnectionRequest, ManagementPanel, compact_form_button, host_settings};
+use super::{CONTENT_ROW_GAP, ConnectionRequest, ManagementPanel, content_button, host_settings};
 use crate::{dashboard as ui, theme};
 use device_management::protocol::InstanceRole;
 use gpui::{Context, Div, SharedString, Stateful, div, prelude::*, px, rgb};
@@ -6,7 +6,7 @@ use librustdesk::gpui_management::Command;
 use native_management::manager::PeerView;
 
 fn device_row(palette: theme::Palette) -> Div {
-    ui::card(palette).px_3().py_2().gap_2()
+    ui::card(palette).px_3().py_2().gap(px(CONTENT_ROW_GAP))
 }
 
 fn identity(name: impl Into<SharedString>, address: String, palette: theme::Palette) -> Div {
@@ -82,11 +82,11 @@ impl ManagementPanel {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(CONTENT_ROW_GAP))
                     .child(identity("本机", String::new(), palette))
                     .child(status(state, online, palette))
                     .child(
-                        compact_form_button(
+                        content_button(
                             "local-device-settings",
                             if host.expanded { "收起" } else { "设置" },
                             false,
@@ -127,7 +127,7 @@ impl ManagementPanel {
             .pt_2()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(CONTENT_ROW_GAP))
             .child(if self.initialized() {
                 self.render_host_settings(host, configured, palette, cx)
             } else {
@@ -152,7 +152,7 @@ impl ManagementPanel {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(CONTENT_ROW_GAP))
                         .when(
                             self.status.as_ref().is_some_and(|status| {
                                 !host_settings::needs_activation(status)
@@ -160,7 +160,7 @@ impl ManagementPanel {
                             }),
                             |actions| {
                                 actions.child(
-                                    compact_form_button(
+                                    content_button(
                                         "resume-host",
                                         "重连被控",
                                         false,
@@ -177,7 +177,7 @@ impl ManagementPanel {
                             },
                         )
                         .child(
-                            compact_form_button(
+                            content_button(
                                 "disable-host",
                                 if self.confirm_unbind {
                                     "确认停用"
@@ -192,14 +192,8 @@ impl ManagementPanel {
                         )
                         .when(self.confirm_unbind, |actions| {
                             actions.child(
-                                compact_form_button(
-                                    "cancel-disable-host",
-                                    "取消",
-                                    false,
-                                    true,
-                                    palette,
-                                )
-                                .on_click(cx.listener(|view, _, _, cx| view.cancel_unbind(cx))),
+                                content_button("cancel-disable-host", "取消", false, true, palette)
+                                    .on_click(cx.listener(|view, _, _, cx| view.cancel_unbind(cx))),
                             )
                         }),
                 )
@@ -243,14 +237,14 @@ impl ManagementPanel {
                     .flex()
                     .items_center()
                     .flex_wrap()
-                    .gap_2()
+                    .gap(px(CONTENT_ROW_GAP))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .flex_1()
                             .min_w(px(144.))
-                            .gap_2()
+                            .gap(px(CONTENT_ROW_GAP))
                             .child(identity(peer.name.clone(), address, palette))
                             .child(status(
                                 ui::peer_status(current.then_some(peer.online)),
@@ -262,14 +256,14 @@ impl ManagementPanel {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(px(CONTENT_ROW_GAP))
                             .flex_wrap()
                             .when(eligible, |actions| {
                                 let output_id = id.clone();
                                 let can_open_outputs = self.output_query.is_none() && !editing;
                                 actions
                                     .child(
-                                        compact_form_button(
+                                        content_button(
                                             "peer-all-displays",
                                             "全部屏幕",
                                             false,
@@ -295,7 +289,7 @@ impl ManagementPanel {
                                     )
                             })
                             .child(
-                                compact_form_button(
+                                content_button(
                                     "peer-connect",
                                     if opened {
                                         "已打开"

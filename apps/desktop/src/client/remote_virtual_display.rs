@@ -1,9 +1,9 @@
 use super::{
-    ManagementPanel, Reply,
+    CONTENT_ROW_GAP, ManagementPanel, Reply, content_button,
     error_text::{self, Operation},
     virtual_display_controls::{form, project_response},
 };
-use crate::{dashboard as ui, theme::Palette};
+use crate::theme::{COMPACT_CONTROL_HEIGHT, Palette};
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use librustdesk::gpui_session;
 
@@ -114,7 +114,7 @@ impl ManagementPanel {
             .is_some_and(|editor| editor.result.is_none());
         let enabled = !pending && (expanded || self.can_manage_remote_virtual_displays(device_id));
         let device_id = device_id.to_owned();
-        ui::button(
+        content_button(
             "peer-virtual-display",
             if expanded {
                 "收起虚拟屏"
@@ -125,10 +125,6 @@ impl ManagementPanel {
             enabled,
             palette,
         )
-        .min_h(px(24.))
-        .py_0()
-        .px_2()
-        .text_size(px(12.))
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
             if enabled {
@@ -149,7 +145,7 @@ impl ManagementPanel {
             .w_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(CONTENT_ROW_GAP))
             .rounded_lg()
             .bg(rgb(palette.page))
             .p_2()
@@ -168,7 +164,7 @@ impl ManagementPanel {
                         Some(state.configured_count),
                         enabled && state.configuration_step(false, false).is_some(),
                         enabled && state.configuration_step(true, false).is_some(),
-                        28.,
+                        COMPACT_CONTROL_HEIGHT,
                         palette,
                         cx.listener(move |view, increase: &bool, _, cx| {
                             cx.stop_propagation();

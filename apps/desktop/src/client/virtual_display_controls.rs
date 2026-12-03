@@ -1,8 +1,8 @@
 pub(super) use native_ui::virtual_display_controls as form;
 
 use super::{
-    ManagementPanel, Reply, ViewerToolbar, compact_form_button, compact_form_row, error_text,
-    toolbar_controls::ToolbarMenu,
+    CONTENT_ROW_GAP, ManagementPanel, Reply, ViewerToolbar, compact_form_row, content_button,
+    error_text, toolbar_controls::ToolbarMenu,
 };
 use crate::theme;
 use base::session_protocol::virtual_display::PROTOCOL_VERSION;
@@ -166,7 +166,7 @@ impl ManagementPanel {
             } else {
                 ("host-virtual-display-remove", "移除", "移除虚拟显示器")
             };
-            compact_form_button(
+            content_button(
                 id,
                 label,
                 increase,
@@ -193,7 +193,7 @@ impl ManagementPanel {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(CONTENT_ROW_GAP))
             .child(
                 compact_form_row("虚拟显示器")
                     .child(
@@ -205,7 +205,7 @@ impl ManagementPanel {
                     .child(button(true))
                     .child(button(false))
                     .child(
-                        compact_form_button(
+                        content_button(
                             "host-virtual-display-refresh",
                             "刷新",
                             false,
