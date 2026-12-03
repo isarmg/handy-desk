@@ -1,13 +1,10 @@
 use std::path::PathBuf;
 
-pub(crate) const LOW_BANDWIDTH_PROFILE: &str = "low-bandwidth";
-
 #[cfg_attr(not(feature = "live-session"), allow(dead_code))]
 pub struct ViewerOptions {
     pub device_id: uuid::Uuid,
     pub endpoint: Option<String>,
     pub output: Option<String>,
-    pub low_bandwidth: bool,
 }
 
 pub struct Options {
@@ -49,7 +46,6 @@ impl Options {
             }
             let mut endpoint = None;
             let mut output = None;
-            let mut low_bandwidth = None;
             for [name, value] in parameters {
                 match name.as_str() {
                     "--endpoint" if endpoint.is_none() => {
@@ -64,13 +60,6 @@ impl Options {
                     "--output" if output.is_none() && valid_output(value) => {
                         output = Some(value.clone());
                     }
-                    "--stream-profile" if low_bandwidth.is_none() => {
-                        low_bandwidth = Some(match value.as_str() {
-                            "standard" => false,
-                            LOW_BANDWIDTH_PROFILE => true,
-                            _ => return Err("Unknown session stream profile".into()),
-                        });
-                    }
                     _ => return Err("Invalid or duplicate session window parameter".into()),
                 }
             }
@@ -78,7 +67,6 @@ impl Options {
                 device_id,
                 endpoint,
                 output,
-                low_bandwidth: low_bandwidth.unwrap_or_default(),
             });
             return Ok(result);
         }
@@ -278,8 +266,6 @@ mod tests {
             "Host.Example.test",
             "--output",
             "Display 2",
-            "--stream-profile",
-            LOW_BANDWIDTH_PROFILE,
         ])
         .unwrap()
         .viewer
@@ -287,13 +273,11 @@ mod tests {
         assert_eq!(viewer.device_id.to_string(), id);
         assert_eq!(viewer.endpoint.as_deref(), Some("host.example.test:21118"));
         assert_eq!(viewer.output.as_deref(), Some("Display 2"));
-        assert!(viewer.low_bandwidth);
         assert!(parse(&["--session-window", "invalid"]).is_err());
         assert!(parse(&["--session-window", id, "1", "fullscreen"]).is_err());
         let default = parse(&["--session-window", id]).unwrap().viewer.unwrap();
         assert!(default.endpoint.is_none());
         assert!(default.output.is_none());
-        assert!(!default.low_bandwidth);
         assert!(
             parse(&[
                 "--session-window",
@@ -304,17 +288,6 @@ mod tests {
             .is_err()
         );
         assert!(parse(&["--session-window", id, "--output", "bad\nname"]).is_err());
-        assert!(parse(&["--session-window", id, "--stream-profile", "custom"]).is_err());
-        assert!(
-            parse(&[
-                "--session-window",
-                id,
-                "--stream-profile",
-                "standard",
-                "--stream-profile",
-                LOW_BANDWIDTH_PROFILE,
-            ])
-            .is_err()
-        );
+        assert!(parse(&["--session-window", id, "--stream-profile", "low-bandwidth"]).is_err());
     }
 }

@@ -1,6 +1,4 @@
 use super::{ManagementPanel, Reply};
-use crate::{dashboard as ui, options::LOW_BANDWIDTH_PROFILE, theme::Palette};
-use gpui::{Context, Div, div, prelude::*, px, rgb};
 use std::{collections::HashSet, process::Stdio};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -31,41 +29,6 @@ fn missing_outputs(
 }
 
 impl ManagementPanel {
-    pub(super) fn render_stream_profile(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_size(px(12.))
-            .text_color(rgb(palette.muted))
-            .child("新会话画质")
-            .children(
-                [
-                    ("standard-stream-profile", "标准 跟随本机 / 60 FPS", false),
-                    ("low-bandwidth-stream-profile", "低带宽 720p / 30 FPS", true),
-                ]
-                .into_iter()
-                .map(|(id, label, low_bandwidth)| {
-                    ui::button(
-                        id,
-                        label,
-                        self.low_bandwidth == low_bandwidth,
-                        true,
-                        palette,
-                    )
-                    .min_h(px(28.))
-                    .h(px(28.))
-                    .px_2()
-                    .py_0()
-                    .text_size(px(12.))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.low_bandwidth = low_bandwidth;
-                        cx.notify();
-                    }))
-                }),
-            )
-    }
-
     pub(super) fn has_viewer(&self, device_id: &str) -> bool {
         self.viewers.iter().any(|key| key.device_id == device_id)
     }
@@ -77,13 +40,11 @@ impl ManagementPanel {
                 output: None,
             },
             endpoint,
-            self.low_bandwidth,
         );
     }
 
     pub(super) fn request_outputs(&mut self, device_id: String, endpoint: Option<String>) {
         self.output_query = Some(device_id.clone());
-        let low_bandwidth = self.low_bandwidth;
         self.spawn_reply(async move {
             let result = librustdesk::gpui_session::remote_outputs(&device_id, endpoint.as_deref())
                 .await
@@ -91,7 +52,6 @@ impl ManagementPanel {
             Reply::Outputs {
                 device_id,
                 endpoint,
-                low_bandwidth,
                 result,
             }
         });
@@ -101,7 +61,6 @@ impl ManagementPanel {
         &mut self,
         device_id: String,
         endpoint: Option<String>,
-        low_bandwidth: bool,
         outputs: Vec<String>,
     ) {
         if self.connectable_status().is_none() {
@@ -118,11 +77,11 @@ impl ManagementPanel {
             String::new()
         };
         for key in windows {
-            self.spawn_viewer(key, endpoint.clone(), low_bandwidth);
+            self.spawn_viewer(key, endpoint.clone());
         }
     }
 
-    fn spawn_viewer(&mut self, key: ViewerKey, endpoint: Option<String>, low_bandwidth: bool) {
+    fn spawn_viewer(&mut self, key: ViewerKey, endpoint: Option<String>) {
         if !self.viewers.insert(key.clone()) {
             return;
         }
@@ -139,9 +98,6 @@ impl ManagementPanel {
                 }
                 if let Some(output) = &key.output {
                     command.arg("--output").arg(output);
-                }
-                if low_bandwidth {
-                    command.arg("--stream-profile").arg(LOW_BANDWIDTH_PROFILE);
                 }
                 let status = command.spawn()?.wait().await?;
                 if !status.success() {

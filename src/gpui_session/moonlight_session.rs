@@ -1,4 +1,4 @@
-use super::{moonlight_input, moonlight_video::H264FrameDecoder, Handler, StreamProfile};
+use super::{moonlight_input, moonlight_video::H264FrameDecoder, Handler};
 use crate::{
     client::{Data, QualityStatus},
     management::{self, transport, SessionPermit},
@@ -6,8 +6,12 @@ use crate::{
 };
 use base::message_proto::{message, misc, AudioFormat, AudioFrame, DisplayInfo, PeerInfo};
 use hbb_common::{anyhow::Context, bail, stream::Stream, tokio, ResultType};
+use moonlight_client::{
+    AudioPacket, Connection, StartError, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
+};
 use std::{
     ffi::CString,
+    num::NonZeroU32,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -19,13 +23,12 @@ use tokio::{
     sync::mpsc::{error::TryRecvError, UnboundedReceiver},
     task::JoinHandle,
 };
-use moonlight_client::{
-    AudioPacket, Connection, StartError, StreamLaunch, StreamOptions, MAX_OPUS_PACKET_BYTES,
-};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(750);
 const ENGINE_SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 const MAX_H264_ACCESS_UNIT: usize = 8 * 1024 * 1024;
+const SUNSHINE_BITRATE_KBPS: NonZeroU32 =
+    NonZeroU32::new(6_000).expect("invariant: Sunshine bitrate is positive");
 
 pub(super) async fn run(
     session: Session<Handler>,
@@ -33,14 +36,12 @@ pub(super) async fn run(
     prepared: PreparedStream,
     mut control: Stream,
     permit: SessionPermit,
-    profile: StreamProfile,
 ) -> ResultType<()> {
     let handler = session.ui_handler.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
-    let mut worker = tokio::task::spawn_blocking(move || {
-        play(session, receiver, prepared, profile, &worker_stop)
-    });
+    let mut worker =
+        tokio::task::spawn_blocking(move || play(session, receiver, prepared, &worker_stop));
     let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut close_check = tokio::time::interval(Duration::from_millis(50));
@@ -103,12 +104,10 @@ fn play(
     session: Session<Handler>,
     mut receiver: UnboundedReceiver<Data>,
     prepared: PreparedStream,
-    profile: StreamProfile,
     stop: &AtomicBool,
 ) -> ResultType<()> {
     let handler = &session.ui_handler;
     let mode = prepared.video_mode;
-    let bitrate_kbps = profile.bitrate_kbps();
     let width = mode.width.get();
     let height = mode.height.get();
     let fps = mode.fps.get();
@@ -133,7 +132,7 @@ fn play(
             width: mode.width,
             height: mode.height,
             fps: mode.fps,
-            bitrate_kbps,
+            bitrate_kbps: SUNSHINE_BITRATE_KBPS,
         };
         match Connection::start(launch, options) {
             Err(StartError::EngineInUse) if Instant::now() < retry_until => {
@@ -321,7 +320,7 @@ fn play(
                     received_bytes as f64 / 1024.0 / elapsed.as_secs_f64()
                 )),
                 codec_format: Some(scrap::CodecFormat::H264),
-                target_bitrate: Some(bitrate_kbps.get() as i32),
+                target_bitrate: Some(SUNSHINE_BITRATE_KBPS.get() as i32),
                 ..Default::default()
             });
             status_at = Instant::now();

@@ -72,7 +72,6 @@ enum Reply {
     Outputs {
         device_id: String,
         endpoint: Option<String>,
-        low_bandwidth: bool,
         result: Result<Vec<String>, String>,
     },
     Status(u64, Result<Status, String>),
@@ -113,7 +112,6 @@ struct ManagementPanel {
     notice: String,
     viewers: HashSet<session_window::ViewerKey>,
     output_query: Option<String>,
-    low_bandwidth: bool,
     local_virtual_display: Option<virtual_display_controls::form::State>,
     local_virtual_pending: bool,
     remote_virtual_display: Option<remote_virtual_display::Editor>,
@@ -513,14 +511,11 @@ impl ManagementPanel {
                 Reply::Outputs {
                     device_id,
                     endpoint,
-                    low_bandwidth,
                     result,
                 } => {
                     self.output_query = None;
                     match result {
-                        Ok(outputs) => {
-                            self.open_outputs(device_id, endpoint, low_bandwidth, outputs)
-                        }
+                        Ok(outputs) => self.open_outputs(device_id, endpoint, outputs),
                         Err(error) => self.notice = format!("无法读取远程屏幕。{error}"),
                     }
                     changed = true;
@@ -1021,10 +1016,6 @@ impl Render for ManagementPanel {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("设备"),
                     )
-                    .when(configured, |row| {
-                        row.flex_wrap()
-                            .child(self.render_stream_profile(palette, cx))
-                    })
                     .child(
                         div()
                             .text_size(px(12.))
@@ -1331,7 +1322,6 @@ fn new_management_panel(
             notice: initial_notice,
             viewers: HashSet::new(),
             output_query: None,
-            low_bandwidth: false,
             local_virtual_display: None,
             local_virtual_pending: false,
             remote_virtual_display: None,

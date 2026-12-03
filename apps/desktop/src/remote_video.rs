@@ -209,12 +209,7 @@ impl RemoteVideo {
     }
 
     pub fn connect(&mut self, viewer: ViewerOptions, window: &mut Window, cx: &mut Context<Self>) {
-        let profile = if viewer.low_bandwidth {
-            Some(StreamProfile::LowBandwidth)
-        } else {
-            display_stream_profile(window, cx)
-        };
-        if let Some(profile) = profile {
+        if let Some(profile) = display_stream_profile(window, cx) {
             self.start_connect(viewer, profile);
         } else {
             // Wayland may only identify the output once the window maps.

@@ -13,13 +13,14 @@ use crate::{
 use device_management::protocol::HostAddress;
 use hbb_common::{anyhow::anyhow, rendezvous_proto::ConnType, stream::Stream, tokio, ResultType};
 use std::{
-    num::{NonZeroU16, NonZeroU32},
+    num::NonZeroU16,
     sync::{atomic::Ordering, Arc, RwLock},
     time::Duration,
 };
 use sunshine_host::stream_control::{PreparedStream, VideoMode};
 
 const MAX_H264_DIMENSION: u32 = 4096;
+const SUNSHINE_TARGET_FPS: TargetFps = TargetFps::FPS_60;
 
 enum Backend {
     OneKvm(ManagedConnection),
@@ -27,11 +28,10 @@ enum Backend {
         launch: PreparedStream,
         keepalive: Stream,
         permit: SessionPermit,
-        profile: StreamProfile,
     },
 }
 
-/// A startup quality preset for Sunshine sessions.
+/// The initial video size for a Sunshine session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum StreamProfile {
     #[default]
@@ -40,17 +40,9 @@ pub enum StreamProfile {
         width: u32,
         height: u32,
     },
-    LowBandwidth,
 }
 
 impl StreamProfile {
-    fn target_fps(self) -> TargetFps {
-        match self {
-            Self::Standard | Self::StandardDisplay { .. } => TargetFps::FPS_60,
-            Self::LowBandwidth => TargetFps::FPS_30,
-        }
-    }
-
     fn video_mode(self) -> VideoMode {
         let (width, height) = match self {
             Self::StandardDisplay { width, height } if width >= 2 && height >= 2 => {
@@ -66,17 +58,9 @@ impl StreamProfile {
         VideoMode {
             width: NonZeroU16::new(width).expect("invariant: stream width is positive"),
             height: NonZeroU16::new(height).expect("invariant: stream height is positive"),
-            fps: NonZeroU16::new(self.target_fps().value() as u16)
-                .expect("invariant: preset FPS is positive"),
+            fps: NonZeroU16::new(SUNSHINE_TARGET_FPS.value() as u16)
+                .expect("invariant: Sunshine FPS is positive"),
         }
-    }
-
-    pub(super) fn bitrate_kbps(self) -> NonZeroU32 {
-        NonZeroU32::new(match self {
-            Self::Standard | Self::StandardDisplay { .. } => 6_000,
-            Self::LowBandwidth => 2_500,
-        })
-        .expect("invariant: preset bitrate is positive")
     }
 }
 
@@ -102,7 +86,7 @@ pub async fn connect_output(
     connect_viewer(device_id, endpoint, Some(output), StreamProfile::Standard).await
 }
 
-/// Open an authorized session using the selected startup quality for Sunshine.
+/// Open an authorized session using the requested initial Sunshine video size.
 pub async fn connect_viewer(
     device_id: &str,
     endpoint: Option<&str>,
@@ -173,7 +157,6 @@ async fn connect_mode(
                 launch,
                 keepalive,
                 permit,
-                profile,
             },
         };
         let sunshine = matches!(backend, Backend::Sunshine { .. });
@@ -247,7 +230,7 @@ fn start_session(
 ) -> (SessionHandle, tokio::task::JoinHandle<()>) {
     let handler = Handler(Arc::new(Mailbox {
         moonlight: match &backend {
-            Backend::Sunshine { profile, .. } => Some(profile.target_fps()),
+            Backend::Sunshine { .. } => Some(SUNSHINE_TARGET_FPS),
             Backend::OneKvm(_) => None,
         },
         ..Default::default()
@@ -309,11 +292,9 @@ fn start_session(
                 launch,
                 keepalive,
                 permit,
-                profile,
             } => {
                 if let Err(error) =
-                    moonlight_session::run(running, receiver, launch, keepalive, permit, profile)
-                        .await
+                    moonlight_session::run(running, receiver, launch, keepalive, permit).await
                 {
                     if !handler.0.closed.load(Ordering::Acquire) {
                         handler.event(SessionEvent::Error(format!("{error:#}")));
@@ -347,19 +328,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sunshine_presets_set_the_launch_format_and_requested_bitrate() {
-        assert_eq!(StreamProfile::default(), StreamProfile::Standard);
-        for (profile, expected_fps, expected_bitrate) in [
-            (StreamProfile::Standard, 60, 6_000),
-            (StreamProfile::LowBandwidth, 30, 2_500),
-        ] {
-            let mode = profile.video_mode();
-            assert_eq!(
-                (mode.width.get(), mode.height.get(), mode.fps.get()),
-                (1280, 720, expected_fps)
-            );
-            assert_eq!(profile.bitrate_kbps().get(), expected_bitrate);
-        }
+    fn sunshine_defaults_to_720p60_without_a_display_size() {
+        let mode = StreamProfile::default().video_mode();
+        assert_eq!(
+            (mode.width.get(), mode.height.get(), mode.fps.get()),
+            (1280, 720, 60)
+        );
     }
 
     #[test]
