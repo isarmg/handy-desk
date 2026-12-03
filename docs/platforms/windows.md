@@ -1,5 +1,10 @@
 # GPUI Windows beta packaging / Windows beta 打包
 
+## 安装与升级
+
+已通过 MSI 安装的电脑可直接运行新版 MSI 升级。Windows Installer 会更新应用、服务和防火墙规则，并保留设备身份、被控设置和虚拟显示器配置。
+从旧 EXE 安装切换到 MSI 时，先卸载一次旧 EXE 版。
+
 ## 统一桌面应用
 
 用安装程序安装 Handy Desk 后，从开始菜单打开桌面应用并登录普通用户账号。设备页的固定工具栏下方是一份设备列表，「本机」位于首行。
@@ -22,7 +27,7 @@ Windows 的「Handy Desk Host」服务状态可在 `services.msc` 查看。 [Win
 
 本轮桌面候选包修复受管连接在直接密钥协商后发送 Hello 的加密边界，避免对端因明文消息解密失败而断开。Windows、Linux 与 macOS 两种角色统一使用新包版本 `0.1.0-beta.4`，不复用旧 `beta.3` 标签。详见 [发布说明](../releases/gpui-0.1.0-beta.4.md)。
 
-已安装的 Windows Host 先关闭界面，再通过原有卸载程序移除旧服务，最后正常安装新 setup；这两个安装操作可由一次管理员批准的升级助手顺序执行。卸载只移除已知安装文件与专用服务，保留受管身份和配置。升级不得执行解绑、删除管理目录或修改其 ACL；本机验收应比较升级前后的身份与绑定文件摘要。
+该历史候选使用 EXE 安装包。
 
 ## Scope / 范围
 
@@ -94,10 +99,11 @@ decoder, transport or CPU-to-GPU upload path.
    versions, create tags or publish. GitHub may require a manual workflow to be
    present on the default branch; the bounded push trigger covers initial setup.
 3. Require the candidate job to pass formatting, Clippy, unit tests, the release
-   build, CLI checks, service install/uninstall smoke tests, and packaging.
+   build, CLI checks, MSI install/upgrade/uninstall smoke tests, and packaging.
 4. The artifact includes an unsigned MSI installer and file archive with metadata,
    license notices, dependency inventory and checksums. The metadata records the
-   source SHA, lockfile hash and exact build run.
+   source SHA, lockfile hash and exact build run. `package_version` keeps the full
+   release label, while `installer_version` orders betas and stable releases for MSI.
 
 The workflow has `contents: read`, needs no signing credentials, and cannot
 publish a Release. The Windows runner provides WiX Toolset 3.14.1. Rust 1.100.0 and

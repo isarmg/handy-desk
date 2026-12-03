@@ -7,7 +7,11 @@ approval for a headless helper that accesses the installed Host service.
 
 ## Service and configuration
 
-Windows Installer registers, starts, stops, and removes the dedicated LocalSystem service. Remove an existing installation before installing a different package. Use Windows Settings or "msiexec /x <package.msi>" to uninstall. The service data directory is retained.
+Run a newer MSI over the installed MSI to upgrade. Windows Installer replaces the
+LocalSystem service and program files in one transaction and retains the service
+data directory and virtual display configuration. Use Windows Settings or
+`msiexec /x <package.msi>` to uninstall. An installation from the old EXE requires
+one uninstall before switching to MSI.
 
 - `handy-desk.exe --install-service-only`: administrator-only, creates and starts the
   automatic LocalSystem service `Handy Desk Host`. An existing service must refer to the

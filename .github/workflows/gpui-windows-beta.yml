@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      validate_beta5_msi_upgrade:
+        description: 'Test direct upgrade from the pinned 5.0.3-beta.5 MSI while its artifact is available'
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -88,9 +93,7 @@ jobs:
           persist-credentials: false
       - name: Validate candidate label
         run: |
-          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
-            throw 'Expected a numeric version such as 1.0.0'
-          }
+          ./packaging/gpui-windows/msi-version.ps1 -PackageVersion $env:PACKAGE_VERSION | Out-Null
       - uses: ./.github/actions/setup-gpui-windows
         with:
           cache-profile: ${{ env.NATIVE_BUILD_PROFILE }}
@@ -377,6 +380,9 @@ jobs:
   candidate:
     runs-on: windows-2025
     timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
     # The release collector still verifies every required job before publication.
     needs: [sunshine, app, core-tests]
     if: >-
@@ -442,13 +448,28 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           SUNSHINE_STAGE: ${{ runner.temp }}/sunshine-stage
         run: ./packaging/gpui-windows/package.ps1
+      - name: Fetch the pinned beta.5 MSI upgrade fixture
+        if: ${{ inputs.validate_beta5_msi_upgrade }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'beta5-msi-fixture.zip'
+          $download = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/15675549340/zip"
+          Invoke-WebRequest -Uri $download -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile $archive -TimeoutSec 90
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '7b0ae37fdd84fbbc8c4a47254028e78ee9e06402b5d0e7c4ebf7f9ece46f0ed3') {
+            throw 'The pinned beta.5 candidate archive checksum differs'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'beta5-msi-fixture'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $fixture = Join-Path $directory 'handy-desk-5.0.3-beta.5-windows11-x86_64-unsigned-setup.msi'
+          "PRIOR_UPGRADE_MSI=$fixture" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Smoke test host service install and uninstall on disposable runner
         id: installer-smoke
-        if: ${{ (!inputs.build_only || inputs.validate_virtual_display_driver) }}
+        if: ${{ !inputs.build_only || inputs.validate_virtual_display_driver || inputs.validate_beta5_msi_upgrade }}
         timeout-minutes: 10
         env:
           VALIDATE_VIRTUAL_DISPLAY_DRIVER: ${{ inputs.validate_virtual_display_driver }}
-        run: ./.github/scripts/test-gpui-host-installer.ps1 -ApprovedDisposableRunner
+        run: ./.github/scripts/test-gpui-host-installer.ps1 -ApprovedDisposableRunner -PriorInstaller $env:PRIOR_UPGRADE_MSI
       - name: Save MSI failure logs
         if: failure() && steps.installer-smoke.conclusion == 'failure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

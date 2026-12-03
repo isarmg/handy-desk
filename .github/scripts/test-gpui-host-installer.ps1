@@ -1,6 +1,6 @@
 # Authorized only for the disposable CI host service smoke test.
 # This starts a LocalSystem service and its local listener on a disposable runner.
-param([switch] $ApprovedDisposableRunner)
+param([switch] $ApprovedDisposableRunner, [string] $PriorInstaller)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -29,16 +29,20 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw 'Invalid package version' }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $profileSuffix = if ($env:NATIVE_BUILD_PROFILE -eq 'stream-debug') { '-debug' } else { '' }
-$installer = Join-Path $root "dist/desktop/handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix-setup.msi"
+$package = Join-Path $root "dist/desktop/handy-desk-$env:PACKAGE_VERSION-windows11-x86_64-unsigned$profileSuffix"
+$installer = "$package-setup.msi"
+$buildInfoPath = "$package-build-info.json"
 $installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Handy Desk'
 $exe = Join-Path $installed 'handy-desk.exe'
 $uninstallRegistry = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $productName = 'Handy Desk Desktop (unsigned)'
-$productVersion = ($env:PACKAGE_VERSION -split '-', 2)[0]
 $installerLogDirectory = Join-Path $env:RUNNER_TEMP 'host-msi'
 $systemProfile = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\S-1-5-18').ProfileImagePath)
 $state = Join-Path $systemProfile 'AppData/Local/handy-desk-host'
 $identity = Join-Path $state 'installation.uuid'
+$hostConfig = Join-Path $env:WINDIR 'ServiceProfiles/LocalService/AppData/Roaming/Handy Desk Host/config/Handy Desk Host2.toml'
+$vddConfigFolder = Join-Path $installed 'mtt_vdd/config'
+$vddConfig = Join-Path $vddConfigFolder 'preserve-smoke-test.txt'
 $sentinel = Join-Path $installed 'preserve-smoke-test.txt'
 $servicesBefore = @(Get-CimInstance Win32_Service | Select-Object -ExpandProperty Name)
 $driversBefore = @(Get-CimInstance Win32_SystemDriver | Select-Object -ExpandProperty Name)
@@ -53,15 +57,21 @@ function Get-InstallerRegistration {
     }
 }
 if ('Handy Desk Host' -in $servicesBefore -or (Test-Path $installed) -or
-    (Get-InstallerRegistration) -or (Test-Path $state)) {
+    (Get-InstallerRegistration) -or (Test-Path $state) -or (Test-Path $hostConfig)) {
     throw 'Refusing to test over an existing host installation or management identity'
 }
 if (-not (Test-Path $installer -PathType Leaf)) { throw 'Host candidate MSI is missing' }
+$buildInfo = Get-Content -LiteralPath $buildInfoPath -Raw | ConvertFrom-Json
+if ($buildInfo.package_version -ne $env:PACKAGE_VERSION -or $buildInfo.installer_version -notmatch '^\d+\.\d+\.\d+$') {
+    throw 'Host candidate build metadata has an invalid installer version'
+}
+$productVersion = $buildInfo.installer_version
+$msiAutomation = New-Object -ComObject WindowsInstaller.Installer
 New-Item -ItemType Directory -Path $installerLogDirectory -Force | Out-Null
 
-function Invoke-Msi([string] $Operation, [string] $Phase) {
+function Invoke-Msi([string] $Operation, [string] $Phase, [string] $Target) {
     $log = Join-Path $installerLogDirectory "$Phase.log"
-    $arguments = "$Operation `"$installer`" /qn /norestart /L*v `"$log`""
+    $arguments = "$Operation `"$Target`" /qn /norestart /L*v `"$log`""
     $msiexec = Join-Path $env:WINDIR 'System32/msiexec.exe'
     $process = Start-Process -FilePath $msiexec -ArgumentList $arguments -PassThru
     try {
@@ -73,6 +83,41 @@ function Invoke-Msi([string] $Operation, [string] $Phase) {
             throw "MSI $Phase exited $($process.ExitCode). Expected success without a restart. See $log."
         }
     } finally { $process.Dispose() }
+}
+function New-PriorMsiFixture([string] $Fixture) {
+    Copy-Item -LiteralPath $installer -Destination $Fixture
+    $database = $msiAutomation.OpenDatabase($Fixture, 1)
+    try {
+        $productCode = [Guid]::NewGuid().ToString('B').ToUpperInvariant()
+        $view = $database.OpenView("UPDATE ``Property`` SET ``Value`` = '$productCode' WHERE ``Property`` = 'ProductCode'")
+        try { $view.Execute(); $view.Close() }
+        finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view) }
+        $summary = $database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $database, @(1))
+        try {
+            $packageCode = [Guid]::NewGuid().ToString('B').ToUpperInvariant()
+            [void]$summary.GetType().InvokeMember('Property', 'SetProperty', $null, $summary, @(9, $packageCode))
+            $summary.Persist()
+        } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($summary) }
+        $database.Commit()
+    } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($database) }
+}
+
+function Assert-MsiRegistration([string] $Version, [string] $PriorProductCode = '') {
+    $registration = @(Get-InstallerRegistration)
+    if ($registration.Count -ne 1 -or $registration[0].WindowsInstaller -ne 1 -or
+        $registration[0].DisplayVersion -ne $Version -or $registration[0].PSChildName -eq $PriorProductCode) {
+        throw "Expected exactly one Windows Installer product at version $Version, with any prior product replaced"
+    }
+    return $registration[0].PSChildName
+}
+
+function Wait-UnboundIdentity {
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((-not (Test-Path $identity) -or -not (Test-Path (Join-Path $state 'management'))) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not (Test-Path $identity)) { throw 'Service-owned installation identity was not created' }
+    Assert-Unbound
 }
 function Get-HostService {
     Get-CimInstance Win32_Service -Filter "Name='Handy Desk Host'"
@@ -192,9 +237,68 @@ $publisherCertificate = $null
 $publisherAdded = $false
 $identityHash = $null
 try {
-    $stage = 'install'
-    Write-Host 'HOST_CI_STAGE=install'
-    Invoke-Msi '/i' 'install'
+    $stage = 'prepare-upgrade-fixture'
+    $pinnedPrior = [bool]$PriorInstaller
+    $rebuiltMsi = Join-Path $env:RUNNER_TEMP 'handy-desk-prior-upgrade-fixture.msi'
+    New-PriorMsiFixture $rebuiltMsi
+    if ($pinnedPrior) {
+        if ((Split-Path $PriorInstaller -Leaf) -cne 'handy-desk-5.0.3-beta.5-windows11-x86_64-unsigned-setup.msi' -or
+            (Get-FileHash -LiteralPath $PriorInstaller -Algorithm SHA256).Hash -ine '9b48293a2f248225d16ed024fa5bc522576444d1e19a32dc89f05c2802eab6ed') {
+            throw 'The prior package must be the pinned 5.0.3-beta.5 MSI'
+        }
+        $priorVersion = '5.0.3'
+        $fixtureSource = 'pinned 5.0.3-beta.5 and a same-version rebuild'
+    } else {
+        $priorVersion = $productVersion
+        $PriorInstaller = $rebuiltMsi
+        $fixtureSource = 'locally generated same-version MSI'
+    }
+    if ([Version]$priorVersion -gt [Version]$productVersion) { throw 'The upgrade fixture cannot be newer than the candidate MSI' }
+
+    $stage = 'install-prior'
+    Write-Host 'HOST_CI_STAGE=install-prior'
+    Invoke-Msi '/i' 'install-prior' $PriorInstaller
+    $priorProductCode = Assert-MsiRegistration $priorVersion
+    $priorService = Get-HostService
+    if (-not $priorService -or $priorService.State -ne 'Running') { throw 'The previous MSI did not start its host service' }
+    Wait-UnboundIdentity
+    $identityHash = (Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash
+    New-Item -ItemType Directory -Path (Split-Path $hostConfig -Parent) -Force | Out-Null
+    Set-Content -LiteralPath $hostConfig -Encoding utf8 -Value @'
+[options]
+direct-access-port = "31118"
+'@
+    $configHash = (Get-FileHash -LiteralPath $hostConfig -Algorithm SHA256).Hash
+    Set-Content -LiteralPath $sentinel 'Upgrade and uninstall must preserve unknown files.'
+    $sentinelHash = (Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash
+    New-Item -ItemType Directory -Path $vddConfigFolder | Out-Null
+    Set-Content -LiteralPath $vddConfig 'Upgrade must preserve the virtual display configuration directory.'
+    $vddHash = (Get-FileHash -LiteralPath $vddConfig -Algorithm SHA256).Hash
+
+    if ($pinnedPrior) {
+        $stage = 'upgrade-from-beta5'
+        Write-Host 'HOST_CI_STAGE=upgrade-from-beta5'
+        Invoke-Msi '/i' 'upgrade-from-beta5' $rebuiltMsi
+        $priorProductCode = Assert-MsiRegistration $productVersion $priorProductCode
+    }
+
+    $stage = 'upgrade'
+    Write-Host 'HOST_CI_STAGE=upgrade'
+    Invoke-Msi '/i' 'upgrade' $installer
+    $productCode = Assert-MsiRegistration $productVersion $priorProductCode
+    if ((Get-FileHash (Join-Path $installed 'build-info.json') -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $buildInfoPath -Algorithm SHA256).Hash) {
+        throw 'The upgrade did not install the candidate payload'
+    }
+    Wait-UnboundIdentity
+    foreach ($retained in @(@($identity, $identityHash), @($hostConfig, $configHash), @($sentinel, $sentinelHash), @($vddConfig, $vddHash))) {
+        if ((Get-FileHash -LiteralPath $retained[0] -Algorithm SHA256).Hash -ne $retained[1]) {
+            throw "Upgrade changed a retained file: $(Split-Path $retained[0] -Leaf)"
+        }
+    }
+    Remove-Item -LiteralPath $vddConfig
+    [System.IO.Directory]::Delete($vddConfigFolder)
+    Write-Host 'HOST_CI_UPGRADE_PRESERVED=1'
     if (-not (Test-Path $sunshine -PathType Leaf) -or
         -not (Test-Path (Join-Path $installed 'sunshine/assets/shaders/directx/cursor_vs.hlsl') -PathType Leaf)) {
         throw 'Embedded Sunshine or its Windows capture shaders are missing'
@@ -266,12 +370,6 @@ public static extern uint WTSGetActiveConsoleSessionId();
     $added = @(Get-CimInstance Win32_Service | Where-Object Name -notin $servicesBefore | Select-Object -ExpandProperty Name)
     if ($added.Count -ne 1 -or $added[0] -ne 'Handy Desk Host') { throw 'Unexpected service registrations were observed' }
     if (@(Get-CimInstance Win32_SystemDriver | Where-Object Name -notin $driversBefore).Count -gt 0) { throw 'Unexpected driver registration was observed' }
-    $deadline = (Get-Date).AddSeconds(60)
-    while ((-not (Test-Path $identity) -or -not (Test-Path (Join-Path $state 'management'))) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
-    if (-not (Test-Path $identity)) { throw 'Service-owned installation identity was not created' }
-    Assert-Unbound
-    try { $identityHash = (Get-FileHash $identity -Algorithm SHA256).Hash }
-    catch [System.UnauthorizedAccessException] { Write-Warning 'Identity contents are inaccessible; no ACL changes will be made' }
     $stage = 'desktop-launch'
     Test-DesktopLaunch
     $stage = 'verify-service'
@@ -343,11 +441,8 @@ public static extern uint WTSGetActiveConsoleSessionId();
             throw 'Disposable virtual display high-refresh/removal check failed or did not run'
         }
     }
-    Set-Content $sentinel 'Uninstall must preserve unknown files.'
-    $registration = @(Get-InstallerRegistration)
-    if ($registration.Count -ne 1 -or $registration[0].WindowsInstaller -ne 1 -or
-        $registration[0].DisplayVersion -ne $productVersion) {
-        throw 'Windows Installer product registration or version is incorrect'
+    if ((Assert-MsiRegistration $productVersion $priorProductCode) -ne $productCode) {
+        throw 'Candidate Windows Installer product changed during the service check'
     }
     # Read-only sampling catches observed external TCP activity; it is not a packet capture.
     $deadline = (Get-Date).AddSeconds(5)
@@ -365,11 +460,11 @@ public static extern uint WTSGetActiveConsoleSessionId();
     Write-SmokeFailure $stage $_
     throw
 } finally {
-    # Remove only the host installed by this test, including when a later assertion fails.
+    # Clean up whichever test product remains after success or rollback.
     try {
-        if (Get-InstallerRegistration) {
+        foreach ($registration in @(Get-InstallerRegistration)) {
             Write-Host 'HOST_CI_STAGE=uninstall'
-            try { Invoke-Msi '/x' 'uninstall' }
+            try { Invoke-Msi '/x' "uninstall-$($registration.DisplayVersion)" $registration.PSChildName }
             catch {
                 Write-SmokeFailure 'uninstall' $_
                 Write-RemainingPackageProcesses
@@ -405,12 +500,16 @@ foreach ($name in @('handy-desk.exe', 'LICENCE', 'README.txt', 'build-info.json'
         throw "Known package file was not removed: $name"
     }
 }
-if (-not (Test-Path $sentinel)) { throw 'Uninstaller deleted the unknown sentinel file' }
+if ((Get-FileHash -LiteralPath $sentinel -Algorithm SHA256).Hash -ne $sentinelHash) {
+    throw 'Uninstaller changed the unknown sentinel file'
+}
+if ((Get-FileHash -LiteralPath $hostConfig -Algorithm SHA256).Hash -ne $configHash) {
+    throw 'Uninstaller changed the local host settings'
+}
 if (-not (Test-Path $state) -or -not (Test-Path $identity)) { throw 'Identity directory/file was not retained' }
-if ($identityHash -and (Get-FileHash $identity -Algorithm SHA256).Hash -ne $identityHash) {
+if ((Get-FileHash -LiteralPath $identity -Algorithm SHA256).Hash -ne $identityHash) {
     throw 'Service-owned identity contents changed during uninstall'
 }
-$identityEvidence = if ($identityHash) { 'identity hash unchanged' } else { 'identity path retained; content preservation unverified due to read permissions' }
 Assert-Unbound
-"Host service install/uninstall smoke passed on a disposable CI server; $identityEvidence; unknown file preserved. No binding was supplied. TCP sampling is not proof of zero external traffic, and this is not Windows 11 graphics/streaming acceptance." |
+"Host MSI install, direct upgrade from $fixtureSource and uninstall passed on a disposable CI server. The identity, local settings and unknown file were preserved byte for byte. No binding was supplied. TCP sampling is not proof of zero external traffic, and this is not Windows 11 graphics/streaming acceptance." |
     Add-Content $env:GITHUB_STEP_SUMMARY

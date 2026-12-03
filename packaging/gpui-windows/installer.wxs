@@ -7,10 +7,8 @@
              InstallPrivileges="elevated" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Upgrade Id="5E0CF68D-6490-4FFB-83C8-8CC789CE4A92">
-      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes"
-                      Property="EXISTINGHANDYDESKPRODUCT" />
-    </Upgrade>
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer Handy Desk version is already installed." />
     <Property Id="LEGACYHANDYDESK" Secure="yes">
       <RegistrySearch Id="LegacyHandyDesk" Root="HKLM" Win64="yes" Type="raw"
                       Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Handy Desk"
@@ -30,8 +28,11 @@
     <Condition Message="Handy Desk requires AMD64 Windows 11 (build 22000 or later).">
       Installed OR (Msix64 AND HANDYDESKWINDOWSBUILD &gt;= 22000)
     </Condition>
-    <Condition Message="Uninstall the existing Handy Desk installation first. Device identity and settings are retained.">
-      Installed OR (NOT EXISTINGHANDYDESKPRODUCT AND NOT LEGACYHANDYDESK AND NOT EXISTINGHANDYDESKHOST)
+    <Condition Message="Remove the legacy Handy Desk EXE installation once before switching to MSI. Device identity and settings are retained.">
+      Installed OR WIX_UPGRADE_DETECTED OR WIX_DOWNGRADE_DETECTED OR NOT LEGACYHANDYDESK
+    </Condition>
+    <Condition Message="An unmanaged Handy Desk Host service already exists. Remove that service before installing.">
+      Installed OR WIX_UPGRADE_DETECTED OR WIX_DOWNGRADE_DETECTED OR NOT EXISTINGHANDYDESKHOST
     </Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">

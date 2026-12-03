@@ -1,8 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') {
-    throw 'Invalid candidate version'
-}
+$msiVersion = & "$PSScriptRoot/msi-version.ps1" -PackageVersion $env:PACKAGE_VERSION
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $profile = if ($env:NATIVE_BUILD_PROFILE) { $env:NATIVE_BUILD_PROFILE } else { 'release' }
 if ($profile -notin @('release', 'stream-debug')) { throw 'Invalid package build profile' }
@@ -52,7 +50,6 @@ Copy-Item "$root/crates/native-ui/assets/fonts/OFL.txt" (Join-Path $payload 'MAP
 Copy-Item "$root/packaging/gpui-windows/README.txt" (Join-Path $payload 'README.txt')
 & "$PSScriptRoot/prepare-gpui-virtual-display.ps1" -PayloadDirectory $payload
 & "$PSScriptRoot/prepare-gpui-vdd.ps1" -PayloadDirectory $payload
-$msiVersion = ($env:PACKAGE_VERSION -split '-', 2)[0]
 $metadata = [ordered]@{
     package_mode = 'managed'
     streaming_backend = 'sunshine'
